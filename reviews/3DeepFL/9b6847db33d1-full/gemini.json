@@ -1,0 +1,138 @@
+{
+ "purpose": "3DeepFL is a 3D Slicer extension for researchers and clinicians working with 3D facial surface meshes to automatically predict anatomical 3D facial landmarks using multi-view convolutional neural networks (MVCNNs). It provides two modules: FaceStandardization to align facial meshes to the BioFace3D canonical reference space using 5 seed landmarks (and optional ICP), and AutomatedLandmarking to run single-mesh or batch MVCNN landmark prediction.",
+ "summary": "3DeepFL provides a well-documented two-step workflow for 3D facial mesh standardization and MVCNN-based automatic landmarking. No malicious behavior or unconsented data transmission was found, and model downloads are gated behind user confirmation and verified with SHA-256 checksums.\n\n🔴 Do not merge yet: Blocking environment issue — `AutomatedLandmarking` installs `torch` (including a custom `cu124` `--force-reinstall`) and Slicer-bundled `scipy` directly via `slicer.util.pip_install` on widget `setup()` without user confirmation, instead of using the Slicer `PyTorch` extension (`PyTorchUtils`) declared in `build_dependencies` and `EXTENSION_DEPENDS`. Also check `file(GLOB_RECURSE ...)` in `AutomatedLandmarking/CMakeLists.txt`, which passes absolute paths to `MODULE_PYTHON_RESOURCES`.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected all 29 Python, CMake, and configuration files in the repository. No malicious behavior, telemetry, or unauthorized data transmission was found; model weight downloads are triggered only upon explicit user confirmation via a dialog (`onDownloadSelectedModelButtonClicked`) and are verified against hardcoded 64-character SHA-256 digests in each model's `config.json` before `torch.load` is called."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "Inspected `AutomatedLandmarking/AutomatedLandmarking.py`, `CMakeLists.txt`, and `AutomatedLandmarking/Resources/mvcnn/`. The module installs `torch>=2.6.0,<2.11` and `scipy>=1.7.0` directly via `slicer.util.pip_install` inside `setup()` without user confirmation and offers a custom `--index-url https://download.pytorch.org/whl/cu124` `--force-reinstall` button instead of using Slicer's `PyTorch` extension (`PyTorchUtils`). Additionally, `mvcnn` inserts its directory onto `sys.path` (exposing generic module names like `utils`, `model`, `base`) and globally monkey-patches `pathlib.PosixPath`/`WindowsPath`."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "Inspected `CMakeLists.txt`, `AutomatedLandmarking/CMakeLists.txt`, and `FaceStandardization/CMakeLists.txt`. `AutomatedLandmarking/CMakeLists.txt` uses `file(GLOB_RECURSE MVCNN_RESOURCE_FILES \"${CMAKE_CURRENT_SOURCE_DIR}/Resources/mvcnn/*\")` without `RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\"`, passing absolute paths to `slicerMacroBuildScriptedModule(RESOURCES ...)`. In addition, `EXTENSION_DEPENDS` is `\"NA\"` rather than `\"PyTorch\"`, and >140 MB of demo MP4 videos and an uncompressed OBJ mesh are committed to git."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Inspected `LICENSE.txt`, `README.md`, and bundled `mvcnn` sources. The extension is licensed under the MIT License, and the bundled `mvcnn` / `deepmvlm` code derives from open-source Deep-MVLM (DTU) and BioFace3D (La Salle - URL) pipelines."
+  },
+  "soundness": {
+   "rating": "ok",
+   "rationale": "Inspected `FaceStandardization.py`, `AutomatedLandmarking.py`, `Helpers/*`, and `Resources/mvcnn/*`. Both modules follow `ScriptedLoadableModule` conventions, manage VTK observers cleanly on exit/cleanup, convert LPS/RAS coordinates consistently, and handle errors with user-visible messages. Minor issues include relying solely on an external `curl` binary for downloads and leaving predicted landmark `.txt` files in the system temp folder."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Inspected `README.md`, `FaceStandardization.py`, and `AutomatedLandmarking.py`. The extension provides a clear two-step workflow (standardization + MVCNN landmarking) with both single-mesh and batch modes, 8 pre-configured models with SHA-256 checksums, thorough documentation, and peer-reviewed citation (Heredia-Lidón et al., 2025)."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch is installed directly via pip instead of through Slicer's PyTorch extension (PyTorchUtils)",
+   "file": "AutomatedLandmarking/AutomatedLandmarking.py",
+   "line_start": 26,
+   "line_end": 30,
+   "evidence": "# Pip specs. GPU torch: uses --index-url for cu124 \n_TORCH_PIP_SPEC = \"torch>=2.6.0,<2.11\"\n_SCIPY_PIP_SPEC = \"scipy>=1.7.0\"\n_PYTORCH_CUDA_INDEX_URL = \"https://download.pytorch.org/whl/cu124\"",
+   "explanation": "The extension installs PyTorch directly via `slicer.util.pip_install` with a version range (`torch>=2.6.0,<2.11`) and a hardcoded CUDA `cu124` wheel index URL (`https://download.pytorch.org/whl/cu124`), rather than using the Slicer PyTorch extension (`PyTorchUtils`) and declaring `PyTorch` in `EXTENSION_DEPENDS` and `build_dependencies`. Directly installing or force-reinstalling PyTorch in Slicer's shared Python environment can overwrite or conflict with the PyTorch version used by other extensions (such as TotalSegmentator, MONAIAuto3DSeg, or NNUNet) and ignores hardware-appropriate CUDA detection managed by `PyTorchUtils`.",
+   "suggestion": "Depend on the `PyTorch` extension by adding `\"PyTorch\"` to `build_dependencies` in the catalog entry and `set(EXTENSION_DEPENDS \"PyTorch\")` in the top-level `CMakeLists.txt`, and use `PyTorchUtils.PyTorchUtilsLogic()` to check for and install PyTorch instead of calling `pip_install` directly with custom version bounds or index URLs.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Unprompted pip installation of PyTorch and bundled SciPy on module setup",
+   "file": "AutomatedLandmarking/AutomatedLandmarking.py",
+   "line_start": 139,
+   "line_end": 147,
+   "evidence": "        if needInstall:\n            progressDialog = slicer.util.createProgressDialog(\n                windowTitle=\"Installing...\",\n                labelText=\"Installing 3DeepFL dependencies (torch, scipy). This may take some time...\",\n                maximum=0,\n            )\n            slicer.app.processEvents()\n            try:\n                slicer.util.pip_install([_TORCH_PIP_SPEC, _SCIPY_PIP_SPEC])",
+   "explanation": "In `AutomatedLandmarkingWidget.setup()`, the module automatically runs `slicer.util.pip_install([\"torch>=2.6.0,<2.11\", \"scipy>=1.7.0\"])` as soon as the user opens the module for the first time, without asking the user for confirmation before downloading and installing PyTorch. Furthermore, `scipy` is already bundled with 3D Slicer, so passing `scipy>=1.7.0` to `pip_install` risks modifying Slicer's bundled SciPy/NumPy installation.",
+   "suggestion": "Do not install large packages in `setup()` without explicit user confirmation, do not pip-install `scipy` (which Slicer already bundles), and delegate PyTorch installation to `PyTorchUtils` when the user initiates it or confirms a prompt.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global monkey-patching of pathlib.PosixPath / WindowsPath",
+   "file": "AutomatedLandmarking/Resources/mvcnn/deepmvlm/api.py",
+   "line_start": 32,
+   "line_end": 36,
+   "evidence": "        # Update path depending on platform\n        if platform.system() == 'Windows':\n            pathlib.PosixPath = pathlib.WindowsPath\n        else:\n            pathlib.WindowsPath = pathlib.PosixPath",
+   "explanation": "`DeepMVLM.__init__` globally monkey-patches `pathlib.PosixPath` or `pathlib.WindowsPath` on the standard library `pathlib` module without restoring it. Because Slicer shares a single Python process across all modules and extensions, mutating `pathlib` classes globally can cause unexpected behavior in any code that inspects or instantiates `PosixPath` or `WindowsPath` after landmark prediction runs.",
+   "suggestion": "If the `pathlib` patch is needed to unpickle legacy checkpoints saved on another OS, scope the monkey-patch narrowly around the `torch.load(...)` call using a `try ... finally` block (or `unittest.mock.patch`) so the original `pathlib` classes are immediately restored.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Adding Resources/mvcnn to sys.path exposes generic top-level module names (utils, model, base, logger)",
+   "file": "AutomatedLandmarking/Resources/mvcnn/api.py",
+   "line_start": 31,
+   "line_end": 33,
+   "evidence": "_MVCNN_DIR = Path(__file__).resolve().parent\nif str(_MVCNN_DIR) not in sys.path:\n    sys.path.insert(0, str(_MVCNN_DIR))",
+   "explanation": "Inserting `Resources/mvcnn` at the front of `sys.path` exposes generically named top-level packages and modules (`utils`, `model`, `base`, `logger`, `map`, `prediction`, `data_loader`, `utils3d`) to Slicer's global Python module search path. Other Slicer modules or Python packages attempting to import `utils`, `model`, `base`, or `logger` can collide with or be shadowed by `mvcnn`'s internal subpackages.",
+   "suggestion": "Use package-relative imports inside `mvcnn` (e.g., `from ..model import model as module_arch`, `from ..utils import ...`) instead of adding `Resources/mvcnn` directly to `sys.path`.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "file(GLOB_RECURSE ...) in AutomatedLandmarking/CMakeLists.txt uses absolute paths instead of relative paths",
+   "file": "AutomatedLandmarking/CMakeLists.txt",
+   "line_start": 21,
+   "line_end": 25,
+   "evidence": "# Bundled mvcnn package - Python code + model configs\nfile(GLOB_RECURSE MVCNN_RESOURCE_FILES\n  \"${CMAKE_CURRENT_SOURCE_DIR}/Resources/mvcnn/*\"\n)\nlist(APPEND MODULE_PYTHON_RESOURCES ${MVCNN_RESOURCE_FILES})",
+   "explanation": "In `AutomatedLandmarking/CMakeLists.txt`, `file(GLOB_RECURSE MVCNN_RESOURCE_FILES \"${CMAKE_CURRENT_SOURCE_DIR}/Resources/mvcnn/*\")` returns absolute paths and appends them to `MODULE_PYTHON_RESOURCES`. `slicerMacroBuildScriptedModule` expects paths in `RESOURCES` to be relative to the module source directory so it can preserve the directory hierarchy when copying resources into the build/install tree. Passing absolute paths or omitting `RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\"` can break CMake configuration or install the `mvcnn` files into the wrong location.",
+   "suggestion": "Use `file(GLOB_RECURSE MVCNN_RESOURCE_FILES RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\" \"Resources/mvcnn/*\")` so that all paths in `MODULE_PYTHON_RESOURCES` are relative to `AutomatedLandmarking/`.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large demonstration videos and uncompressed OBJ reference mesh committed to the repository",
+   "file": "README.md",
+   "line_start": 141,
+   "line_end": 142,
+   "evidence": "- [Single-mesh workflow](Demos/demo_3deepFL_single_tab.mp4)\n- [Batch workflow](Demos/demo_3deepFL_batch_tab.mp4)",
+   "explanation": "The repository includes large binary files committed directly to git: two demonstration videos (`Demos/demo_3deepFL_single_tab.mp4` at ~94 MB and `Demos/demo_3deepFL_batch_tab.mp4` at ~22 MB) and `FaceStandardization/Resources/reference_mesh.obj` (~28 MB), pushing the repository size over 100 MB. Large media assets slow down extension index cloning and build machines.",
+   "suggestion": "Host demonstration videos outside the source repository (for example, as GitHub release assets or external links) and consider compressing or decimating `reference_mesh.obj` (e.g., as a binary `.ply` or `.vtp` file).",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Model download relies exclusively on external curl subprocess",
+   "file": "AutomatedLandmarking/Resources/mvcnn/api.py",
+   "line_start": 376,
+   "line_end": 381,
+   "evidence": "        curl_exe = shutil.which(\"curl.exe\") or shutil.which(\"curl\")\n        if not curl_exe:\n            raise RuntimeError(\n                \"curl is required to download 3DeepFL model weights on this system, but it was not found on PATH.\"\n            )\n        _download_with_curl(curl_exe, url, partial_path)",
+   "explanation": "`_download_model_weights` relies exclusively on an external `curl` executable via `subprocess.run`. While `curl` is commonly present on modern systems, Slicer's Python environment always bundles `requests` (and `slicer.util.downloadFile`), which works in-process without spawning external binaries and integrates with Slicer's network/certificate settings.",
+   "suggestion": "Use `requests.get(..., stream=True)` or `slicer.util.downloadFile` (or fall back to `requests`/`urllib` when `curl` is unavailable) rather than requiring an external `curl` binary.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unremoved temporary landmark files written to shared temp directory on every prediction",
+   "file": "AutomatedLandmarking/Resources/mvcnn/deepmvlm/api.py",
+   "line_start": 193,
+   "line_end": 196,
+   "evidence": "        # Store results\n        print('Storing ', file_name, ' results on ', str(self.config.temp_dir))\n        if self.config.output_format == 'txt':\n            write_landmarks_as_txt(landmarks, name_lm_txt)",
+   "explanation": "During every prediction in `DeepMVLM.predict()`, even when `output_path` is `None` (as in single-mesh and batch modes from `AutomatedLandmarkingLogic`), `predict()` writes `<basename>_landmarks.txt` into `tempfile.gettempdir() / \"3deepfl_mvcnn\" / \"temp\"` and never cleans those files up. Over time, landmark files named after every processed subject/mesh accumulate in the shared system temporary folder.",
+   "suggestion": "Skip writing landmark files to `self.config.temp_dir` when `output_path is None`, or clean up temporary files after prediction completes.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Binary contents of FaceStandardization/Resources/reference_mesh.obj (28 MB), Demos/demo_3deepFL_single_tab.mp4 (94 MB), and Demos/demo_3deepFL_batch_tab.mp4 (22 MB) were not inspected directly.",
+  "Remote model weights hosted on bitbucket.org/cv_her_lasalle/bioface3d and shapeml.compute.dtu.dk/Deep-MVLM were not fetched or inspected, though SHA-256 checksums are pinned in the model config.json files.",
+  "UI layout files (FaceStandardization.ui and AutomatedLandmarking.ui) were not included in the readable file set."
+ ],
+ "questions_for_author": [
+  "Can you switch PyTorch management to Slicer's `PyTorch` extension (`PyTorchUtils`) and add `\"PyTorch\"` to `build_dependencies` and `EXTENSION_DEPENDS`?",
+  "Can you update `AutomatedLandmarking/CMakeLists.txt` to pass `RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\"` in `file(GLOB_RECURSE MVCNN_RESOURCE_FILES ...)` so resource subdirectories install properly?"
+ ]
+}

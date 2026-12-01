@@ -1,0 +1,116 @@
+{
+ "purpose": "3DeepFL automatically predicts 3D facial landmarks on surface meshes and provides reference-space alignment. It is intended for Slicer users working with facial morphology and related research workflows.",
+ "summary": "The extension has concrete risks of overwriting source meshes, retaining sensitive landmarks in a shared temporary location, and disrupting Slicer's shared Python environment. Model weights have pinned hashes, but their contents and distribution terms were not available for review. 🔴 Do not merge yet: fix these safety and environment issues and verify the source revision and third-party distribution permissions.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "I traced batch mesh saving, temporary prediction outputs, and model loading in FaceStandardization.py and the MVCNN API. Batch output can overwrite input files, while landmark coordinates remain in a predictable temporary directory; downloaded checkpoints are hash-checked but loaded with unrestricted torch.load."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "AutomatedLandmarking.py installs PyTorch automatically on first opening and can force-reinstall it from a CUDA index rather than using PyTorchUtils. deepmvlm/api.py also permanently replaces a pathlib class process-wide."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "I inspected the catalog metadata supplied by the user and both module CMake files, which list the Python helpers and recursively collect MVCNN resources. The exact branch revision, actual repository size, large binary assets, and a real build could not be verified."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "LICENSE.txt grants MIT terms for the extension, and README.md identifies BioFace3D as upstream. The distribution terms and provenance for the third-party MVCNN code, reference mesh, and models from BioFace3D and DTU could not be verified from the available sources."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "I traced the GUI and alignment and prediction paths, including temporary files and progress callbacks. Existing model output and source meshes can be overwritten, and the process-wide pathlib patch may break other functionality; the test files were inspected but could not be run."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md provides step-by-step workflows, model information, and a research citation; test_model_integrity.py tests checksum handling. I could not verify clinical validation, sample data, maintenance activity, or the linked demonstration videos."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Batch standardization can silently overwrite the input meshes",
+   "file": "FaceStandardization/FaceStandardization.py",
+   "line_start": 714,
+   "line_end": 722,
+   "evidence": "            try:\n                self.applyTransformToMesh(meshNode, transform)\n                if runICP and refMeshForICP:\n                    report(\"ICP %s\" % meshFile.name)\n                    self.icpRefinement(meshNode, refMeshForICP)\n\n                outPath = outputDir / meshFile.name\n                slicer.util.saveNode(meshNode, str(outPath))",
+   "explanation": "The input and output directories are accepted independently without a same-directory or collision check. If a user selects the input directory as output, saving to the original filename replaces each source mesh with transformed geometry; existing files with matching names in a different output directory can also be overwritten without an extension-level warning.",
+   "suggestion": "Reject paths that resolve to the input files and detect existing output files; ask for explicit overwrite confirmation or generate unique output names.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Predicted facial landmarks persist in a predictable shared temporary directory",
+   "file": "AutomatedLandmarking/Resources/mvcnn/deepmvlm/api.py",
+   "line_start": 163,
+   "line_end": 167,
+   "evidence": "            name_lm_ascii = self.config.temp_dir / (basename + '_landmarks.landmarkAscii')\n            name_lm_txt = self.config.temp_dir / (basename + '_landmarks.txt')\n            name_lm_fcsv = self.config.temp_dir / (basename + '_landmarks.fcsv')\n            name_lm_json = self.config.temp_dir / (basename + '_landmarks.json')\n            name_re_txt = self.config.temp_dir / (basename + '_ransac.txt')",
+   "explanation": "Even when prediction is requested as an in-memory result, lines 193–196 write the landmark coordinates to this path. The directory is the fixed tempfile.gettempdir()/3deepfl_mvcnn/temp (mvcnn/api.py:524–528), with no cleanup in the prediction path; on systems where the temporary directory and files are readable by other users, facial coordinates and batch input stems can remain exposed after use.",
+   "suggestion": "Avoid writing results when output_path is None, or use a private per-run temporary directory with restrictive permissions and guaranteed cleanup.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "First module opening installs PyTorch without confirmation",
+   "file": "AutomatedLandmarking/AutomatedLandmarking.py",
+   "line_start": 145,
+   "line_end": 147,
+   "evidence": "            slicer.app.processEvents()\n            try:\n                slicer.util.pip_install([_TORCH_PIP_SPEC, _SCIPY_PIP_SPEC])",
+   "explanation": "If either torch or scipy cannot be imported, widget setup initiates a potentially large pip installation without asking the user and installs PyTorch directly into Slicer's shared environment. This can alter packages used by other extensions and bypasses the required Slicer PyTorch extension.",
+   "suggestion": "Declare PyTorchUtils in both extension and catalog dependencies, use its installation logic with user confirmation, and avoid reinstalling bundled SciPy.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "GPU installer force-reinstalls shared PyTorch outside PyTorchUtils",
+   "file": "AutomatedLandmarking/AutomatedLandmarking.py",
+   "line_start": 279,
+   "line_end": 286,
+   "evidence": "            slicer.util.pip_install(\n                [\n                    \"--upgrade\",\n                    \"--force-reinstall\",\n                    \"--no-cache-dir\",\n                    \"--index-url\",\n                    _PYTORCH_CUDA_INDEX_URL,\n                    _TORCH_PIP_SPEC,",
+   "explanation": "Although the GPU action asks for confirmation, it force-reinstalls PyTorch and dependencies from the CUDA wheel index into the shared Slicer Python environment. This may replace versions other extensions require and bypasses the Slicer PyTorch extension's compatibility handling.",
+   "suggestion": "Use PyTorchUtils for CPU and GPU installation rather than an independent pip installer and update both dependency declarations.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Inference permanently monkey-patches pathlib for the whole Slicer process",
+   "file": "AutomatedLandmarking/Resources/mvcnn/deepmvlm/api.py",
+   "line_start": 32,
+   "line_end": 36,
+   "evidence": "        # Update path depending on platform\n        if platform.system() == 'Windows':\n            pathlib.PosixPath = pathlib.WindowsPath\n        else:\n            pathlib.WindowsPath = pathlib.PosixPath",
+   "explanation": "Every prediction changes a standard-library class globally and never restores it. Code in Slicer or other extensions that expects distinct WindowsPath and PosixPath classes can subsequently behave incorrectly for the rest of the session.",
+   "suggestion": "Remove the global monkey-patch; convert legacy checkpoint paths offline or handle their decoding without changing pathlib process-wide.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Batch output reports success without checking whether saving succeeded",
+   "file": "FaceStandardization/FaceStandardization.py",
+   "line_start": 720,
+   "line_end": 722,
+   "evidence": "                outPath = outputDir / meshFile.name\n                slicer.util.saveNode(meshNode, str(outPath))\n                processed += 1",
+   "explanation": "The return value of saveNode is ignored and processed is incremented even if the save operation returns false, so a batch completion message may claim a mesh was saved when no usable output was written.",
+   "suggestion": "Check the save result and report failed filenames rather than incrementing the successful count.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source commit and whether the catalog's moving main branch currently resolves to it; no network or git revision verification was available.",
+  "Build, module loading, runtime behavior, tests, automated CI results, and exact repository size could not be run or independently verified.",
+  "The large reference mesh and videos were not available to inspect; their presence in the actual source checkout and distribution package was not verified.",
+  "Downloaded checkpoint bytes, their safety and provenance, and distribution terms for third-party MVCNN code, reference mesh, BioFace3D weights, and DTU weights were not independently accessible.",
+  "Clinical validation and maintenance history were not verified."
+ ],
+ "questions_for_author": [
+  "Can you provide the applicable licenses and provenance for the bundled reference mesh and MVCNN code, and for each downloadable BioFace3D and DTU model?",
+  "Can the checkpoints be converted to a safe weights-only format and loaded with weights_only=True, avoiding unrestricted pickle deserialization and the global pathlib patch?"
+ ]
+}
