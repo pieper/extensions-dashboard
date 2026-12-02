@@ -1,0 +1,94 @@
+{
+ "purpose": "WebSubInterface is a 3D Slicer module that connects Slicer to a \"WebSub\" (FHIRcast-like) messaging hub. It acts as an image-display client that opens studies pushed from browser worklists and joins conferences. It can also start a bundled FastAPI hub as a local loopback subprocess. It is aimed at informatics, teaching and tele-collaboration users.",
+ "summary": "I reviewed commit 4a5cad30 (the entry points at \"main\"). I found no malicious or concealed behavior. Python dependencies install only on user action (Start or Connect), through slicer.packaging.pip_ensure or a confirm dialog on older Slicer. The versions are unpinned, and neither torch nor Qt/VTK packages are pulled in. The local hub binds to 127.0.0.1 with a random JWT secret and admin token. Zip extraction is guarded against path traversal and size bombs. Sharing the local DICOM database and scene is off by default and needs confirmation. The remaining points are minor: the default hub is the author's cloud service, the SPA zip has no integrity check, and some code is loose or leftover. The MIT license is present and the CMake installs the files the module imports. I did not read every file in full.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read HubServer.py, python_deps.py, safe_zip.py, the image_display load/hub code and the hub core files. I found no obfuscation, no hidden telemetry and no unsafe deserialization. The local hub binds to 127.0.0.1 with random secrets. Zip extraction is guarded. Data goes to the author's cloud hub only after the user clicks Connect, and DICOM/scene sharing is opt-in with a warning. The unverified SPA zip download is a minor concern."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "python_deps.py installs fastapi, uvicorn, aiohttp, psutil, PyJWT and python-multipart without pins, only on Start or Connect and only after confirmation. It uses pip_ensure or a Yes/No dialog on older Slicer. Nothing runs at import, and torch, Qt and VTK packages are not installed. ensure_monorepo_import_paths appends to sys.path rather than prepending, and the module widget calls it only when opened."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "EXTENSION_DEPENDS \"NA\" matches build_dependencies []. The Lib/*.py files are listed in SCRIPTS. The hub, python_client and image_display trees are installed via install(DIRECTORY), which covers the files the module imports. Scripts and Dockerfiles are excluded. The catalog entry is well-formed, with scm_revision set to the branch \"main\", which is allowed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is MIT. The acknowledgements mention third-party projects (SlicerLive, OHIF, Slim) only as descriptions. Distribution of the SPA bundles is a separate release artifact that I did not audit."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The structure is a normal ScriptedLoadableModule with deferred heavy imports, a hub subprocess managed through QProcess, cleanup handlers and offline CTests. Minor issues: the SPA download blocks the GUI thread with processEvents, extraction targets the installed module directory, and live_scene_export inserts guessed paths into sys.path."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "There is extensive documentation (README, docs, hub README), tests and demo hubs. It is a niche but coherent informatics tool. The documentation has no explicit clinical-use disclaimer, but sharing risks are described in the dialogs."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "SPA clients zip downloaded from a mutable GitHub release with no integrity check, then served by the hub",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 230,
+   "line_end": 230,
+   "evidence": "urlretrieve(SPA_CLIENTS_ZIP_URL, tmp_path, reporthook=_reporthook)",
+   "explanation": "The zip is fetched over HTTPS from a release asset that the author can replace. It is extracted over existing folders in the module's hub directory, and the local hub then serves the JS/HTML to the user's browser. There is no hash or signature check. The extraction itself is protected by safe_extract_zip, and the user confirms the download, so this is a supply-chain hygiene issue and not an exploit.",
+   "suggestion": "Pin a versioned release URL with an expected SHA-256 digest that is verified before extraction. Extract to a user-writable location rather than the installed extension directory.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Default hub is a third-party cloud service, and the mock-auth variant allows impersonation",
+   "file": "WebSubInterface/Lib/hub_presets.py",
+   "line_start": 20,
+   "line_end": 36,
+   "evidence": "\"hub_endpoint\": \"https://bellehumeur-engineering.com/api/hub\",",
+   "explanation": "The default hub preset is SLICER-HUB-CLOUD-OIDC at the author's domain. Connecting sends the user's email (as topic), platform, language and timezone there. The mock cloud preset lets anyone mint any topic, so any user could join another user's topic. Connect is user-initiated and the help text discloses this. There is no one-time notice about what leaves the machine when connecting to the default cloud hub.",
+   "suggestion": "Show a one-time consent dialog naming the remote operator and the metadata sent. Consider hiding the mock cloud preset by default.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Live-scene export inserts guessed developer paths into sys.path",
+   "file": "WebSubInterface/image_display/lib/live_scene_export.py",
+   "line_start": 59,
+   "line_end": 60,
+   "evidence": "if path not in __import__(\"sys\").path:\n            __import__(\"sys\").path.insert(0, path)",
+   "explanation": "The code probes sibling or home directories such as ~/src/pw46/SlicerLive/LiveStory, which look like leftovers from the author's setup. It inserts a matching directory at the front of sys.path with a generic package name (LiveStoryLib). That is only reachable when the directory exists, so exposure is low, but it could shadow modules.",
+   "suggestion": "Remove the hardcoded developer paths. Use append instead of insert, or require an explicit setting.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SPA download runs on the GUI thread and extracts into the installed module directory",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 176,
+   "line_end": 241,
+   "evidence": "hub_path = hub_dir()",
+   "explanation": "urlretrieve is called synchronously, with processEvents used to keep the UI alive. The target is hub_dir(), inside the Slicer extension install tree, which is often read-only or wiped on extension update. The result is a failed extraction or lost data.",
+   "suggestion": "Download in a worker thread and extract into a user data folder. Pass that folder to the hub through an environment variable such as HUB_WEBSITE_ROOT.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Contents of the externally released spa-clients.zip and the SPA clients' JavaScript",
+  "The deployed cloud hubs (bellehumeur-engineering.com) and their data handling",
+  "Full reads of ImageDisplayClient.py, ConferenceDialog.py, the hub routes, oauth_tokens.py and python_client's oidc_browser.py",
+  "Behavior at runtime; no code was executed",
+  "License terms for bundled docs images and third-party content",
+  "The Docker and Fly deployment scripts, which are excluded from the installed package"
+ ],
+ "questions_for_author": [
+  "Is the spa-clients release asset reproducibly built, and can you publish a SHA-256 for it?",
+  "Which data does the cloud hub operator retain (audit logs, payload store)? Is a privacy statement available for users of the default cloud hub?",
+  "Can the leftover developer-machine paths in live_scene_export.py be removed?"
+ ]
+}

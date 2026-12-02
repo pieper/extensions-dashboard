@@ -1,0 +1,89 @@
+{
+ "purpose": "SlicerUPS is a CLI-first and Python library client for DICOMweb UPS-RS (PS3.18 section 11) that allows users and scripts in 3D Slicer to search, create, watch (via WebSocket or polling), cancel, and download/import outputs of DICOM workitems. It targets informatics users and developers integrating 3D Slicer with DICOMweb/UPS-RS PACS and AI orchestration servers.",
+ "summary": "SlicerUPS provides a clean, dependency-light Python and CLI client for DICOMweb UPS-RS (PS3.18) with a 3D Slicer bridge (`SlicerUPS.import_outputs`) to load downloaded output DICOM instances into the MRML scene. The extension is MIT-licensed, has a valid CMake build configuration, and does not modify Slicer's Python environment at startup. Two non-blocking issues should be addressed: validating `instance_uid` in `download_outputs()` before constructing local file paths (`tmp / f\"{instance_uid}.dcm\"`), and fixing the `scheme:value` argument unpacking order in `scripts/run_ups.py`.\n\n🟢 Recommend merge",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected all 16 text files in the repository. There is no telemetry, hidden network traffic, command execution, or unsafe deserialization (`yaml.safe_load` and `json.loads` are used). One input-validation concern was identified in `slicer_ups_client/client.py` where `instance_uid` from a server response is used directly in a filename (`tmp / f\"{instance_uid}.dcm\"`) without checking for path traversal characters."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Inspected `SlicerUPS.py`, `slicer_ups_client/*.py`, `scripts/run_ups.py`, and `hooks/*.py`. No packages are installed at import or startup, `requests` and `websocket-client` are imported lazily inside `DicomwebClient`, and `yaml` is imported lazily inside `catalog.py` using `yaml.safe_load`. No global state or Slicer monkey-patching occurs at module import."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Inspected `CMakeLists.txt` and the repository layout at commit `57644bd63a2cf60c6cb7ca0801b719aa410d33ba`. `slicerMacroBuildScriptedModule` installs `SlicerUPS.py` and the `slicer_ups_client`, `scripts`, and `hooks` directories, so `import slicer_ups_client` works when Slicer loads the scripted module directory. `EXTENSION_DEPENDS` is `\"NA\"`, matching the catalog entry."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Inspected `LICENSE` and all source files. The repository is licensed under the MIT License (Copyright 2026 Daniil Solgalov) and bundles no third-party code or restricted weights."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected `SlicerUPS.py`, `slicer_ups_client/*.py`, `scripts/run_ups.py`, and `tests/*.py`. The UPS-RS client is cleanly structured and well-tested, with two minor bugs: `scripts/run_ups.py` swaps `scheme` and `value` when `--code scheme:value` is passed, and `Watcher._shared` never evicts closed subscriptions. Note that `UPSClient.watch` / `run` are synchronous blocking calls if invoked on the Slicer GUI thread."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Inspected `README.md`, `SlicerUPS.py`, `hooks/`, and `tests/`. The module is intentionally hidden in the Slicer GUI (`self.parent.hidden = True`) as an alpha CLI/Python library bridge (`slicer_ups_client` + `SlicerUPS.import_outputs`), and is well-documented with CLI usage examples, hooks examples, and unit tests."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Unvalidated SOP Instance UID from server response used to construct output file path",
+   "file": "slicer_ups_client/client.py",
+   "line_start": 325,
+   "line_end": 329,
+   "evidence": "                instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                if not (item_study and series_uid and instance_uid):\n                    continue\n                path = tmp / f\"{instance_uid}.dcm\"\n                data = self._web.request(",
+   "explanation": "In `UPSClient.download_outputs`, `instance_uid` is read directly from the server-provided DICOM JSON dataset (`00081155` Referenced SOP Instance UID) and interpolated into `tmp / f\"{instance_uid}.dcm\"` without validating that it is a valid DICOM UID or stripping path separators. If a compromised or malicious DICOMweb server returns a `ReferencedSOPInstanceUID` containing `../` or an absolute path, `path.write_bytes(...)` will write arbitrary files outside `tmp` (`out_dir`), potentially overwriting user files.",
+   "suggestion": "Validate that `item_study`, `series_uid`, and `instance_uid` match the DICOM UID character set (digits and dots only, or use `Path(instance_uid).name` / check that `path.resolve().parent == tmp.resolve()`) before using them in URL paths and local filenames.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "CLI `--code scheme:value` parser swaps `scheme` and `value`",
+   "file": "scripts/run_ups.py",
+   "line_start": 118,
+   "line_end": 119,
+   "evidence": "    value, _, scheme = args.code.partition(\":\")\n    return Code(value=value, scheme=scheme or \"99CLARUS\", meaning=\"\")",
+   "explanation": "The CLI help text (`scripts/run_ups.py` line 48), module docstring (line 6: `--code 99CLARUS:CT-ORGAN-SEG`), and `README.md` (line 50 and line 57: `value or scheme:value`) document that `--code` accepts `scheme:value` or bare `value`. However, `_resolve_code` unpacks `args.code.partition(\":\")` as `value, _, scheme`, which reverses `scheme` and `value` whenever a colon is present (producing `Code(value=\"99CLARUS\", scheme=\"CT-ORGAN-SEG\")`).",
+   "suggestion": "If `\":\" in args.code`, unpack as `scheme, _, value = args.code.partition(\":\")` (or check whether `sep` is non-empty and assign `scheme, value` accordingly).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cached `Subscription` in `Watcher._shared` is never evicted on close or disconnect",
+   "file": "slicer_ups_client/watcher.py",
+   "line_start": 169,
+   "line_end": 172,
+   "evidence": "        sub = Subscription(self._client, workitem_uid, ae_title, ws)\n        with self._lock:\n            self._shared[key] = sub\n        return sub",
+   "explanation": "`Watcher.subscribe` caches `Subscription` instances in `self._shared[(workitem_uid, ae_title)]` and returns the cached instance on subsequent calls, but `Subscription.close()` never removes the closed subscription from `Watcher._shared`, and `Watcher._watch_ws` never closes or evicts the subscription when the channel closes or reaches a terminal state. If `watch(..., mode=\"auto\")` fails in `_watch_ws` or is called again for the same `(workitem_uid, ae_title)`, `self._shared` continues holding the dead `Subscription`.",
+   "suggestion": "Evict `key` from `self._shared` when a subscription is closed or when `_watch_ws` exits.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "`EXTENSION_ICONURL` and `EXTENSION_SCREENSHOTURLS` not set in `CMakeLists.txt`",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 17,
+   "evidence": "set(EXTENSION_HOMEPAGE \"https://github.com/clicker71/SlicerUPS\")\nset(EXTENSION_CATEGORY \"Informatics\")\nset(EXTENSION_CONTRIBUTORS \"Daniil Solgalov (Clarus PACS)\")\nset(EXTENSION_DESCRIPTION\n  \"CLI-first DICOMweb UPS-RS (PS3.18) task requester and watcher.\")\nset(EXTENSION_STATUS \"Alpha\")\nset(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "`CMakeLists.txt` does not set `EXTENSION_ICONURL` or `EXTENSION_SCREENSHOTURLS`, even though `SlicerUPS.png` and `demo.png` are present in the repository root.",
+   "suggestion": "Set `EXTENSION_ICONURL` and `EXTENSION_SCREENSHOTURLS` in `CMakeLists.txt` pointing to the raw GitHub URLs for `SlicerUPS.png` and `demo.png`.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Did not execute the test suite or build the extension in a 3D Slicer build environment.",
+  "Did not test against a live DICOMweb UPS-RS server."
+ ],
+ "questions_for_author": [
+  "In `scripts/run_ups.py`, `_resolve_code` parses `--code 99CLARUS:CT-ORGAN-SEG` as `value=\"99CLARUS\", scheme=\"CT-ORGAN-SEG\"`, which is the opposite of the README and help text (`scheme:value`). Was `scheme, _, value = args.code.partition(\":\")` (when `:` is present) intended?",
+  "Should `UPSClient.download_outputs` validate `instance_uid` (and `item_study` / `series_uid`) to ensure a server response cannot traverse directories when writing `<instance_uid>.dcm`?"
+ ]
+}
