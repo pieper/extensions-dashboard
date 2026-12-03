@@ -1,0 +1,130 @@
+{
+ "purpose": "MHubRunner lets 3D Slicer users browse the MHub.ai model catalog, pull the corresponding Docker images, run them on a loaded volume, and load the resulting DICOM SEG, JSON/CSV tables and annotations back into the scene. It targets researchers who want containerized medical-imaging AI models inside Slicer without leaving the application.",
+ "summary": "Well-structured extension: MIT licensed, CMake installs every Python file the modules import, no pip installs or PyTorch, `requests` imported lazily, containers run with `--network=none` and a read-only input mount, and run manifests deliberately omit patient identifiers. Two real defects: a Windows `shell=True` file-open path that allows command injection from a crafted output filename, and a substring-based commercial-use license heuristic that misclassifies restrictive licenses (e.g. \"not permitted\" contains \"mit\"). Also committed `.pyc`/`.DS_Store` artifacts and unpinned `:latest` images. Large parts of the 5,274-line module were not inspected, so this review is partial.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected MHubRunner.py network/subprocess usage: only a GET to https://mhub.ai/api/v2/models/detailed (no user data sent), Docker runs with --network=none and read-only input mount, no eval/exec/pickle. However openFile() uses subprocess.run(['start', '', file_path], shell=True) on Windows (lines 4487-4496), a shell-injection path."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip_install, no torch, no sys.path or environment mutation at import; requests and subprocess are imported inside functions (e.g. lines 3440-3441, 3217). Only Slicer-provided modules (DICOMSegmentationPlugin, vtkSegmentationCorePython) are imported."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "MHubRunner/CMakeLists.txt lines 33-44 list every Python file present (MHubRunner.py, MHubRunnerLib/*, MHubRunnerModelHandlers/*, handlers/gc_grt123_lung_cancer.py) and build_info.py is generated via configure_file; EXTENSION_DEPENDS matches build_dependencies. But a stale compiled MHubRunner/__pycache__/MRunner2.cpython-39.pyc and two .DS_Store files are committed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is MIT (2025 Leonard Nürnberg), permitting distribution. Model weights are pulled as Docker images from mhubai/* and their per-model licenses are surfaced in the UI; the extension itself bundles no third-party code or weights."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read base.py, run_manifest.py, gpu_requirements.py, handlers and parts of MHubRunner.py: manifest path validation, symlink-escape checks and atomic writes are careful, and long Docker work runs through a timer-based ProgressObserver. But _license_allows_commercial_use (lines 3387-3403) uses naive substring matching, and runs use the unpinned mhubai/<model>:latest tag."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README documents requirements, a step-by-step workflow and a screenshot, six unit tests are registered in Testing/Python/CMakeLists.txt, model provenance comes from MHub.ai, and the README carries an explicit 'validate results independently' disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Windows file-open uses shell=True, allowing command injection from output filenames",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 4487,
+   "line_end": 4496,
+   "evidence": "        if sys.platform.startswith('win'):\n            subprocess.run(['start', '', file_path], shell=True)\n        elif sys.platform.startswith('darwin'):\n            subprocess.run(['open', file_path])\n        else:  # Assume Linux or other Unix-like systems\n            subprocess.run(['xdg-open', file_path])",
+   "explanation": "On Windows, shell=True routes the argument list through cmd.exe; list2cmdline does not quote a path without spaces, so a file named e.g. 'report&calc.txt' in the run output directory becomes two commands. Output filenames are written by the pulled model container (mhubai/<model>:latest), so a compromised or malicious image can plant such a name; when the user opens that output from the module, arbitrary commands run with the user's privileges. Requires Windows plus a user click, hence major rather than blocking.",
+   "suggestion": "Use os.startfile(file_path) on Windows (or subprocess.run(['cmd','/c','start','',file_path]) without shell=True) and keep the list form on macOS/Linux.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Commercial-use license check uses substring matching and misclassifies restrictive licenses",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 3387,
+   "line_end": 3403,
+   "evidence": "        text = license_text.lower()\n        if \"mit\" in text:\n            return True\n        if \"apache\" in text:\n            return True\n        if \"cc\" in text or \"creative commons\" in text:\n            return \"nc\" not in text",
+   "explanation": "Any license string containing the letters 'mit' (e.g. 'Use is not permitted for commercial purposes', 'submit', 'limit') is reported as commercial-use allowed, and any string containing 'cc' (e.g. 'according to the terms, commercial use is prohibited') is treated as a Creative Commons license without 'nc'. The resulting commercial_use flag is shown to users in the model table and license summary, so a user can be told a research-only model is cleared for commercial use.",
+   "suggestion": "Match on normalized license identifiers/names (exact tokens such as 'MIT', 'Apache-2.0', 'CC-BY-NC-4.0') or, better, display the raw license text from the API and let the user judge, rather than deriving a boolean from substrings.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Model catalog is fetched from mhub.ai when the model list loads",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 3458,
+   "line_end": 3463,
+   "evidence": "            MHUBAI_API_ENDPOINT_MODELS = \"https://mhub.ai/api/v2/models/detailed\"\n\n            try:\n                response = requests.get(MHUBAI_API_ENDPOINT_MODELS, timeout=10)\n                response.raise_for_status()",
+   "explanation": "Opening the module contacts mhub.ai to download the public model catalog. The request is a plain GET with no image data, identifiers or telemetry, and failures fall back to the cache, so this is not a data-leak finding; it is worth documenting in the README so offline users know a network call happens.",
+   "suggestion": "Mention the catalog download in the README/help text and consider an explicit 'refresh catalog' action instead of fetching on first use.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Runs execute the unpinned mhubai/<model>:latest tag",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 4667,
+   "line_end": 4674,
+   "evidence": "            \"-v\", f\"{input_dir}:/app/data/input_data:ro\",\n            \"-v\", f\"{output_dir}:/app/data/output_data:rw\",\n            f\"mhubai/{model.name}:latest\",",
+   "explanation": "The manifest records an image digest, but execution always uses ':latest', so the code that actually runs can change between the pull the user reviewed and the run. Combined with the fact that the container gets a read-write mount of the output directory, an upstream tag change silently changes what executes on user data.",
+   "suggestion": "Run the digest recorded at pull time (docker run <image>@sha256:...) or at least warn when the local digest differs from the one recorded for the model.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Committed build artifacts and OS metadata files",
+   "file": "MHubRunner/__pycache__/MRunner2.cpython-39.pyc",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "A stale compiled module (MHubRunner/__pycache__/MRunner2.cpython-39.pyc, 54 KB, from a module name that no longer exists) plus .DS_Store files at the repository root and in MHubRunner/ are committed. They are not installed by CMake, so they do not break loading, but they bloat the repository and the .pyc is a stale binary of unknown provenance.",
+   "suggestion": "Remove the committed .pyc and .DS_Store files and add __pycache__/ and .DS_Store to .gitignore.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Large blocks of commented-out SSH/SCP code remain in the logic class",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 3058,
+   "line_end": 3109,
+   "evidence": "#                 subprocess.run([\"ssh\", hostid, \"exit\"], timeout=5, check=True)",
+   "explanation": "Dead remote-host code (ssh/scp helpers, host discovery) is left commented out in MHubRunner.py and in the logic class around lines 4513-4557. It is inert, but it makes the security review of the subprocess surface harder and suggests unfinished remote-execution features.",
+   "suggestion": "Delete the commented-out SSH/SCP code paths.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "README badges still point to the previous AIM-Harvard repository",
+   "file": "README.md",
+   "line_start": 6,
+   "line_end": 7,
+   "evidence": "    <a href=\"https://github.com/AIM-Harvard/SlicerMHubRunner/actions/workflows/lint.yml\">\n      <img src=\"https://github.com/AIM-Harvard/SlicerMHubRunner/actions/workflows/lint.yml/badge.svg?branch=main\" alt=\"Lint status\">",
+   "explanation": "The catalog entry points to MHubAI/SlicerMHubRunner while the README badges reference AIM-Harvard/SlicerMHubRunner, so the lint status badge may show stale or missing results for users checking build health.",
+   "suggestion": "Update the badge URLs to the MHubAI organization.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Most of MHubRunner/MHubRunner.py was not read: lines ~200-3140 (parameter node, widget, model table, settings UI, run orchestration), 3560-4400 (Docker detection, GPU listing, output loading), and 5000-5274 (segmentation import, tests).",
+  "The two .ui files (Resources/UI/MHubRunner.ui, MHubRunnerSettings.ui) and the 27 icon files were not inspected.",
+  "MHubRunner/MHubRunnerLib/build_info.py.in, .pre-commit-config.yaml, .github/workflows/lint.yml, .vscode/*, and five of the six test files were not read.",
+  "I could not verify the upstream repository, the exact commit 3a06d789da065807440c688abd2be75450d58fb2, the mhub.ai API response schema, or the licenses of the individual mhubai/* Docker images.",
+  "I could not build the extension, run the unit tests, or check CI/CDash results; no network or execution tools were available.",
+  "Callers of openFile(), addFilesToDatabase(operation='move') and the output-loading path were not traced, so the reachability of the shell=True path and of file deletion was not confirmed."
+ ],
+ "questions_for_author": [
+  "What calls MHubRunnerLogic.openFile(), and can the opened path come from a filename produced by the model container rather than from a user-chosen directory?",
+  "How is the commercial_use flag used besides display — does it gate any run or download action?",
+  "Would you consider running images by the digest recorded in the run manifest instead of the ':latest' tag?"
+ ]
+}

@@ -1,0 +1,116 @@
+{
+ "purpose": "A Slicer scripted module (SyntheticCTEvaluation, packaged as the ImageCompare extension) that computes MAE and ME between a synthetic CT and a ground-truth CT inside a labelmap mask, plus an error-map volume and a Dice-versus-HU threshold plot. It is intended for medical physics and synthetic-CT researchers.",
+ "summary": "The extension is small, has no network, install-time, or shared-environment side effects, and is Apache 2.0 licensed. The main defect is the unit test, which calls logic.hasImageData(), a method that does not exist, so the only test cannot pass. The catalog also tracks the \"master\" branch rather than a fixed revision. There are also soundness gaps: mask normalization divides by a possibly zero max, and the table and plot state is not reset between runs. I did not run anything; the review is from the files listed.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read SyntheticCTEvaluation.py in full: no network calls, subprocess, pickle, eval or exec. Output is written only to the user-selected volume node via sitkUtils.PushVolumeToSlicer (line 275). The only external download is in the test (lines 316-321), which is not run at user runtime."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path changes, no global logging or VTK monkey-patching. The module imports SimpleITK, numpy and sitkUtils at module top (lines 8-10), which Slicer already bundles. EXTENSION_DEPENDS is NA and build_dependencies is empty, consistent with that."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt (lines 13-19) lists SyntheticCTEvaluation.py and the icon, which exists at SyntheticCTEvaluation/Resources/Icons/SyntheticCTEvaluation.png. Catalog scm_revision is 'master', a moving branch, so the built revision is not pinned. Project and module names (ImageCompare vs SyntheticCTEvaluation vs README 'SlicerSyntheticCTEvaluation') are inconsistent."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the full Apache License 2.0 text and README.md line 9 states Apache 2.0. No bundled third-party code or weights were found."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The test at line 326 calls logic.hasImageData(volumeNode), which is not defined anywhere in the module (search confirmed). binarizeNumpyMask (lines 181-182) divides by img_np.max() with no guard, so an empty mask gives NaN. hasTable (lines 215-217) means the table and plot are created only once per logic instance, and the TODO on line 260 notes the table is not cleared between runs."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "README is short and gives no usage instructions or sample data. The only test is broken, and the other test CMake block is commented out (Testing/Python/CMakeLists.txt line 2). The help text has typos ('quatifies', line 28). Tier 3 is declared."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Unit test calls a method that does not exist, so the test always fails",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 324,
+   "line_end": 326,
+   "evidence": "volumeNode = slicer.util.getNode(pattern=\"FA\")\n      logic = SyntheticCTEvaluationLogic()\n      self.assertIsNotNone( logic.hasImageData(volumeNode) )",
+   "explanation": "test_SyntheticCTEvaluation1 calls logic.hasImageData(volumeNode), but SyntheticCTEvaluationLogic defines no such method (only binarizeNumpyMask and run). The test raises AttributeError, and the module's only test cannot pass in CI or at runtime. The test also downloads data from an old slicer.kitware.com midas URL, which may be unreachable.",
+   "suggestion": "Replace the assertion with a real check, for example calling logic.run() on the FA data with a constructed mask, and assert on the returned MAE/ME. Consider a more stable data source.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Mask normalization divides by max without a guard",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 179,
+   "line_end": 185,
+   "evidence": "img_np -= img_np.min()\n     img_np /= img_np.max()\n     img_np[img_np>0.5]=1",
+   "explanation": "binarizeNumpyMask subtracts the minimum then divides by the maximum. If the mask is constant (for example an empty labelmap), img_np.max() is 0 after subtraction and the division yields NaN or warnings, which then propagate to the mask comparisons. The code does not report this to the user.",
+   "suggestion": "Check for an empty mask or a zero range and raise a user-visible error (slicer.util.errorDisplay) before computing.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Plot table and chart state persist across runs and are not cleared",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 215,
+   "line_end": 220,
+   "evidence": "if self.hasTable == False:\n\n        self.hasTable = True\n\n        # Create table",
+   "explanation": "On the first run hasTable is set and the table and plot nodes are created. Later runs overwrite rows but never empty the table, and the TODO notes this. Node creation also uses the default names, so repeated uses across a session can produce stale or confusing plot state. Logic state is held on the instance rather than in a parameter node.",
+   "suggestion": "Use a parameter node and reset or reuse the table and plot nodes explicitly. Address the TODO on line 260.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog tracks the moving 'master' branch instead of a fixed revision",
+   "file": "ImageCompare.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "scm_revision is 'master', so the built extension can change without a catalog update. The review covers commit fd4a7d1 specifically; later master commits are not covered by this review.",
+   "suggestion": "Pin scm_revision to a specific commit hash that has been reviewed.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Naming inconsistencies and sparse documentation",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 4,
+   "evidence": "# SlicerSyntheticCTEvaluation\nThis extension assesses synthetic CT conversion accuracy.\nMean Absolute Error (MAE) and Mean Error (ME) are computed bewteen genearated image and ground truth.",
+   "explanation": "The catalog and extension are called ImageCompare, the CMake project is ImageCompare, the module is SyntheticCTEvaluation, and the README title is SlicerSyntheticCTEvaluation. The module description has typos ('quatifies', 'extenson', 'bewteen', 'genearated'). The README has no usage steps or sample data, and the homepage link points to a wiki page that may not exist.",
+   "suggestion": "Harmonize names and fix typos. Add usage instructions and a sample-data reference. These are non-blocking suggestions.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Layout is changed and the 'Bone threshold' plot is hard-coded",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 264,
+   "line_end": 276,
+   "evidence": "layoutManager.setLayout(layoutWithPlot)",
+   "explanation": "run() switches the user's layout to one with a plot view and sets slice viewer backgrounds without asking. The threshold list is fixed at 100 to 1000 HU, and the title says 'Bone threshold' even though the metric applies to any mask. These are behavior choices a user may find surprising.",
+   "suggestion": "Document these side effects, or make the layout switch and thresholds optional.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Did not run CMake, the extension build, the Slicer test suite, or any code; the review is from reading files only.",
+  "Did not check the live scm_url or confirm that commit fd4a7d1 matches the files listed.",
+  "Did not verify the SampleData URL or checksum, or whether the Slicer API calls (sitkUtils, setSliceViewerLayers, plots logic) behave as used against the targeted Slicer version.",
+  "Did not inspect the icon PNG contents or the screenshot."
+ ],
+ "questions_for_author": [
+  "Is hasImageData intended to be a method on the logic class? If so, it is missing; if not, what should the test check?",
+  "Will you pin scm_revision to a reviewed commit rather than master?",
+  "Which module name is intended for users: ImageCompare or SyntheticCTEvaluation?"
+ ]
+}

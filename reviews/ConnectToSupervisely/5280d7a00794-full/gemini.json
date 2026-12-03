@@ -1,0 +1,89 @@
+{
+ "purpose": "ConnectToSupervisely integrates 3D Slicer with the Supervisely computer vision platform so that annotators and reviewers can download volumetric datasets, create or edit 3D mask segmentations and volume tags, and manage Labeling Jobs directly within Slicer. It provides two scripted modules: Supervisely Labeling Jobs Annotating (for annotators) and Supervisely Labeling Jobs Reviewing (for reviewers).",
+ "summary": "ConnectToSupervisely (commit `5280d7a007948ac0486b57edaf55aefdb6479c6a`) provides two scripted modules for annotating and reviewing 3D volumetric labeling jobs on the Supervisely platform. The extension is MIT-licensed, its catalog entry and CMake packaging are valid, and it contains no malicious behavior or unauthorized data transmission. The primary non-blocking concern is in `moduleLib/utils.py`, where opening the module triggers `pip_install` of `supervisely==6.74.48` and its missing requirements without a cancel option, automatically restarts Slicer (even on failure), and can pull in `opencv-python` or transitive dependency updates.\n\n🟢 Recommend merge",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected all Python files, CMake files, and workflows at commit 5280d7a007948ac0486b57edaf55aefdb6479c6a. Network communication only occurs with the user-configured Supervisely server after explicit login, and no malicious or covert behavior was found. API credentials when \"Remember login\" is checked are saved to `~/supervisely_slicer.env`."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Inspected `ConnectToSupervisely/moduleLib/utils.py`. Package installation is deferred until the user opens the module (`setup()`), and uses `--no-deps` for `supervisely==6.74.48` while skipping already-installed direct requirements. However, it uses an info-only dialog (no cancel option), automatically restarts Slicer (including on failure), and installs missing direct dependencies without `--no-deps`, which can pull in `opencv-python` (non-headless) and upgrade Slicer's bundled packages via transitive dependencies."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Inspected `CMakeLists.txt`, `ConnectToSupervisely/CMakeLists.txt`, `ConnectToSupervisely.s4ext`, and the catalog JSON entry. All Python scripts (`labelingJobsAnnotating.py`, `labelingJobsReviewing.py`), `moduleLib` modules, UI files, and icons exist and are properly installed via `slicerMacroBuildScriptedModule`."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Inspected `LICENSE` and all source files. The extension is distributed under the standard permissive MIT License (Copyright (c) 2024 Supervisely Ecosystem), which clearly permits distribution."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected `labelingJobsAnnotating.py`, `labelingJobsReviewing.py`, `baseLogic.py`, `segmentation.py`, `ui.py`, and `utils.py`. The module structure follows Slicer's `ScriptedLoadableModule` conventions, with minor bugs in `cleanup()` (calling `slicer.mrmlScene.Clear()` and referencing `dotenv` when uninstalled) and `segmentClass.__init__`."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Inspected `README.md`, `FOR_DEVELOPERS.md`, and the UI/Logic implementations. The extension provides a well-documented workflow with step-by-step instructions and screenshots for both annotators and reviewers working with Supervisely 3D volume labeling jobs."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unconditional package installation, automatic restart, and transitive dependency risks (including opencv-python) on module setup",
+   "file": "ConnectToSupervisely/moduleLib/utils.py",
+   "line_start": 165,
+   "line_end": 167,
+   "evidence": "            missing = get_missing_requirements()\n            if missing:\n                slicer.util.pip_install(\" \".join(shlex.quote(r) for r in missing))",
+   "explanation": "When the user opens either module in this extension, `import_supervisely()` displays an informational dialog (\"OK\" button only, no Cancel option) and immediately runs `install_supervisely()`, followed by `slicer.util.restart()`. Although `supervisely==6.74.48` is installed with `--no-deps` and `get_missing_requirements()` skips direct dependencies of `supervisely` that are already installed in Slicer, `slicer.util.pip_install` is invoked without `--no-deps` for all missing direct requirements. Furthermore, `supervisely` has a very large dependency tree including `opencv-python` (non-headless, which bundles Qt binaries that can conflict with Slicer's Qt), and transitive dependencies of missing packages can upgrade or downgrade Slicer-bundled packages (such as `numpy`, `requests`, `urllib3`, or `pillow`). In addition, if installation fails in `import_supervisely()`, the exception handler calls `slicer.util.restart()`, which can trap the user in an infinite restart loop if the module is set as the startup module.",
+   "suggestion": "Prompt the user with a confirmation dialog (`confirm` rather than `info`) before installing packages or restarting Slicer, do not automatically restart Slicer on installation failure, and filter out or replace `opencv-python` with `opencv-python-headless` (and avoid upgrading already-installed transitive packages) when installing missing requirements.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "API credentials stored in plaintext file in home directory and retained after Disconnect",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 47,
+   "line_end": 47,
+   "evidence": "ENV_FILE_PATH = os.path.join(Path.home(), \"supervisely_slicer.env\")",
+   "explanation": "When a user logs in with \"Remember login\" checked, `Api.from_credentials(..., env_file=ENV_FILE_PATH)` stores the Supervisely API token/credentials in `~/supervisely_slicer.env` with default file permissions and does not remove `SERVER_ADDRESS` or `API_TOKEN` from the file when the user clicks \"Disconnect\" (which only sets `KEEP_LOGGED=False` and unsets `LOGIN_NAME`). On shared or multi-user systems, default permissions may allow other local users to read the file, and disconnecting does not clear the stored token from disk.",
+   "suggestion": "Restrict permissions on `supervisely_slicer.env` (e.g., `os.chmod(ENV_FILE_PATH, 0o600)`) or use `qt.QSettings` / system keyring, and unset the stored API token when the user clicks Disconnect.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Widget cleanup() unconditionally clears the entire MRML scene and can raise NameError if dotenv is not installed",
+   "file": "ConnectToSupervisely/labelingJobsAnnotating.py",
+   "line_start": 147,
+   "line_end": 150,
+   "evidence": "    def cleanup(self):\n        \"\"\"Called when the application is about to close.\"\"\"\n        slicer.mrmlScene.Clear()\n        dotenv.unset_key(ENV_FILE_PATH, \"ACTIVE_SLY_MODULE\")",
+   "explanation": "In both `labelingJobsAnnotatingWidget.cleanup()` and `labelingJobsReviewingWidget.cleanup()`, if `supervisely` / `dotenv` was not imported (for example, when `ready_to_start` is False), `dotenv` is undefined and calling `cleanup()` raises a `NameError`. Additionally, calling `slicer.mrmlScene.Clear()` inside widget `cleanup()` when reloading or closing modules can unexpectedly wipe the user's entire MRML scene even if they were working with other data in Slicer.",
+   "suggestion": "Check whether `dotenv` is available before calling `dotenv.unset_key`, and avoid unconditionally clearing the entire MRML scene in `cleanup()`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "UnboundLocalError for numOfSegments in segmentClass.__init__ when segmentationNode is None",
+   "file": "ConnectToSupervisely/moduleLib/segmentation.py",
+   "line_start": 29,
+   "line_end": 38,
+   "evidence": "        if self.path and not self.segment:\n            volumeNode = slicer.util.loadLabelVolume(self.path)\n            if not self.segmentationNode:\n                self.segmentationNode = slicer.vtkMRMLSegmentationNode()\n            else:\n                numOfSegments = self.segmentationNode.GetSegmentation().GetNumberOfSegments()\n            slicer.modules.segmentations.logic().ImportLabelmapToSegmentationNode(\n                volumeNode, self.segmentationNode\n            )\n            self.segment = self.segmentationNode.GetSegmentation().GetNthSegment(numOfSegments)",
+   "explanation": "In `segmentClass.__init__`, if `self.path` is provided and `self.segmentationNode` is `None`, the `if not self.segmentationNode:` branch initializes `self.segmentationNode` without defining `numOfSegments`, causing `GetNthSegment(numOfSegments)` on line 38 to raise `UnboundLocalError: local variable 'numOfSegments' referenced before assignment`.",
+   "suggestion": "Initialize `numOfSegments = 0` in the `if not self.segmentationNode:` branch (or compute `numOfSegments` before `ImportLabelmapToSegmentationNode` in both branches).",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Full transitive dependency tree of supervisely==6.74.48 on PyPI across all target platforms/Python versions (Slicer 5.9+/Python 3.12 compatibility with supervisely==6.74.48 was not tested at runtime).",
+  "Live interaction with a Supervisely server instance."
+ ],
+ "questions_for_author": [
+  "Does `supervisely==6.74.48` (and its dependencies) support Python 3.9+ / 3.12 in newer 3D Slicer releases, given that the README states Python 3.8 to 3.9?",
+  "Can `install_supervisely()` exclude `opencv-python` (or substitute `opencv-python-headless`) and prompt the user with a confirmation dialog (`Yes`/`No`) before installing packages and restarting Slicer?"
+ ]
+}

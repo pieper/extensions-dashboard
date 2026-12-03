@@ -1,0 +1,151 @@
+{
+ "purpose": "NeedleFinder is a 3D Slicer scripted module (IGT category) for interactive and automated needle/catheter segmentation in MR and CT, mainly for gynecologic brachytherapy. The repository also carries a large research-reproducibility tree (benchmarks, paper results, dev tooling) that is not part of the Slicer module itself.</purpose>\n<parameter name=\"summary\">The module's Python sources listed in NeedleFinder/CMakeLists.txt all exist, and the code shows no obvious exfiltration or concealed behavior. However, CMake lists NeedleFinder/NeedleFinderLib/needle_unet3d.onnx as a module resource, and tha",
+ "summary": "",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No telemetry or exfiltration was found in NeedleFinder/NeedleFinder.py or NeedleFinderLib. The concerns are runtime native compilation via subprocess in RustCore.py (lines 182-204) and an unverified GitHub download in the self-test (NeedleFinder.py lines 2367-2376). The Rust/C++ fallback is only partly read, so this is not fully assessed."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "The module imports onnxruntime lazily inside try/except (NeuralNeedleNet.py lines 80, 636) and does not pip-install anything (no pip_install hits in NeedleFinder/). It does not appear to pin or bundle Qt, VTK, or torch. Whether RustCore builds at import time is not confirmed, because the code after line 212 was not read."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "CMakeLists.txt line 28 lists needle_unet3d.onnx as a RESOURCE, but the NeedleFinderLib directory listing contains no such file, while artifacts.lock.json records it at 13 MB. If the file is absent, slicerMacroBuildScriptedModule will fail at configure time. The Python file list in CMake covers every NeedleFinderLib .py file that I compared."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a BSD-3-Clause text under the 3D Slicer extension license header, which permits redistribution. Bundled ONNX/NPZ model weights and their training-data terms (e.g., MSD Task05 prostate data) are not documented, so this is a partial assessment."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "RustCore.py falls back to recompiling C++ and falls through silently (returns None, lines 204-212), and the test relies on network access without checksum verification. The Python search-based heuristics found no obvious bugs in the sections read, but most of the 227 KB TrackingAlgorithms.py and NeedleFinder.py were not read."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README has install and quick-start instructions and a screenshot. The onnxruntime dependency needed for the neural stage is undocumented, and the repository is dominated by paper-reproduction tooling, which makes the extension harder to maintain. Tier 1 is declared."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "CMake lists a resource file that is not in the repository",
+   "file": "NeedleFinder/CMakeLists.txt",
+   "line_start": 28,
+   "line_end": 28,
+   "evidence": "${MODULE_NAME}Lib/needle_unet3d.onnx",
+   "explanation": "The module's RESOURCES list names NeedleFinderLib/needle_unet3d.onnx. The directory listing for NeedleFinder/NeedleFinderLib does not show this file (it shows the other .onnx and .npz files). If it is missing from the source revision, the scripted-module build will fail at configure or install time and the extension cannot be built from the catalog entry. The automated hint says the file is 13 MB and was not readable, so it may be present but not visible to the tools, which is why this is rated medium confidence.",
+   "suggestion": "Confirm that needle_unet3d.onnx is tracked at the pinned revision (ideally pin a commit instead of 'master'). If the file is large, consider downloading it at install time with a checksum, or use Git LFS and document that.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Native library is compiled at runtime from source with cargo/g++/clang++",
+   "file": "NeedleFinder/NeedleFinderLib/RustCore.py",
+   "line_start": 180,
+   "line_end": 204,
+   "evidence": "subprocess.run(\n [\"cargo\", \"build\", \"--release\"],\n cwd=crate_dir,",
+   "explanation": "When the shared library is missing or older than the source, RustCore runs cargo build (and a C++ compiler) inside the installed extension directory, with an environment whose PATH is prepended with ~/.cargo/bin, /opt/homebrew/bin and /usr/local/bin. Users who never asked for a compile step get build tooling run on their machine, and the library is loaded with ctypes. The loaded code is the repository's own source, so this is not a malicious payload, but it is code execution beyond the Slicer module's own install, and failures are silently swallowed (stdout/stderr are DEVNULL, and exceptions are passed). It is worth confirming whether this path runs at import or only on first use (code past line 212 was not read).",
+   "suggestion": "Ship prebuilt, platform-specific binaries through the Slicer extension package, or make the compile an explicit user action with visible errors. Do not silently fall back to compiling on import.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Self-test downloads an external file with no integrity check",
+   "file": "NeedleFinder/NeedleFinder.py",
+   "line_start": 2367,
+   "line_end": 2376,
+   "evidence": "urllib.request.urlretrieve(url, filePath)",
+   "explanation": "The test-case downloads a NRRD from GitHub using urlretrieve and loads it into the scene. The URL path contains a SHA256 label, but nothing verifies the hash. A tampered download would be loaded as image data. The impact is limited to the test, which is run only by developers, and the file is written to slicer.app.temporaryPath.",
+   "suggestion": "Verify the SHA-256 of the downloaded file before loading it, or use SampleData/the Slicer test-data mechanism.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "eval() used on a constructed string in reload-and-test",
+   "file": "NeedleFinder/NeedleFinder.py",
+   "line_start": 1101,
+   "line_end": 1102,
+   "evidence": "evalString = 'globals()[\"%s\"].%sTest()' % (moduleName, moduleName)\n tester = eval(evalString)",
+   "explanation": "moduleName is a default parameter, not user-supplied, so there is no injection path in normal use. It is still an unnecessary eval; a direct lookup is safer and clearer.",
+   "suggestion": "Replace the eval with globals()[moduleName + 'Test']().",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "No documented license or provenance for bundled model weights",
+   "file": "NeedleFinder/NeedleFinderLib",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "reproducibility/artifacts.lock.json: \"NeedleFinder/NeedleFinderLib/needle_unet3d.onnx\"",
+   "explanation": "The extension ships several ONNX and NPZ model weights. The BSD-3 LICENSE covers the code, but there is no statement about the weights' license or the terms of the data they were trained on. The benchmark scripts reference MSD Task05 Prostate data and private clinical cases. Redistribution is probably acceptable, but the terms are not documented.",
+   "suggestion": "Add a short MODEL_CARD or LICENSE note that states the weights' license, training-data sources and their terms, and that clinical data was not redistributed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Undocumented runtime dependency on onnxruntime",
+   "file": "NeedleFinder/NeedleFinderLib/NeuralNeedleNet.py",
+   "line_start": 72,
+   "line_end": 91,
+   "evidence": "import onnxruntime as ort\n ...\n except Exception:\n return None",
+   "explanation": "The Stage 1 neural path needs onnxruntime, which Slicer does not bundle, and the extension does not install it. If the import fails, the function returns None silently, so users get a degraded pipeline with no message. Neither the README nor the CMake file mentions this dependency.",
+   "suggestion": "Document the dependency and how to install it, and show a user-visible message when the neural stage is unavailable.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large non-module tree is committed to the extension repository",
+   "file": "reproducibility/results/2026-10-23-unified-clean-nested-benchmark.json",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "reproducibility/results/2026-10-23-unified-clean-nested-benchmark.json  (1726920 bytes)",
+   "explanation": "Several MB of benchmark JSON, pickle files (flagged for on-demand download by the scan hints), benchmark scripts with hardcoded personal workstation paths (e.g., /home/guillaume/...), docs/_build HTML, and tools that SSH to a named host are committed next to the module. CMake does not install these, so the Slicer package is unaffected. The repository is harder to audit and maintain, and the pickles are a deserialization risk if anyone runs them.",
+   "suggestion": "Move the paper-reproduction material to a separate repository or a release asset, and keep only the module in this repository.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Dev tool runs rsync --delete and remote code over SSH to a fixed host",
+   "file": "reproducibility/../tools/verify_paper_reproduction.py",
+   "line_start": 400,
+   "line_end": 411,
+   "evidence": "\"rsync\", \"-azR\", \"--delete\",",
+   "explanation": "tools/verify_paper_reproduction.py synchronizes local directories into a remote path with --delete and then pipes REMOTE_SCRIPT into a remote Python over ssh (default host 'edelweiss'). This is a developer tool that is not loaded by Slicer, so it does not affect end users. Its defaults are specific to one workstation, and running it could delete files in the remote directory it targets.",
+   "suggestion": "Remove the hard-coded host and paths, or add a dry-run option and an explicit warning about --delete.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry tracks the 'master' branch, not a fixed revision",
+   "file": "NeedleFinder.json",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "\"scm_revision\": \"master\"",
+   "explanation": "The index entry follows a moving branch, so the built code can change without a catalog update. This is not a security defect by itself, but the reviewed source cannot be pinned from this entry.",
+   "suggestion": "Pin scm_revision to a reviewed commit SHA.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The large binary files (needle_unet3d.onnx, the ONNX/NPZ weights, the .pkl results) were not readable, so their contents, provenance, and whether needle_unet3d.onnx exists at the pinned revision could not be verified.",
+  "Most of NeedleFinder/NeedleFinder.py (about 2,600 lines), TrackingAlgorithms.py (227 KB), SceneAndEvaluation.py, and the rest of RustCore.py (after line 212) were not read, so there is no full audit of startup/import behavior or of whether the native build runs at import.",
+  "The Rust and C++ sources (NeedleFinderRust/src/lib.rs, needlefinder_core.cpp) were not inspected.",
+  "No CI results, Slicer build logs, or live GitHub source at scm_revision were available; the source commit ba7442ee was not resolved.",
+  "The Stage 1 model's training provenance and the terms of its training data were not verified.",
+  "Whether reproducibility/results/*.pkl contains patient identifiers was not checked; the metadata files refer to case IDs only.",
+  "conftest.py and tests were only partly read; they stub vtk/slicer modules in sys.modules, which affects only the test process."
+ ],
+ "questions_for_author": []
+}

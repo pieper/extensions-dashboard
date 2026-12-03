@@ -1,0 +1,227 @@
+{
+ "purpose": "MedialSkeleton provides tools for creating medial skeletons/medial templates: two C++ CLI modules (SkeletonTool builds a Voronoi skeleton with pruning via qhull; InflateMedialModel inflates a medial surface) plus a Python module (Synthetic Skeleton) for interactively triangulating point labels into a synthetic medial model and writing .vtk/.cmrep outputs for CM-Rep fitting. It targets shape-analysis researchers working on cardiac/anatomical medial modeling.",
+ "summary": "No network access, telemetry, downloads at runtime, pip installs, or PyTorch; the Python module only touches the MRML scene and files the user picks. License is the Slicer BSD text with an explicit cm-rep permission statement in the README, and the catalog entry (scm_url, inner-build subdirectory, empty build_dependencies matching EXTENSION_DEPENDS \"NA\") is mechanically usable. Quality problems: SkeletonTool hardcodes fopen(\"/dev/null\") and tmpnam(), which likely breaks it on Windows and creates a predictable temp path; several Python/C++ error paths swallow or abort instead of reporting; the module test is a stub. Admission requirements are met; findings are non-blocking ordinary bugs.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched the whole Python tree for pip_install/urllib/requests/subprocess/eval/exec/pickle/torch and network URLs: only documentation links. No data leaves the machine. Concerns are limited to SkeletonTool.cxx tmpnam()/hardcoded temp paths and silent overwriting of same-named .vtk/.cmrep files in the user's output directory."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No package installation, sys.path changes, or Slicer/VTK monkey-patching; imports are Slicer-bundled numpy/vtk/qt/slicer. Utils.py imports PIL (ImageColor) without declaring it, which fails if Pillow is absent from the Slicer Python; qhull is compiled from source in the superbuild rather than installed into Slicer's Python."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "SyntheticSkeleton/CMakeLists.txt lists every SyntheticSkeletonLib file plus the icons/UI, and all of them exist; build_subdirectory inner-build matches EXTENSION_BUILD_SUBDIRECTORY, and EXTENSION_DEPENDS \"NA\" matches empty build_dependencies. Minor: unused ${CMREP_SOURCE_DIR} include path, qhull fetched at build time from a tag rather than a commit, and the catalog pins the moving branch scm_revision \"main\"."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "License.txt is the full 3D Slicer BSD-style contribution/download license, which permits redistribution and states research-only use. README lines 11-13 record the cm-rep author's permission to distribute the derived sources under that license, and the only fetched dependency (qhull, permissive Qhull license) is built from its upstream repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected SkeletonTool.cxx, InflateMedialModel.cxx, SyntheticSkeleton.py and the lib files: the ScriptedLoadableModule structure, parameter node use and observer cleanup are mostly conventional, but SkeletonTool hardcodes /dev/null (breaks on Windows), InflateMedialModel throws uncaught exceptions from main, several Python error paths swallow exceptions or dereference None, and the module test only prints 'Test passed'."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README explains the three modules and their cm-rep provenance, and the modules are usable through GUI/CLI, but there is no usage tutorial or sample data, the module test is a stub (SyntheticSkeleton.py lines 1124-1132), and both CLI XMLs keep the placeholder documentation-url https://github.com/username/project."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "SkeletonTool hardcodes /dev/null as qhull error stream, likely breaking the CLI on Windows",
+   "file": "SkeletonTool/SkeletonTool.cxx",
+   "line_start": 109,
+   "line_end": 119,
+   "evidence": "    static FILE* null = fopen(\"/dev/null\", \"w\");",
+   "explanation": "On Windows (a platform the catalog builds for) fopen(\"/dev/null\",\"w\") returns NULL, and that NULL is passed as the ferr stream to qh_zero/qh_new_qhull. Depending on qhull's NULL handling this either drops all diagnostics or dereferences a NULL FILE* and aborts, so the Voronoi skeleton module can fail or crash on Windows; the Python module also silently degrades because it only logs when slicer.modules.skeletontool is missing.",
+   "suggestion": "Use a portable null sink (e.g. keep the stream on non-Windows and use stderr or a temporary file on Windows), or pass a real FILE* opened from the temporary directory and check fopen for NULL.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Insecure/predictable temporary file created with tmpnam() and later deleted by name",
+   "file": "SkeletonTool/SkeletonTool.cxx",
+   "line_start": 103,
+   "line_end": 106,
+   "evidence": "  char *fnPoints = tmpnam(NULL);\n  string fnVoronoiOutput = string(fnPoints) + \"_voronoi.txt\";\n  cout << fnVoronoiOutput.c_str() << endl;\n  FILE *output = fopen(fnVoronoiOutput.c_str(), \"w\");",
+   "explanation": "tmpnam() returns a predictable name in a shared location and does not create the file, so another local process can pre-create or symlink that path before fopen truncates it (classic symlink/temp-file race, letting a local attacker influence which file gets overwritten). Later remove(fnPoints) (line 313) unlinks a path this program never created, so it can delete an unrelated pre-existing file.",
+   "suggestion": "Use vtk_temp_file / QTemporaryFile or create the file inside the CLI's own temporary output directory with exclusive creation, and do not call remove() on a path that was not created by this process.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "save() overwrites same-named .vtk/.cmrep files in the chosen output folder without confirmation",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 999,
+   "line_end": 1000,
+   "evidence": "    outputDirectory = self.parameterNode.GetParameter(PARAM_OUTPUT_DIRECTORY)\n    saveModel(outputModel, str(Path(outputDirectory) / f\"{outputModel.GetName()}.vtk\"), useRAS=useRAS)",
+   "explanation": "The output directory is user-selected but may be a real data folder (default is slicer.app.temporaryPath); filenames are derived from MRML node names, so pressing Save twice or selecting a folder that already contains e.g. '<node>_syn_skeleton.vtk' silently overwrites the existing file with no warning or backup.",
+   "suggestion": "Warn or ask before overwriting existing files (or append a numeric suffix), as other Slicer save paths do.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "InflateMedialModel errors abort the process instead of being reported",
+   "file": "InflateMedialModel/InflateMedialModel.cxx",
+   "line_start": 88,
+   "line_end": 93,
+   "evidence": "    if(c->GetNumberOfPoints() != 3)\n      throw MedialModelException(\"Bad cell in input\");",
+   "explanation": "main() throws MedialModelException/ModelIOException (also line 213 'Triangle missing neighbor' and line 252 'Vertex traversal logic violation') and nothing catches them, so a non-triangular or non-manifold input produces std::terminate/abort (SIGABRT) rather than a CLI error message; Slicer then reports the module as crashed, and the Python side (createInflatedModel) swallows the failure entirely.",
+   "suggestion": "Wrap the body of main() in try/catch and return EXIT_FAILURE with a message on stderr (or convert to vtkErrorMacro).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Inflated-model failure is swallowed and then dereferenced as None",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 1043,
+   "line_end": 1045,
+   "evidence": "      except Exception as exc:\n        logging.debug(exc)\n        return None",
+   "explanation": "createInflatedModel logs any CLI exception only at debug level and returns None; save() then calls saveModel(inflatedModel, str(Path(outputDirectory) / f\"{inflatedModel.GetName()}.vtk\"), ...) (lines 979-982), raising AttributeError on None inside a button handler connected without tryWithErrorDisplay, so the user gets no dialog and an incomplete output set.",
+   "suggestion": "Report the failure to the user (slicer.util.errorDisplay) and guard save() against None results; saveCMRepFile has the same None-dereference risk when outputModel is None.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Triangle-label node references indexed with the point-label count",
+   "file": "SyntheticSkeleton/SyntheticSkeletonLib/SkeletonModel.py",
+   "line_start": 345,
+   "line_end": 347,
+   "evidence": "    self.triangleLabels.append(TriangleLabel(scriptedNode))\n    scriptedNode.SetAttribute(\"SyntheticSkeleton\", self.syntheticSkeletonNode.GetID())\n    self.syntheticSkeletonNode.SetNthNodeReferenceID(ATTR_TRIANGLE_LABELS, len(self.pointLabels), scriptedNode.GetID())",
+   "explanation": "The Nth reference index for triangle labels is taken from len(self.pointLabels), so the reference index does not correspond to the triangle label position and can collide with an existing reference (and leaves gaps/duplicates). updateTriangleLabels() then re-reads references by index, so saved scenes can lose or mis-associate triangle labels.",
+   "suggestion": "Use len(self.triangleLabels) (before or after append, consistently) as the reference index.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "EndPlacementEvent observer removed from the wrong object, leaking the observer",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 890,
+   "line_end": 899,
+   "evidence": "      self.endPlacementObserver = interactionNode.AddObserver(slicer.vtkMRMLInteractionNode.EndPlacementEvent,\n                                                              self.onEndTriangleSelectionEvent)",
+   "explanation": "The observer is added to the application interaction node (line 890) but removed from the helper markups node (pointListNode.RemoveObserver(self.endPlacementObserver), line 898), so the interaction-node observer is never removed. After toggling the delete/assign/flip modes repeatedly, multiple onEndTriangleSelectionEvent callbacks stay registered on the global interaction node and keep firing (and keep references to a widget that may be cleaned up).",
+   "suggestion": "Call interactionNode.RemoveObserver(self.endPlacementObserver); also clear self._observations when the placement mode is deactivated.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Custom-data reader indexes lists with unvalidated values from the input .vtk file",
+   "file": "SyntheticSkeleton/SyntheticSkeletonLib/CustomData.py",
+   "line_start": 65,
+   "line_end": 68,
+   "evidence": "      for i in range(0, ptsDBL.GetNumberOfValues(), 7):\n        pointLabel = self.skeletonModel.pointLabels[int(ptsDBL.GetValue(i + 6))]",
+   "explanation": "When a model with 'TagPoints'/'TagTriangles' field data is loaded, indices stored in the file are used directly to index pointLabels/points/triangleLabels (also lines 93-96 and 103). A truncated or hand-edited file from another user raises IndexError inside setInputModelNode, aborting the load flow; this is a robustness issue, not memory unsafety.",
+   "suggestion": "Validate array lengths and index ranges before indexing and raise a user-visible error for malformed custom data.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module self-test is a stub that only prints 'Test passed'",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 1124,
+   "line_end": 1132,
+   "evidence": "  def test_SyntheticSkeleton1(self):\n\n    self.delayDisplay('Test passed')",
+   "explanation": "CTest registers this unittest (slicer_add_python_unittest in SyntheticSkeleton/CMakeLists.txt line 40), but it exercises no logic, so build-time testing provides no protection against regressions in the triangulation/serialization code; SyntheticSkeleton/Testing/Python/CMakeLists.txt also only contains a commented-out test.",
+   "suggestion": "Add at least one test that builds a small skeleton (points, triangle, save/reload of custom field data) and asserts the resulting polydata.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unchecked file/parse operations in SkeletonTool",
+   "file": "SkeletonTool/SkeletonTool.cxx",
+   "line_start": 225,
+   "line_end": 233,
+   "evidence": "    size_t m;\n    fin >> m;\n    m -= 2;\n    vtkIdType ip1, ip2; // reading first two points of cell",
+   "explanation": "fopen of the voronoi output is not checked (line 106), the istream reads are not checked, and m is an unsigned size_t that is decremented by 2 before 'new vtkIdType[m]'; a malformed or empty qhull output therefore yields a huge allocation or out-of-range access to ptin[ids[k]] instead of a clean error. new bool[nv] (line 148) is also never freed.",
+   "suggestion": "Check fopen/istream state and validate m >= 2 and index ranges before allocating/using them.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "PIL (Pillow) used without being declared or guarded",
+   "file": "SyntheticSkeleton/SyntheticSkeletonLib/Utils.py",
+   "line_start": 76,
+   "line_end": 78,
+   "evidence": "def hex2rgb(hex):\n  from PIL import ImageColor\n  return np.array(ImageColor.getcolor(hex, \"RGB\")) / 255.0",
+   "explanation": "hex2rgb is called from onInputSkeletonColorChanged (SyntheticSkeleton.py line 281) every time the skeleton color is changed. If the Slicer Python build does not ship Pillow, this raises ModuleNotFoundError in a GUI callback; the extension declares no dependency for it.",
+   "suggestion": "Implement hex parsing with qt.QColor (already imported) instead of PIL, or declare/handle the dependency.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Leftover undefined CMREP_SOURCE_DIR include path and placeholder metadata",
+   "file": "SkeletonTool/CMakeLists.txt",
+   "line_start": 16,
+   "line_end": 16,
+   "evidence": "include_directories(${CMREP_SOURCE_DIR}/src/dijkstra)",
+   "explanation": "CMREP_SOURCE_DIR is never defined anywhere in the repository (the dijkstra headers are in-tree and already added via INCLUDE_DIRECTORIES dijkstra), so this expands to an invalid '/src/dijkstra' path; together with the placeholder <documentation-url>https://github.com/username/project</documentation-url> in SkeletonTool.xml line 7 and InflateMedialModel.xml line 7 it indicates unfinished packaging metadata. Harmless at build time but confusing.",
+   "suggestion": "Remove the stale include_directories line and point documentation-url at the real README.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "qhull fetched at build time from a moving tag; catalog pins branch 'main'",
+   "file": "SuperBuild/External_qhull.cmake",
+   "line_start": 29,
+   "line_end": 33,
+   "evidence": "  ExternalProject_SetIfNotDefined(\n    ${SUPERBUILD_TOPLEVEL_PROJECT}_${proj}_GIT_TAG\n    \"2020.2\"\n    QUIET\n    )",
+   "explanation": "The superbuild clones qhull from GitHub at tag 2020.2 (a tag, not a commit hash), and the catalog entry uses scm_revision \"main\", so the reviewed snapshot cannot be reproduced exactly at build time. This is normal for Slicer superbuild extensions and not a security finding, but it limits reproducibility of the reviewed code.",
+   "suggestion": "Pin qhull to a commit hash and consider a commit or release tag for scm_revision.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "cm-rep provenance relies on a README permission statement",
+   "file": "README.md",
+   "line_start": 11,
+   "line_end": 13,
+   "evidence": "Original cm-rep author [Paul Yushkevich](https://github.com/pyushkevich) granted permission to distribute the\nsource/header files (**in the red boxes**) required to compile _InflateMedialModel_ and _SkeletonTool_ under\nthe [Slicer BSD license](License.txt). We are thankful for his generosity.",
+   "explanation": "SkeletonTool/InflateMedialModel contain code derived from cm-rep (SkeletonTool/dijkstra/*, MeshTraversal.h, MedialException.h). Distribution permission is asserted by a listed contributor and copyright holder and License.txt is the standard Slicer BSD license, so distribution permission is documented; the upstream cm-rep license terms were not independently verifiable from this repository.",
+   "suggestion": "Add a short NOTICE naming the upstream cm-rep project and the files covered by the permission grant.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No usage documentation, tutorial, or sample data",
+   "file": "README.md",
+   "line_start": 21,
+   "line_end": 41,
+   "evidence": "### SkeletonTool (Command Line Program)\n\nCreate a Voronoi skeleton using [qhull](https://github.com/qhull/qhull) from a volumetric input surface model with the\noption to enable additional cleaning (pruning) of hanging triangles of the resulting skeleton.",
+   "explanation": "The README only names the three modules and shows screenshots; there is no step-by-step workflow (input requirements such as the mandatory 'Radius' point array, how to triangulate, how to save CM-Rep files), no sample data, and the tier-3 entry implies community support. New users must reverse-engineer the workflow from the UI.",
+   "suggestion": "Add a short tutorial with a sample surface model and the expected outputs.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Stray '>' inside the geometry element in both CLI XML files",
+   "file": "SkeletonTool/SkeletonTool.xml",
+   "line_start": 69,
+   "line_end": 69,
+   "evidence": "    <geometry type=\"model\" reference=\"inputSurface\">>",
+   "explanation": "The extra '>' becomes character data inside the <geometry> element (same in InflateMedialModel.xml line 29). It appears to be tolerated by the XML parser today, but it is a latent parsing risk for the CLI descriptor and shows the files were not validated.",
+   "suggestion": "Delete the stray '>'.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [],
+ "questions_for_author": []
+}

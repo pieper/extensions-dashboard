@@ -1,0 +1,8 @@
+> *This review was done by AI models (Claude Haiku 5.5, Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=MHubRunner&dir=3a06d789da06-triage*
+
+Thanks for MHubRunner!
+
+Suggestions for a later update:
+
+- [`MHubRunner/MHubRunner.py:4668-4674`](https://github.com/MHubAI/SlicerMHubRunner/blob/3a06d789da065807440c688abd2be75450d58fb2/MHubRunner/MHubRunner.py#L4668-L4674): The manifest records an image digest, but execution always uses ':latest', so the code that actually runs can change between the pull the user reviewed and the run. Combined with the fact that the container gets a read-write mount of the output directory, an upstream tag change silently changes what executes on user data. Run the digest recorded at pull time (docker run <image>@​sha256:...) or at least warn when the local digest differs from the one recorded for the model.
+- [`MHubRunner/MHubRunner.py:2756-2765`](https://github.com/MHubAI/SlicerMHubRunner/blob/3a06d789da065807440c688abd2be75450d58fb2/MHubRunner/MHubRunner.py#L2756-L2765): The input staging directory is always tempfile.gettempdir()/mhub_slicer_extension/input, and it is removed with shutil.rmtree before each run. On a shared machine another user could pre-create that path, so the deletion would act on an attacker-chosen location, and any leftover content in it is deleted silently. This is a multi-user hygiene issue rather than a remote risk. Create the staging directory with tempfile.mkdtemp(prefix='mhub_') and remove only that unique directory.

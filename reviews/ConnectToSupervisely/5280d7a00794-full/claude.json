@@ -1,0 +1,104 @@
+{
+ "purpose": "Two scripted modules (Labeling Jobs Annotating and Reviewing) connect 3D Slicer to a Supervisely server. Users log in, download volumes and 3D mask annotations from labeling jobs, edit them as Slicer segmentations, and upload the changes and review statuses back.",
+ "summary": "The source is a straightforward, MIT-licensed client for a user-specified Supervisely server. I found no concealed behavior, telemetry, or unsafe deserialization. The catalog entry is usable: it uses a branch revision, has no build dependencies, and CMake installs all the Python files. The main concern is environment-related. Opening the module pip-installs the pinned supervisely SDK plus any of its requirements that are missing. Only an OK-only info dialog is shown, with no option to decline, and Slicer is then restarted automatically without regard to unsaved work. Credentials are cached in plain text in the home directory. These are fixable, non-blocking issues.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read the module code in full. Network traffic goes only to the server address the user types, through the Supervisely SDK. There is no telemetry, eval or pickle. The login token is cached in ~/supervisely_slicer.env when 'Remember login' is ticked. The README documents this, but the file is not protected."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "utils.py import_supervisely runs pip_install of the supervisely SDK and its missing requirements when the module widget is first opened. The user can only click OK, and Slicer is then restarted automatically. The SDK's dependency tree (for example opencv-python rather than headless) was not verified. The install does use --no-deps and skips packages that are already installed."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt matches the catalog entry (EXTENSION_DEPENDS NA, build_dependencies empty). ConnectToSupervisely/CMakeLists.txt installs both scripts, all of moduleLib, the icons and the UI files. scm_revision is the 'master' branch. The generic top-level package name 'moduleLib' could clash with other modules."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is MIT. The module bundles no models or third-party code. The supervisely SDK is installed from PyPI and I did not inspect its license."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The modules follow the ScriptedLoadableModule structure and report errors through tryWithErrorDisplay. Downloads and uploads run on the GUI thread. The README states a Python 3.8–3.9 and Slicer 5.4–5.8.1 support range, which may not cover current Slicer. enter() calls reloadScriptedModule on the other module."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "There is a detailed README with a tutorial and screenshots, aimed at users who already have a Supervisely account. No tests are included. The extension is useful for Supervisely users and does not overlap with existing Slicer modules."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "SDK and dependencies are pip-installed on first module open without a way to decline, then Slicer is force-restarted",
+   "file": "ConnectToSupervisely/moduleLib/utils.py",
+   "line_start": 189,
+   "line_end": 208,
+   "evidence": "It will be installed automatically now. Packages already installed in 3D Slicer are not changed.\n\n3D Slicer will be restarted after installation.",
+   "explanation": "Opening either module triggers pip installs into Slicer's shared Python. The dialog is of type 'info' with only an OK button, so the user cannot cancel. The SDK is installed with --no-deps. Its requirements that are missing are then installed with ordinary dependency resolution, and that pulls in transitive packages and can be large. Slicer is restarted straight afterwards, and a restart also follows a failed install. Any unsaved scene data is lost, and a persistent failure repeats the restart each time the module is opened. Whether the SDK's requirements include non-headless opencv-python (bundles its own Qt libs) was not verified.",
+   "suggestion": "Use a confirm dialog with Cancel that states the approximate download size and the packages involved. Check for unsaved scene changes before restarting, or ask the user to restart manually. Confirm the SDK's requirements avoid opencv-python, PyQt and a pip vtk, using the headless variants where needed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Dependency install can still alter or add shared packages; restore mechanism does broad pip reinstalls",
+   "file": "ConnectToSupervisely/moduleLib/utils.py",
+   "line_start": 163,
+   "line_end": 167,
+   "evidence": "slicer.util.pip_install(f\"--no-deps supervisely=={SUPERVISELY_VERSION}\")\n            importlib.invalidate_caches()\n        missing = get_missing_requirements()\n        if missing:\n            slicer.util.pip_install(\" \".join(shlex.quote(r) for r in missing))",
+   "explanation": "Missing requirements are installed with their version specifiers. Pip may upgrade or downgrade shared packages that those new requirements depend on. The 'restore libraries' feature then reinstalls arbitrary packages to recorded versions through pip_install and uninstalls supervisely, which is fragile. The backup file is written into the user's home directory.",
+   "suggestion": "Install the missing requirements with constraints that pin the versions Slicer bundles (numpy, scipy, SimpleITK and similar) so pip cannot change them. Document the packages that get installed.",
+   "confidence": "low"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Login token and credentials state cached in an unprotected home-directory .env file",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 157,
+   "line_end": 163,
+   "evidence": "self.api = Api.from_credentials(\n            server_address=self.ui.serverAddress.text,\n            login=self.ui.login.text,\n            password=self.ui.password.text,\n            override=self.ui.rememberLogin.isChecked(),",
+   "explanation": "With 'Remember login', Api.from_credentials(override=True, env_file=...) writes the server address and API token to ~/supervisely_slicer.env, which is created with default file permissions. Other local users or processes with read access to the file could reuse the token. The README documents the behavior, but the file is not protected.",
+   "suggestion": "Restrict the file's permissions (0600) and make clear in the UI that the token is stored in plain text.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Local data directory removed without confirmation on scene clear",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 705,
+   "line_end": 709,
+   "evidence": "if self.savePath and os.path.exists(self.savePath):\n            remove_dir(self.savePath)\n            self.savePath = None",
+   "explanation": "clear() calls removeLocalData, which deletes the whole project folder under the working directory whenever the team or job is changed or the user disconnects. The folder is only a numeric project-ID subfolder, so the risk is limited. Local edits that were not uploaded are lost without a prompt in some paths, for example when a different job is selected and no volume is loaded.",
+   "suggestion": "Warn when local changes exist that have not been uploaded before deleting them.",
+   "confidence": "low"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Supported Slicer/Python range is narrow and there are no tests",
+   "file": "README.md",
+   "line_start": 27,
+   "line_end": 31,
+   "evidence": "- **Python 3.8** to **3.9**.\n- **3D Slicer 5.4.0** to **5.8.1**.",
+   "explanation": "The README states support only for Python 3.8–3.9 and Slicer 5.4–5.8.1. The pinned supervisely SDK version may not install on newer Slicer releases, and no automated tests are included.",
+   "suggestion": "Test against current Slicer, update the stated range, and add basic tests.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Contents of the supervisely 6.74.48 package and its dependency tree on PyPI",
+  "The .ui files, icons and the GitHub workflow (.github/workflows/build_installation_files.yml)",
+  "Runtime behavior inside Slicer and against a real Supervisely server",
+  "Whether the 'master' branch head matches the commit named in the review header (5280d7a)"
+ ],
+ "questions_for_author": [
+  "Which packages does the pinned supervisely 6.74.48 install into Slicer's Python when its requirements are missing, and does that include opencv-python (non-headless)?",
+  "Can the first-open install prompt offer Cancel and avoid the forced restart when the scene has unsaved data?",
+  "Why does enter() reload the other module through slicer.util.reloadScriptedModule?"
+ ]
+}

@@ -1,0 +1,153 @@
+{
+ "purpose": "ImageCompare (single module \"SyntheticCTEvaluation\") is a 3D Slicer quantification module that evaluates synthetic-CT conversion accuracy: it computes mean absolute error and mean error between a synthetic CT and a ground-truth CT inside a user-selected label map, displays a spatial difference map, and plots Dice overlap of bone-thresholded masks. It targets researchers validating MR-to-CT pipelines, e.g. for radiotherapy planning.",
+ "summary": "No security, licensing or packaging problems: the module does local SimpleITK/numpy arithmetic only, installs nothing, contacts no server (the only download is Slicer sample data inside the test), is Apache-2.0, and installs every Python file via CMake; the entry's empty build_dependencies matches EXTENSION_DEPENDS \"NA\". Soundness is the weak point: the registered unittest calls a method that does not exist (logic.hasImageData) and never exercises the module, and run() never checks that the three selected volumes share geometry or are in HU, so silently wrong MAE/ME can be produced. These are ordinary code-quality defects, not admission blockers.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "SyntheticCTEvaluation.py only performs local SimpleITK/numpy arithmetic on MRML nodes (lines 193-278); a repo-wide search for pip_install/requests/urllib/socket/subprocess/eval/exec/pickle/torch found no matches. The single network access is Slicer's standard sample-data download inside the test (lines 316-321), checksum-verified, sending no user data."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No package installation, no sys.path or environment changes, no monkey-patching and no global logging changes anywhere. Module-level imports are only numpy/SimpleITK/sitkUtils (lines 8-10), which ship with Slicer, so users who never open the module are unaffected."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "SyntheticCTEvaluation/CMakeLists.txt (lines 5-19) installs SyntheticCTEvaluation.py and the icon via slicerMacroBuildScriptedModule, and every referenced file exists in the repository listing. Root CMakeLists.txt line 13 declares EXTENSION_DEPENDS \"NA\", consistent with the entry's empty build_dependencies; scm_url points to the existing pzaffino/SlicerImageCompare repo."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the full Apache 2.0 text (lines 1-201) and README.md line 9 states 'The license used is APACHE 2.0.', permitting redistribution; nothing third-party is bundled or downloaded."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The widget/logic split follows the ScriptedLoadableModule template, but inputs are never validated (no geometry or HU check between gtCT, sCT and mask, lines 193-204), state lives in plain Python attributes rather than a parameter node, long work runs on the GUI thread without progress or error dialogs, and the registered test (lines 300-327) calls a nonexistent method so it always errors."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Purpose and the underlying publication are documented (README.md lines 1-7, helpText lines 27-31), but there is no tutorial, no sample data for the real workflow, no research/clinical-use disclaimer, and the extension name ImageCompare does not match the only module or its wiki help URL."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Registered unittest is a non-functional stub that always errors",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 324,
+   "line_end": 326,
+   "evidence": "    volumeNode = slicer.util.getNode(pattern=\"FA\")\n    logic = SyntheticCTEvaluationLogic()\n    self.assertIsNotNone( logic.hasImageData(volumeNode) )",
+   "explanation": "SyntheticCTEvaluationLogic defines no `hasImageData` method (the only occurrence in the repo is this call), so `logic.hasImageData(volumeNode)` raises AttributeError. Since SyntheticCTEvaluation/CMakeLists.txt line 26 registers this file with `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)`, the module's ctest always fails and the actual metrics (MAE/ME, Dice plot, difference map) are never verified; the downloaded FA volume is also unrelated to the workflow.",
+   "suggestion": "Build a small synthetic pair of volumes plus a mask in the scene, call logic.run(...) and assert MAE/ME values; remove or repurpose the FA download.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "No check that the three selected volumes share geometry or that inputs are in HU",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 193,
+   "line_end": 204,
+   "evidence": "    gtCT_sitk = sitk.Cast(sitkUtils.PullVolumeFromSlicer(gtCTVolumeName), sitk.sitkFloat32)\n    sCT_sitk = sitk.Cast(sitkUtils.PullVolumeFromSlicer(sCTVolumeName), sitk.sitkFloat32)\n    mask_sitk = sitk.Cast(sitkUtils.PullVolumeFromSlicer(maskVolumeName), sitk.sitkLabelUInt8)\n    mask_sitk = sitk.LabelMapToBinary(mask_sitk)",
+   "explanation": "The selectors accept any scalar volume and label map; nothing verifies identical size, spacing, origin or direction, and nothing checks that inputs are CT in HU. Mismatched shapes raise a numpy broadcast error shown as a traceback; equal shapes on different grids produce a silently wrong element-wise 'difference', so MAE/ME reported by the module can be wrong without warning. The sitkLabelUInt8 cast also truncates label values above 255.",
+   "suggestion": "Refuse to run or resample when geometry differs (compare size/spacing/origin/direction), warn when inputs are not CT, and avoid the uint8 label cast.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module state kept in Python attributes instead of a parameter node; stale references after node deletion",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 214,
+   "line_end": 221,
+   "evidence": "    # If the table does not exist, create it\n    if self.hasTable == False:\n\n      self.hasTable = True\n\n      # Create table\n      self.tableNode = slicer.mrmlScene.AddNewNodeByClass(\"vtkMRMLTableNode\")",
+   "explanation": "hasTable/table/tableNode/plotChartNode are plain Python attributes, not scene state. If the user deletes the auto-created table or plot chart node, hasTable stays True and the next Apply writes into a detached vtkTable and calls plotChartNode.SetPlotChartNodeID on a removed node, so the plot silently stops updating or the run fails (also after slicer.mrmlScene.Clear()). The author's own `# TODO: empty table before each run?` (line 260) shows this path is unhandled.",
+   "suggestion": "Store results in a vtkMRMLScriptedModuleNode parameter node, and recreate table/plot nodes when their referenced nodes left the scene.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long computation and layout switch run on the GUI thread without progress or error reporting",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 253,
+   "line_end": 258,
+   "evidence": "    for i, thr in enumerate(thrs):\n      gtCT_bin = sitk.BinaryThreshold(sitk.Mask(gtCT_sitk, mask_sitk, outsideValue=-1000), lowerThreshold=thr, upperThreshold=1500.0, insideValue=1, outsideValue=0)\n      sCT_bin = sitk.BinaryThreshold(sitk.Mask(sCT_sitk, mask_sitk, outsideValue=-1000), lowerThreshold=thr, upperThreshold=1500.0, insideValue=1, outsideValue=0)",
+   "explanation": "Ten Mask+BinaryThreshold iterations plus full-volume numpy differences and two unnecessary flatten() copies (lines 211-212) run synchronously in onApplyButton, with no progress dialog, processEvents or try/except. On large CT volumes Slicer appears frozen, and failures (shape mismatch, empty mask) surface only as a console traceback; an empty mask yields NaN, printed as 'nan' in the MAE/ME labels.",
+   "suggestion": "Wrap the run in a wait cursor/progress dialog with explicit error dialogs for invalid input and empty masks, and drop the flatten() copies.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Logic does not call the base-class constructor",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 175,
+   "line_end": 177,
+   "evidence": "  def __init__(self):\n\n    self.hasTable = False",
+   "explanation": "SyntheticCTEvaluationLogic.__init__ overrides ScriptedLoadableModuleLogic.__init__ without calling super(), so base attributes (such as `parent`) are never set, breaking the documented base-class contract and any base-class method that relies on them.",
+   "suggestion": "Use `def __init__(self, parent=None): super().__init__(parent); self.hasTable = False`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output selector allows overwriting one of the input volumes",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 108,
+   "line_end": 113,
+   "evidence": "  self.outputSelector = slicer.qMRMLNodeComboBox()\n  self.outputSelector.nodeTypes = [\"vtkMRMLScalarVolumeNode\"]\n  self.outputSelector.selectNodeUponCreation = True\n  self.outputSelector.addEnabled = True",
+   "explanation": "The output combo box lists all scalar volumes, including the ground-truth and synthetic CT just chosen as inputs, and run() pushes the difference map into whichever node is selected (line 275). Selecting an input by mistake replaces that node's in-scene image data - i.e. the data being evaluated - and can then be saved over the original file.",
+   "suggestion": "Default to creating a new output node and reject/warn when the output node is one of the inputs.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Extension name, module name and help URL are inconsistent; no tutorial, sample data or disclaimer",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 4,
+   "evidence": "# SlicerSyntheticCTEvaluation\nThis extension assesses synthetic CT conversion accuracy.\nMean Absolute Error (MAE) and Mean Error (ME) are computed bewteen genearated image and ground truth.\nSpatial error distrubution map and evaluation based on automatic bone segmentation are available as well.",
+   "explanation": "The catalog extension is 'ImageCompare' while the only module is 'SyntheticCTEvaluation' and the help text links to an 'ImageCompare/SyntheticCTEvaluation' wiki subpage (CMakeLists.txt line 7) that is unlikely to exist. Users searching for 'Image Compare' will not find the module, and there is no workflow tutorial, no sample data for the real use case, and no statement that results are for research evaluation rather than clinical decisions.",
+   "suggestion": "Align extension/module naming, point EXTENSION_HOMEPAGE at a real page, and add a short tutorial plus a research-use disclaimer. Non-blocking for the catalog.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Test downloads Slicer sample data over plain HTTP (checksum verified, no user data sent)",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 316,
+   "line_end": 321,
+   "evidence": "    import SampleData\n    SampleData.downloadFromURL(\n      nodeNames='FA',\n      fileNames='FA.nrrd',\n      uris='http://slicer.kitware.com/midas3/download?items=5767',\n      checksums='SHA256:12d17fba4f2e1f1a843f0757366f28c3f3e1a8bb38836f0de2a32bb1cd476560')",
+   "explanation": "The only network access in the extension happens when the unittest runs, fetching FA.nrrd from Slicer's Kitware Midas server over plain HTTP. The SHA256 checksum mitigates tampering, no user data is transmitted and nothing is downloaded at import or during normal use, so this is not a safety issue; only the unused sample image and the broken test it feeds are flagged elsewhere.",
+   "suggestion": "Use an https URL, or remove the download once the test exercises the module's own logic.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Outside-mask pixels in the displayed difference map use a plausible HU value",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 206,
+   "line_end": 210,
+   "evidence": "    img_difference[mask==0]=-1000\n    img_difference_sitk = sitk.GetImageFromArray(img_difference)\n    img_difference_sitk.CopyInformation(gtCT_sitk)\n\n    img_difference[mask==0]=np.nan",
+   "explanation": "Pixels excluded by the mask are displayed as -1000, indistinguishable on the rainbow colour scale from a genuine -1000 HU difference inside the mask, so users can misread which regions were actually evaluated.",
+   "suggestion": "Use a distinct sentinel with an explicit colour range, or mask the display node.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The catalog entry uses scm_revision 'master'; I could not resolve the current branch tip or inspect any commit other than the snapshot supplied for this review, so the exact reviewed commit cannot be recorded.",
+  "I could not run the module or its test, nor inspect Slicer's sitkUtils.PushVolumeToSlicer / setSliceViewerLayers implementations to confirm accepted argument types and whether outputVolume always has a display node (line 277).",
+  "CI / Slicer factory build results for this extension on each platform were not available.",
+  "The PNG files (ImageCompare.png, ImageCompare_screenshot.png, Resources/Icons/SyntheticCTEvaluation.png) were not inspected for embedded metadata.",
+  "Existence of the Slicer wiki documentation page referenced at CMakeLists.txt line 7 was not verified (no network access)."
+ ],
+ "questions_for_author": [
+  "Should the module refuse to run (or resample) when the ground-truth CT, synthetic CT and mask do not share the same geometry, and should it check that inputs are CT in HU?",
+  "Can the test build synthetic volumes in the scene and assert the computed MAE/ME/Dice instead of calling the nonexistent logic.hasImageData?",
+  "Is overwriting a user-selected existing volume node with the difference map intended, and should input volumes be excluded from the output selector?"
+ ]
+}

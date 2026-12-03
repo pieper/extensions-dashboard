@@ -1,0 +1,112 @@
+{
+ "purpose": "ConnectToSupervisely connects 3D Slicer to Supervisely labeling jobs for annotators and reviewers. It downloads volumes and annotations, supports editing in Slicer, and synchronizes results with the selected Supervisely server.",
+ "summary": "The inspected source has concrete data-loss paths: it clears unrelated Slicer scene content, deletes project directories without a deletion confirmation, and can overwrite newer server annotations with stale local copies. Dependency installation also lacks a meaningful opt-out and may alter the shared environment. The extension has an MIT license and a tutorial, but the SDK payload and the catalog branch resolution could not be independently verified. 🔴 Do not merge yet: fix the data-loss and installation issues and complete the missing source and dependency verification.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected scene clearing, local project deletion, login handling, and upload paths in both widgets and moduleLib. Several normal user actions can discard unrelated scene data or overwrite newer server work."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "Inspected widget setup and moduleLib/utils.py: opening either module installs an SDK and its missing requirements after an informational dialog, and pip may also change transitive dependencies. The external dependency metadata was unavailable for inspection."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Root and module CMake files list the shown scripts, libraries, and resources consistently with the supplied empty catalog dependencies. The repository revision and branch resolution, and an actual catalog build, could not be verified."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "The repository LICENSE grants MIT distribution rights for the extension. The downloaded Supervisely SDK and its transitive dependencies were not available to inspect for their applicable distribution terms."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected annotation save and upload behavior, widget handlers, and the SDK installer. Status-filtered saves can still be followed by unconditional uploads of skipped segments, and pip failures lead to a restart and retry."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md describes the intended platform workflow, configuration, limitations, and a basic tutorial. Automated tests and maintenance activity could not be verified."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Normal job navigation clears unrelated unsaved Slicer scene data",
+   "file": "ConnectToSupervisely/moduleLib/utils.py",
+   "line_start": 240,
+   "line_end": 249,
+   "evidence": "def clear(logic, local_data: bool = True):\n    \"\"\"Clears the scene and removes local data\n\n    Args:\n        logic: BaseLogic instance",
+   "explanation": "clear() calls slicer.mrmlScene.Clear() at line 247, and both modules call it on team/job selection; loadVolumes also calls it when selecting a volume. If the scene contains unrelated unsaved volumes or segmentations, these actions remove them without a warning or opportunity to save. The save prompt on team/job changes refers only to the current Supervisely volume.",
+   "suggestion": "Remove only nodes owned by this extension, or ask for explicit confirmation and offer to preserve the existing scene before clearing it.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Autosave can overwrite newer server annotations with stale local masks",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 406,
+   "line_end": 414,
+   "evidence": "        for segmentation in self.volume.segmentations:\n            for segment in segmentation.segments:\n                if not segment.delete:\n                    if segment.maskKey:\n                        # Create 3D Mmask figure and upload to project on server\n                        mask_uuid = UUID(segment.maskKey)\n                        _, mask_bytes = Mask3D._bytes_from_nrrd(segment.path)\n                        self.api.volume.figure.upload_sf_geometries(\n                            [mask_uuid], {mask_uuid: mask_bytes}, self.keyIdMap\n                        )",
+   "explanation": "Every existing mask is uploaded, not just changed masks. When another user changes a server annotation after this user downloads it, changing volumes with the default autosave enabled uploads the stale local mask and can overwrite that newer work, even if the local mask was never edited. This contradicts README.md's statement that only modified annotation objects overwrite the server.",
+   "suggestion": "Track actual local changes and use server revision checks or conflict detection before overwriting masks; present conflicts to the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Job changes and disconnect recursively remove the local project directory",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 704,
+   "line_end": 709,
+   "evidence": "    @log_method_call\n    def removeLocalData(self) -> None:\n\n        if self.savePath and os.path.exists(self.savePath):\n            remove_dir(self.savePath)\n            self.savePath = None",
+   "explanation": "The shared clear() helper calls this function on team/job changes and disconnect. A user who has placed additional files or unsynchronized work under the working directory's project-ID folder can lose them when that entire folder is removed; the prompt on job change asks about uploading the current volume, not deleting the directory, and disconnect has no such prompt. The overwrite confirmation in downloadData does not cover these later deletion actions.",
+   "suggestion": "Use an extension-owned temporary cache and remove only tracked files, or explicitly identify the directory and obtain confirmation before recursive deletion.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Opening a module installs dependencies without a cancellable consent step",
+   "file": "ConnectToSupervisely/moduleLib/utils.py",
+   "line_start": 197,
+   "line_end": 207,
+   "evidence": "        SuperviselyDialog(\n            f\"\"\"\nThis module requires Python package <a href='https://pypi.org/project/supervisely/'>Supervisely</a> {state}.\nIt will be installed automatically now. Packages already installed in 3D Slicer are not changed.\n\n3D Slicer will be restarted after installation.\n\"\"\",\n            type=\"info\",\n        )\n        try:\n            install_supervisely()",
+   "explanation": "Both widget setup methods call import_supervisely when first opened. The dialog has only an OK button and installation and restart follow regardless, so users cannot decline. Further, install_supervisely installs missing direct requirements with normal pip dependency resolution, which can upgrade or downgrade already-installed transitive packages despite the dialog's assurance; this can affect other extensions.",
+   "suggestion": "Ask for affirmative, cancellable consent before installing or restarting, and constrain or isolate the full dependency resolution so existing Slicer packages are not changed.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Status-filtered segments are still included in server uploads",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 363,
+   "line_end": 371,
+   "evidence": "                    if not segment.delete:\n                        if self.skipSegmentStatusCheck:\n                            segment.save(segmentation.maskDir)\n                        else:\n                            status = logic.GetSegmentStatus(segment.segment)\n                            if status == slicer.vtkSlicerSegmentationsModuleLogic.Completed:\n                                segment.save(segmentation.maskDir)\n                            elif status == slicer.vtkSlicerSegmentationsModuleLogic.InProgress:\n                                segment.askForSave(segmentation.maskDir)",
+   "explanation": "When status checking is enabled, this skips unsaved or declined segments, but the subsequent uploadAnnObjectChangesToServer iterates all non-deleted segments regardless. Existing skipped segments upload their older disk masks, while a new skipped segment may have no path and cause an error after other uploads have already succeeded.",
+   "suggestion": "Have saveAnnotations return the exact set of successfully saved segments and restrict uploads to that set; handle partial failures explicitly.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Disconnect leaves the remembered account token on disk",
+   "file": "ConnectToSupervisely/moduleLib/baseLogic.py",
+   "line_start": 147,
+   "line_end": 152,
+   "evidence": "            self.ui.rememberLogin.enabled = True\n            dotenv.set_key(ENV_FILE_PATH, \"KEEP_LOGGED\", \"False\")\n            dotenv.unset_key(ENV_FILE_PATH, \"LOGIN_NAME\")\n            self.api = None\n            self._deactivateTeamSelection()\n            clear(self)",
+   "explanation": "README.md says Remember login stores the server address and account token in the .env file. Disconnect clears the login flag and name but does not remove the stored token, so a person with access to that profile or a later process reading the file can retain account access after the user believes they have disconnected.",
+   "suggestion": "Remove or revoke the saved credential on disconnect and use an OS credential store where available; clearly explain any remaining local credential.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The supplied source snapshot is identified by the user as commit 5280d7a007948ac0486b57edaf55aefdb6479c6a; no network or git tools were available to independently resolve that commit or the catalog's moving master branch.",
+  "The Supervisely 6.74.48 package, its complete direct and transitive dependency metadata, its license, network behavior, and downloaded payloads were not available for inspection.",
+  "No Slicer execution, build, dependency installation, automated tests, catalog schema validation, CI results, or runtime behavior could be checked.",
+  "Previous catalog entry and previously reviewed source baseline, submission checklist, and repository maintenance history were not available."
+ ],
+ "questions_for_author": []
+}
