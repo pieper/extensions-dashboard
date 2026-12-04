@@ -1,0 +1,204 @@
+{
+ "purpose": "OpenDose3D is a 3D Slicer extension for full 3D dosimetry in molecular radiotherapy (Lu-177/other isotopes) from multi-time-point SPECT/CT or PET/CT: it calibrates and segments volumes, fits time-activity curves, computes absorbed dose rate/dose volumes (local energy deposition or Gate Monte Carlo), and exports reports. It targets nuclear-medicine physicists and researchers, and is explicitly labelled beta / not for clinical use.",
+ "summary": "The extension is a substantial, well-documented dosimetry toolkit (Apache-2.0, extensive User_Manual, CI suites, catalog entry consistent with CMake). Two blocking environment problems: `Logic/sentry.py` calls `checkRequirements()` at module import, and that function `pip_install`s an unpinned list including packages Slicer bundles (scipy, pydicom, pillow, matplotlib) — reached by every module through `Logic/logging.py`. Safety concerns: Sentry error reporting (hardcoded DSN, enabled by a config flag) forwards raw `attachment` content for several exception types, and the `anonymizePath` helper it relies on is broken (missing imports, always-true condition); `Gate.generate` recursively deletes a directory named after the patient inside the user-chosen output folder. Several ordinary bugs (unset `maximumRunningProcesses`, duplicate `readFittingSettings`, bare excepts).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected Logic/sentry.py, Logic/vtkutils.py, Logic/config.py, Logic/gate.py, Logic/dbutils.py, Logic/Process.py. Sentry reporting is off by default (config.ini env defaults to 'test') but forwards un-anonymised attachment data for several exception types, the anonymisation helper is broken, and Gate.generate rmtree's a patient-named directory in the user-chosen output folder. No obfuscated code or reviewer-directed text found."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "Logic/sentry.py:8 calls checkRequirements() at import time, and Logic/utils.py:111-136 pip_installs an unpinned list (scipy, pydicom, pillow, matplotlib, pymedphys, ...) without user confirmation; sentry is imported by Logic/logging.py:5, which every module imports, so this runs for users who never open the module. Logic/logging.py:145 also replaces the process-wide logging record factory."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "OpenDose3D/CMakeLists.txt lists every shipped script and Tests/CMakeLists.txt registers the suites; EXTENSION_DEPENDS SlicerElastix matches the catalog build_dependencies and scm_revision master-stable is a supported branch. Minor: Logic/__init__.py is not in MODULE_PYTHON_SCRIPTS, and ~15 MB of sample DICOM plus ~30 MB of PNGs are committed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the Apache-2.0 text ('TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION'), matching AGENTS.md's statement that the project is Apache-2.0; no non-commercial or research-only restriction found in the files read. Provenance/licence of the bundled sample DICOM and Gate materials database could not be verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected Logic/Process.py, Logic/config.py, Logic/nodes.py, Logic/utils.py, Logic/gate.py, OpenDose3D.py. Found an unset attribute in ProcessesLogic.__init__ when a maximum is passed, a duplicated readFittingSettings definition, a broken anonymizePath, and many bare excepts that swallow errors; the module otherwise follows ScriptedLoadableModule structure with progress dialogs and a parameter/config layer."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Clear purpose with a 50 KB User_Manual.md, README, Developers.md, sample DICOM data, a full CI suite set registered in Tests/CMakeLists.txt, and an explicit beta/not-for-clinical-use warning in the module helpText (OpenDose3D.py:178). Overlap with Slicer core is limited; SlicerElastix is declared as a dependency."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "pip installs run at module import via checkRequirements() in Logic/sentry.py",
+   "file": "OpenDose3D/Logic/sentry.py",
+   "line_start": 6,
+   "line_end": 9,
+   "evidence": "from Logic.utils import checkRequirements\n\ncheckRequirements()\nimport sentry_sdk as sentry",
+   "explanation": "Logic/sentry.py executes checkRequirements() at import time, and Logic/logging.py:5 (`from Logic import sentry`) is imported by OpenDose3D.py, Calibration.py, Gamma.py and OpenDose3DLesions.py. So merely loading the extension (or Slicer scanning the module) triggers package installation into Slicer's shared Python environment, for users who never open the module, with no confirmation dialog.",
+   "suggestion": "Remove the module-level checkRequirements() call; import sentry_sdk lazily inside init()/extras() and report a clear error if it is missing, or gate installation behind an explicit user prompt.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "checkRequirements() pip-installs an unpinned list including packages Slicer bundles",
+   "file": "OpenDose3D/Logic/utils.py",
+   "line_start": 111,
+   "line_end": 136,
+   "evidence": "def checkRequirements():\n    # Install all requirements\n    # Updating pip is bad practice inside modules\n    # Updating modules that are currently existing in Slicer is bad practice inside Slicer\n    from slicer.util import pip_install",
+   "explanation": "The list at lines 118-121 contains 'scipy', 'pydicom', 'pillow', 'matplotlib', 'scikit-image', 'pymedphys', 'lmfit', 'reportlab', 'coverage', 'cpu-cores', 'sentry-sdk' with no version constraints, and line 135 calls `pip_install(pkg)` for each missing one. pip_install without pins can upgrade or downgrade packages that Slicer bundles (scipy, pydicom, pillow, matplotlib), breaking Slicer core and other extensions; pymedphys additionally pulls a large dependency tree. The code's own comments acknowledge this is bad practice.",
+   "suggestion": "Do not install at import. Ask the user before installing anything, pin nothing that Slicer bundles, and prefer the Slicer PyTorch/extension-manager mechanisms for heavy dependencies.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Sentry extras forward raw attachment content/name/url without anonymisation",
+   "file": "OpenDose3D/Logic/sentry.py",
+   "line_start": 36,
+   "line_end": 39,
+   "evidence": "        if isinstance(exception, IOError):\n            extras['issue'] = 'io'\n            if attachment:\n                extras['content'] = attachment",
+   "explanation": "Only the FileError and DICOMError branches anonymise; IOError stores the attachment verbatim as 'content', ConventionError as 'name', NetworkError as 'url' and the fallback branch as 'extra' (lines 66-69). Any caller that passes DICOM-derived text (patient name, file content, path) to `logger.critical(..., extras=sentry.extras(err, data))` in a prod-configured install sends it to the hardcoded sentry.io project. AGENTS.md:91 requires anonymising before logging at critical level.",
+   "suggestion": "Anonymise every branch (or drop the attachment entirely) before it reaches Sentry, and add a test asserting no raw attachment text is forwarded.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "anonymizePath is broken: missing imports and an always-true OS condition",
+   "file": "OpenDose3D/Logic/vtkutils.py",
+   "line_start": 130,
+   "line_end": 136,
+   "evidence": "def anonymizePath(path):\n    # NOTE only usable for darwin/linux or windows\n    os = platform.system()\n    if os == 'Darwin' or 'Linux':\n        path = re.sub(r'Users\\/\\w+', 'Users/user', path)",
+   "explanation": "vtkutils.py imports only numpy, vtk and vtk.util.numpy_support, so `platform` and `re` are undefined and the call raises NameError; additionally `os == 'Darwin' or 'Linux'` is always truthy, so the Windows branch is dead. The helper that Logic/sentry.py:44 relies on to strip user names from paths before sending them to Sentry therefore never anonymises anything — it raises inside the error-reporting path instead.",
+   "suggestion": "Import platform and re, use `os == 'Darwin' or os == 'Linux'`, and cover it with a unit test (the existing sentryTest only exercises the non-prod short-circuit).",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Gate.generate recursively deletes a patient-named directory in the user-chosen output folder",
+   "file": "OpenDose3D/Logic/gate.py",
+   "line_start": 37,
+   "line_end": 40,
+   "evidence": "        folderPatient = self.directory / patientName\n        if folderPatient.exists():\n            rmtree(str(folderPatient))\n        folderPatient.mkdir()",
+   "explanation": "patientName comes from the DICOM PatientName attribute (line 29-30) and is joined to the user-selected output directory; if a directory of that name already exists there it is removed recursively without confirmation. A user who points the output at an existing study/data folder that happens to contain a subfolder named like the patient loses that folder's contents.",
+   "suggestion": "Never rmtree a user directory: create a uniquely named subfolder, or ask for confirmation before overwriting, and sanitise patientName with get_valid_filename before using it as a path component.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Hardcoded Sentry DSN written into the user's config.ini",
+   "file": "OpenDose3D/Logic/config.py",
+   "line_start": 99,
+   "line_end": 101,
+   "evidence": "    config[\"sentry\"] = {\n        \"dns\": \"https://e2f1b6f0916c4f169572536431ac62c4@sentry.io/1779783\"\n    }",
+   "explanation": "The ingest endpoint is baked into the source and persisted to config.ini; combined with OpenDose3D.py:186 (`sentry.init()`) any install whose config.ini says env=prod reports errors to that third-party project. The default written by config.write() is env='test', so reporting is off unless the user edits the file, but there is no in-UI consent or disclosure of what is transmitted.",
+   "suggestion": "Document the telemetry in the module help/README, make enabling it an explicit opt-in in the UI, and let users supply their own DSN.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Process-wide logging record factory is replaced at import",
+   "file": "OpenDose3D/Logic/logging.py",
+   "line_start": 142,
+   "line_end": 145,
+   "evidence": "    if getattr(logging.getLogRecordFactory(), '_formatSafeLogRecords', False):\n        return\n    _formatSafeLogRecordFactory._formatSafeLogRecords = True\n    logging.setLogRecordFactory(_formatSafeLogRecordFactory)",
+   "explanation": "Importing the extension monkey-patches the global logging record factory for the whole Slicer process, changing the record class of every log record produced by Slicer core and other extensions. It is idempotent and the intent (surviving numpy array arguments) is documented, but it is a global side effect that affects code outside this extension.",
+   "suggestion": "Scope the workaround to this extension's own loggers/handlers, or at least document the global effect in the module help.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "ProcessesLogic.maximumRunningProcesses is never set when a value is passed",
+   "file": "OpenDose3D/Logic/Process.py",
+   "line_start": 23,
+   "line_end": 27,
+   "evidence": "        if not maximumRunningProcesses:\n            cpu_cores, _, _ = getSystemCoresInfo()\n            self.maximumRunningProcesses = cpu_cores\n        self.logger.info(\n            f\"Launching convolution in {self.maximumRunningProcesses} CPU cores\")",
+   "explanation": "When the caller supplies maximumRunningProcesses the attribute is never assigned, so the very next line raises AttributeError and any later use in run() (line 112) fails. The constructor argument is therefore unusable.",
+   "suggestion": "Assign `self.maximumRunningProcesses = maximumRunningProcesses` in the else branch (or unconditionally before the if).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "readFittingSettings is defined twice with different behaviour",
+   "file": "OpenDose3D/Logic/config.py",
+   "line_start": 196,
+   "line_end": 198,
+   "evidence": "def readFittingSettings() -> dict:\n    # Load or create default fitting settings from JSON config file\n    config_path = getConfigPath(\"fitting\")",
+   "explanation": "A second definition at lines 228-246 silently overrides this one, so the first (which returns the raw JSON without merging defaults) is dead code. Readers cannot tell which contract applies, and the surviving version does not use mergeDefaults like the other readers documented in AGENTS.md.",
+   "suggestion": "Delete the duplicate and route the surviving reader through mergeDefaults for consistency with readOptions/readCalibration.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "DVK data downloaded at runtime without integrity verification",
+   "file": "OpenDose3D/Logic/dbutils.py",
+   "line_start": 40,
+   "line_end": 43,
+   "evidence": "        r = requests.get(fileToRetrieve)\n        if r.status_code == 200:  # download successful\n            with fileToSave.open('wb') as outfile:\n                outfile.write(r.content)",
+   "explanation": "Dose voxel kernel JSON is fetched from a GitLab raw URL and written into the extension's Resources/JSON/DVK directory with no checksum or signature check and no user confirmation; the content is then json.load-ed and used in the dosimetry computation. A compromised or redirected upstream would silently change computed dose values. The write also targets the installed extension directory, which may be read-only.",
+   "suggestion": "Verify a published checksum before use, ask the user before downloading, and write to a user-writable cache directory.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "installElastix.py installs an extension as an import side effect",
+   "file": "OpenDose3D/Logic/CLIScripts/installElastix.py",
+   "line_start": 35,
+   "line_end": 41,
+   "evidence": "moduleLoader = importlib.util.find_spec(\"Elastix\")\nif not moduleLoader:\n    try:\n        installModule(\"SlicerElastix\")\n        moduleLoader = importlib.util.find_spec(\"Elastix\")",
+   "explanation": "Importing this module downloads and installs the SlicerElastix extension and can trigger a restart prompt, with `em.interactive = False` suppressing dialogs. I could not confirm whether this file is imported by the shipped modules (it is listed in MODULE_PYTHON_SCRIPTS), but if it is, installation happens without user consent.",
+   "suggestion": "Move the install into an explicit user-triggered action (button/menu) and keep the module import side-effect free.",
+   "confidence": "low"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "pickle.loads on subprocess output",
+   "file": "OpenDose3D/Logic/Process.py",
+   "line_start": 199,
+   "line_end": 203,
+   "evidence": "    def usePickledOutput(self, pickledOutput):\n        # output = np.frombuffer(pickledOutput, dtype=float)\n        try:\n            output = pickle.loads(pickledOutput)\n            self.result = [self.iteration, output['data']]",
+   "explanation": "The child process is launched by this code (`self.start(\"PythonSlicer\", [self.scriptPath, self.pickleFileName])`), so the risk is limited, but the script path comes from configuration and any failure path that lets foreign bytes reach stdout would be deserialised with pickle. The bare `except Exception` around it also hides corruption.",
+   "suggestion": "Use a safe serialisation format (JSON/npz) for the process result, or at minimum validate the payload before unpickling.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large binary sample data committed and Logic/__init__.py not installed",
+   "file": "OpenDose3D/CMakeLists.txt",
+   "line_start": 12,
+   "line_end": 14,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  Calibration.py",
+   "explanation": "MODULE_PYTHON_SCRIPTS does not list Logic/__init__.py, so the installed package relies on implicit namespace packages; and the repository commits ~15 MB of sample DICOM (OpenDose3D/Resources/DICOM/...) plus ~30 MB of documentation PNGs, which inflate every extension download. Neither breaks loading as far as I could verify.",
+   "suggestion": "Add Logic/__init__.py to MODULE_PYTHON_SCRIPTS and move the sample DICOM to a downloadable test-data location.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins scm_revision 'master-stable' (a moving branch); I reviewed the file contents provided for commit a9ec026195b0a730a9127c44a02adca23dbeb01d but could not resolve or diff that commit against the branch tip.",
+  "Most of the code base was not read: OpenDose3D/Logic/OpenDose3DLogic.py (126 KB), Calibration.py (102 KB), dosimetry_comparison.py (89 KB), xmlexport.py, pdfexport.py, nonDicomFileSetDescriptor.py, fitutils*.py, vtkmrmlutils.py, NodeDICOM.py, FullTest.py and the CLIScripts pipeline (1-DPKgenerator.p",
+  "Whether Logic/CLIScripts/installElastix.py is actually imported by any shipped module (its import-time extension installation is therefore unconfirmed).",
+  "Provenance and licence of the bundled sample DICOM data (OpenDose3D/Resources/DICOM/) and of Resources/Gate/GateMaterials.db and MaterialsTable.txt.",
+  "The skills/ directory, wiki/ pages and AGENTS.md beyond the sections quoted; I did not audit them for reviewer-directed instructions beyond the files I read, where I found none.",
+  "Whether the extension actually builds and its CI suites pass (no build or test execution available to me).",
+  "Whether the Sentry DSN is still active or the project still receives reports."
+ ],
+ "questions_for_author": [
+  "Why does Logic/sentry.py call checkRequirements() at import time, and can the pip installation be moved behind an explicit user prompt (and off the import path of Logic/logging.py)?",
+  "Which callers pass DICOM-derived data as `attachment` to `logger.critical(..., extras=sentry.extras(...))`, and is that data anonymised before it reaches Sentry?",
+  "Is Logic/CLIScripts/installElastix.py imported by any shipped module, and if so why does it install SlicerElastix at import rather than on a user action?",
+  "Is the recursive rmtree of the patient-named folder in Gate.generate intended, and can it be replaced by a uniquely named output folder?"
+ ]
+}

@@ -1,0 +1,165 @@
+{
+ "purpose": "A 3D Slicer scripted module for orthodontists that computes model-space discrepancy (upper/lower arch), Bolton ratio, and Peck & Peck index from user-placed fiducial landmarks on a dental model, and writes an HTML report with a screenshot to a user-chosen folder.",
+ "summary": "Small, self-contained scripted module with no network transmission, no package installation, and no bundled binaries; it only writes an HTML/PNG report to a user-selected folder. The blocking problem is licensing: the repository contains no LICENSE file and no license statement anywhere (README, CMakeLists, module header), so distribution permission is not established. Soundness has real defects: the parameter-node observer is re-added inside its own callback (doubling observers on every GUI change), onInputPointsModified dereferences a None parameter node when the scene is closed, and switching analysis type silently deletes user-placed landmarks. Non-blocking: `slicer.w`/`slicer.t` global pollution, sample data hosted in a third-party personal repo, and a stale .s4ext.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read the whole OrthodonticAnalysis.py (997 lines), the .ui file, both CMakeLists and the .s4ext. No eval/exec, no pickle/torch.load, no subprocess, no network transmission of images or identifiers, no credential access, no file deletion; the only file writes are the timestamped HTML/PNG report in the user-chosen folder (lines 548-579). The only download is the sample model, triggered by the user through Sample Data, with a pinned SHA256 (line 68)."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No pip installs, no torch, no sys.path or environment changes, no monkey-patching of Slicer/VTK; heavy imports (numpy, ScreenCapture, SampleData) are inside functions. However setup() assigns single-letter attributes onto the shared slicer module (lines 131-132: 'slicer.w=self.pointListDockWidget' / 'slicer.t=self.pointListTextBrowser'), polluting a global namespace shared with all other modules."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "OrthodonticAnalysis/CMakeLists.txt installs OrthodonticAnalysis.py plus the three resources it loads, and all listed files exist; EXTENSION_DEPENDS \"NA\" matches build_dependencies [] and build_subdirectory \".\" matches. Concerns: the sample model is fetched from a third-party personal repository (lassoan/SlicerOrthodonticAnalysis, line 64) rather than the extension's own releases, and the legacy .s4ext disagrees with the catalog (different scmurl, category 'Orthodontic'). The catalog scm_revision 'master' could not be resolved to the stated commit without network access."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The repository listing contains no LICENSE/COPYING file and a case-insensitive search for 'license|copyright|GPL|MIT|Apache|BSD' over all text files returned no matches; README.md and CMakeLists.txt carry no license statement. Distribution permission for the extension is therefore not established."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The module follows the ScriptedLoadableModule/parameter-node pattern and reports errors to the user, but updateGUIFromParameterNode re-registers its own observer on every invocation (line 274), onInputPointsModified dereferences self._parameterNode without a None check (line 322) although setParameterNode(None) is called on scene close, and onInputPointsModified silently removes user control points beyond the current analysis type's count (lines 365-368)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents the three analyses, the landmarking workflow and two video tutorials, and a sample data set is registered for testing; the module is a plausible, focused tool. Missing: any clinical-use disclaimer, any statement of validation/provenance for the Bolton/Peck&Peck reference values, and the automated test depends on a network download."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file or license statement anywhere in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "# Orthodontic analysis\n\nThis is an extension for [3D Slicer](https://www.slicer.org) to perform the most common orthodontic analysis computations: model space discrepancies, Bolton and Peck and Peck.",
+   "explanation": "The repository contains no LICENSE/COPYING file (verified by listing all files) and a case-insensitive search for 'license|copyright|GPL|MIT|Apache|BSD' across all text files returned no matches. Without terms, the extension cannot be redistributed through the Slicer extension catalog or bundled into Slicer packages, so the distribution-permission admission requirement is unmet.",
+   "suggestion": "Add a LICENSE file (any OSI-approved or otherwise permissive license is acceptable) and reference it from README.md and the module helpText/acknowledgementText.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Parameter-node observer is re-added inside its own callback, doubling observers on every GUI change",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 273,
+   "line_end": 274,
+   "evidence": "  self.ui.inputPointsSelector.setCurrentNode(self._parameterNode.GetNodeReference(\"InputPoints\"))\n  self.addObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, self.updateGUIFromParameterNode)",
+   "explanation": "updateGUIFromParameterNode is itself the ModifiedEvent observer registered in setParameterNode (line 231), yet it adds another observer for the same event/callback at line 274 on every invocation. VTK does not de-duplicate observers, so each parameter-node modification triggers k callbacks that each add one more observer, roughly doubling the observer count per interaction. After a few dozen GUI actions (changing analysis type, picking points, editing the report folder) the module's GUI update runs an exponentially growing number of times and Slicer becomes unresponsive; exit() removes only one observer.",
+   "suggestion": "Delete line 274; the observer is already managed by setParameterNode/exit.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "onInputPointsModified dereferences a None parameter node when the scene is closed",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 321,
+   "line_end": 323,
+   "evidence": "  def onInputPointsModified(self, caller=None, event=None):\n    analysisType = self._parameterNode.GetParameter(\"AnalysisType\")\n    inputPointsNode = self._parameterNode.GetNodeReference(\"InputPoints\")",
+   "explanation": "onSceneStartClose calls setParameterNode(None) (line 190), and setParameterNode unconditionally calls self.onInputPointsModified() at line 235 after assigning self._parameterNode = None. onInputPointsModified has no None guard, so closing the scene raises AttributeError: 'NoneType' object has no attribute 'GetParameter' and prints a traceback to the Python console every time a scene is closed while the module is loaded.",
+   "suggestion": "Add 'if self._parameterNode is None: return' at the start of onInputPointsModified, or only call it from setParameterNode when inputParameterNode is not None.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Switching analysis type silently deletes user-placed landmarks",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 365,
+   "line_end": 368,
+   "evidence": "    wasModified = inputPointsNode.StartModify()\n    while inputPointsNode.GetNumberOfControlPoints() > len(pointNames):\n      inputPointsNode.RemoveNthControlPoint(inputPointsNode.GetNumberOfControlPoints()-1)\n    inputPointsNode.EndModify(wasModified)",
+   "explanation": "onInputPointsModified runs on every analysis-type change and truncates the markup node to the new analysis's point count. A user who places the 70 points for 'All' and then switches to 'Superior' (27 points) loses 43 landmarks immediately, with no confirmation and no undo prompt; the same happens when switching between Bolton (48) and PeckAndPeck (16).",
+   "suggestion": "Warn the user before truncating, or keep the extra points and only ignore them in the computation.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Module writes single-letter attributes onto the shared slicer module",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 131,
+   "line_end": 132,
+   "evidence": "    slicer.w=self.pointListDockWidget\n    slicer.t=self.pointListTextBrowser",
+   "explanation": "These assignments add generic names 'w' and 't' to the global slicer module object, which is shared by every Slicer module and script. Any other code using slicer.w/slicer.t would collide, and the attributes keep references to widgets that cleanup() removes, so a later access would touch a deleted Qt object. They are not used anywhere else in the module.",
+   "suggestion": "Store the widgets as instance attributes (self.pointListDockWidget / self.pointListTextBrowser, which already exist) and remove the slicer.w/slicer.t assignments.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Sample data and test data are downloaded from a third-party personal repository",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 64,
+   "line_end": 68,
+   "evidence": "    uris=\"https://github.com/lassoan/SlicerOrthodonticAnalysis/releases/download/TestingData/TeethSurface.vtp\",\n    fileNames='TeethSurface.vtp',",
+   "explanation": "The sample model is hosted in a different GitHub account (lassoan) rather than the extension's own organization, so the extension's sample data and its automated test depend on a repository the maintainers do not control; if that release is deleted or the account changes, sample data loading and the module test break. The pinned SHA256 (line 68) does protect against tampering, so this is a provenance/maintenance issue rather than a code-execution risk.",
+   "suggestion": "Publish TeethSurface.vtp as a release asset of OrthodonticAnalysis/SlicerOrthodonticAnalysis and update the URL.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unchecked divisions can raise ZeroDivisionError in Bolton and Peck & Peck analyses",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 760,
+   "line_end": 761,
+   "evidence": "    r_bolt_12 = (dist_12_inf/dist_12_sup)*100\n    r_bolt_6 = (dist_6_inf/dist_6_sup)*100",
+   "explanation": "If the user has not placed (or has placed coincident) points, dist_12_sup or dist_6_sup can be 0, and dente42_fl etc. in computePeckAndPeckAnalysis (lines 834-837) can be 0, raising ZeroDivisionError. The error is caught in onApplyButton and shown as 'Failed to compute results', so the user sees a raw exception message rather than a meaningful validation hint.",
+   "suggestion": "Validate that the required landmarks are defined and non-degenerate before computing, and report a clear message such as 'Place all required points first'.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Default report folder can be an empty path, producing a root-level output path",
+   "file": "OrthodonticAnalysis/OrthodonticAnalysis.py",
+   "line_start": 512,
+   "line_end": 513,
+   "evidence": "    if not parameterNode.GetParameter(\"ReportFolder\"):\n      parameterNode.SetParameter(\"ReportFolder\", slicer.app.defaultScenePath)",
+   "explanation": "slicer.app.defaultScenePath is often empty (no scene saved yet). If it is empty, compute() builds reportFilename as '/OrthodonticAnalysis-<type>-<timestamp>.html' (line 551) and the screenshot path likewise, i.e. it attempts to write into the filesystem root. The failure is caught and shown, but the user gets a confusing permission error instead of being asked for a folder.",
+   "suggestion": "Fall back to slicer.app.temporaryPath or leave the field empty and keep the Generate button disabled until a writable folder is chosen.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Legacy .s4ext disagrees with the catalog entry",
+   "file": "OrthodonticAnalysis.s4ext",
+   "line_start": 9,
+   "line_end": 10,
+   "evidence": "scmurl https://github.com/OrthodonticAnalysis/orthodontic-analysis-slicer-extension.git\nscmrevision master",
+   "explanation": "The .s4ext points at a different repository URL than the catalog entry (https://github.com/OrthodonticAnalysis/SlicerOrthodonticAnalysis), uses category 'Orthodontic' while the module and catalog use 'Orthodontics', and sets the homepage to a YouTube link. The index does not consume .s4ext, so this is informational, but it is confusing for contributors.",
+   "suggestion": "Update or remove the stale .s4ext so it matches the catalog entry.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer or validation statement for the reference norms",
+   "file": "README.md",
+   "line_start": 11,
+   "line_end": 13,
+   "evidence": "Bolton's analysis takes into account two proportional size ratios between the upper and lower arches. The first is based on the sums of mesiodistal diameters of the teeth from the first molars, including the same, totaling 12 teeth per arch. The second is based on the sums of mesiodistal diameters of the teeth from the canines, including the canines, totaling 6 teeth per arch.",
+   "explanation": "The module produces clinical measurements (arch discrepancy, Bolton ratios, Peck & Peck indices) but the README and helpText contain no statement that results are for research/educational use and must be verified by a clinician, and no citation for the 91.3/77.2/90-95% reference values used in the code.",
+   "suggestion": "Add a short disclaimer and cite the source of the reference norms in README.md and the module helpText.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the catalog scm_revision 'master' to the stated commit 20ade92d1d083da5587a1d3529d89596ff29641b (no network access), so the reviewed snapshot is the file set provided, not a verified commit.",
+  "Could not verify that the sample-data URL https://github.com/lassoan/SlicerOrthodonticAnalysis/releases/download/TestingData/TeethSurface.vtp is still reachable or that its SHA256 matches the pinned value.",
+  "Could not run the module or its test in Slicer, so the observer-accumulation and scene-close crash findings are from code reading, not from execution.",
+  "Did not inspect the binary PNG assets (OrthodonticAnalysis.png, OrthodonticAnalysisScreenshot.png, Resources/Icons/*.png) beyond their presence and size.",
+  "Could not check the repository's GitHub settings, issue tracker, or commit history for maintenance activity."
+ ],
+ "questions_for_author": [
+  "Which license applies to this extension, and can you add a LICENSE file so the catalog can redistribute it?",
+  "Is the sample data intentionally hosted in lassoan/SlicerOrthodonticAnalysis, or can it be moved to the extension's own releases?",
+  "Should switching analysis type really delete already-placed landmarks, or should extra points be preserved?"
+ ]
+}

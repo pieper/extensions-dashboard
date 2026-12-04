@@ -1,0 +1,91 @@
+{
+ "purpose": "OpenDose3D is a 3D Slicer extension for full 3D absorbed-dose (dosimetry) calculation in molecular radiotherapy across multiple time points, with Gate Monte Carlo file generation, calibration, gamma comparison and PDF reporting. It is intended for nuclear medicine and medical physics researchers who work with SPECT/CT and PET data.",
+ "summary": "Catalog entry is well-formed (tier 3, SlicerElastix dependency matching EXTENSION_DEPENDS, master-stable revision). Source-level review was partial: I read the top-level CMakeLists, OpenDose3D module CMake, Logic config/utils/sentry/logging/gate/nodes, and key parts of OpenDose3D.py. I found no malicious or concealed behaviour. Concerns are the runtime pip installs of unpinned packages from the module logic (utils.checkRequirements runs at import of sentry.py), a hardcoded Sentry DSN with telemetry that is opt-in only via env=prod in config.ini, and a Pickle-based subprocess pipeline. The overall assessment is needs-fixes pending a deeper check of those items; the Apache 2.0 license is present.",
+ "overall": "incomplete",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Read Logic/sentry.py, Logic/logging.py, Logic/config.py, Logic/utils.py, OpenDose3D.py:186. Sentry is initialised at module load via sentry.init() but only sends when config.ini has env=prod, and config.write() defaults env to 'test'; the DSN is hardcoded in config.py:100. Process.py and CLIScripts/Convolution.py use pickle.load on locally generated files. No evidence of exfiltration of patient data, but the telemetry path and pickle use warrant review."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "utils.checkRequirements() (utils.py:111-136) pip-installs unpinned packages (scipy, pydicom, pymedphys, scikit-image, etc.) at runtime, and sentry.py:8 calls it at import time. Installing packages into Slicer's shared Python environment without a version pin can change or downgrade packages Slicer bundles, which the policy flags."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt EXTENSION_DEPENDS SlicerElastix matches build_dependencies in the entry. MODULE_PYTHON_SCRIPTS in OpenDose3D/CMakeLists.txt lists the Logic files I checked; I did not verify every imported file is listed (e.g., Logic/logging.py and Logic/constants.py are listed). Large DICOM and PNG assets are committed in the repo, which is a size concern rather than a defect."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE at repository root is the Apache License 2.0 full text (LICENSE lines 1-5), which permits distribution. The bundled IAEA DICOM sample data (OpenDose3D/Resources/DICOM/README.md) is acknowledged but its own license terms were not checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Logic/dbutils.py downloadDVK fetches DVK data over HTTP from gitlab without checksum verification and does not check the HTTP error path beyond logging. Logic/nodes.py and Logic/NodeMRB.py have several bare except clauses that swallow errors. Helper modules like Logic/vtkutils.py and OpenDose3DLogic.py were not reviewed in depth."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Repository includes User_Manual.md, Developers.md, extensive test suites under OpenDose3D/Tests with a CMake registration, and a clear clinical-use warning in OpenDose3D.py:178 stating the module is beta and not for clinical use."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned runtime pip installs into Slicer's shared Python environment",
+   "file": "OpenDose3D/Logic/utils.py",
+   "line_start": 111,
+   "line_end": 136,
+   "evidence": "    for pkg in spectList:\n        try:\n            distribution(pkg)\n        except PackageNotFoundError:\n            missing.append(pkg)",
+   "explanation": "Logic/utils.py checkRequirements() installs a list of packages via slicer.util.pip_install whenever they are missing, with no version pins and no clear user confirmation. It runs at import time of Logic/sentry.py (line 8), which OpenDose3D.py imports via Logic.sentry, so installs can occur on module load. Unpinned installs can change or downgrade packages that Slicer bundles (e.g., scipy, scikit-image, pydicom), affecting other extensions.",
+   "suggestion": "Pin versions compatible with Slicer's bundled packages, ask the user before installing, and avoid installing at import time (sentry.py:8).",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Hardcoded Sentry DSN and telemetry path; opt-in relies on a config flag",
+   "file": "OpenDose3D/Logic/config.py",
+   "line_start": 94,
+   "line_end": 102,
+   "evidence": "    config[\"sentry\"] = {\n        \"dns\": \"https://e2f1b6f0916c4f169572536431ac62c4@sentry.io/1779783\"\n    }",
+   "explanation": "Logic/config.py writes a hardcoded Sentry DSN and sets env to 'test' by default. Sentry is initialised at module load (OpenDose3D.py:186). Data is sent only when env is 'prod', so the default is opt-out-safe, but a user who changes env to prod sends error reports (userID, OS platform info, and exception extras) to a third-party server without an explicit in-UI consent step. The extras helpers in Logic/sentry.py attach paths and DICOM payloads that depend on anonymisation being correct.",
+   "suggestion": "Document the telemetry in the User Manual, add an explicit opt-in dialog, and make the default env value explicit about not sending data.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "pickle.load on subprocess input and output",
+   "file": "OpenDose3D/Logic/CLIScripts/Convolution.py",
+   "line_start": 30,
+   "line_end": 34,
+   "evidence": "    with fileName.open('rb') as f:\n        pickled = pickle.load(f)",
+   "explanation": "Logic/CLIScripts/Convolution.py loads a pickle file from disk and Logic/Process.py calls pickle.loads on stdout from a spawned PythonSlicer process. Unpickling is code execution, so a tampered pickle file in a user-writable temp location would run arbitrary code. The risk is limited because the files are generated locally, but it is an unsafe deserialization pattern.",
+   "suggestion": "Replace pickle with a safe format such as JSON or NumPy .npz, or restrict the file location to a per-user private directory.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Remote DVK data downloaded over HTTP with no integrity check",
+   "file": "OpenDose3D/Logic/dbutils.py",
+   "line_start": 38,
+   "line_end": 45,
+   "evidence": "        r = requests.get(fileToRetrieve)\n        if r.status_code == 200:  # download successful\n            with fileToSave.open('wb') as outfile:\n                outfile.write(r.content)",
+   "explanation": "Logic/dbutils.py downloads DVK kernel archives from a GitLab raw URL and writes them to the module's Resources directory. There is no checksum or signature verification, and a failed download is only logged, after which readDVK may return an empty dict or raise later.",
+   "suggestion": "Verify a checksum for downloaded data, surface failures to the user, and avoid writing into the installed extension directory.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Full contents of OpenDose3D/OpenDose3D.py beyond lines 1-200, including the widget, Reload, and Clean Scene logic that deletes scene nodes.",
+  "OpenDose3D/Logic/OpenDose3DLogic.py (126 KB), Calibration.py, OpenDose3DLesions.py, Gamma.py beyond the first sections; I did not check for command injection, file deletion, or network calls in them.",
+  "Logic/CLIScripts/anonymise.py, 3-DPK.py, 4-DVK.py, and the rest of Convolution.py; the pipeline is run outside Slicer.",
+  "Whether the source revision master-stable resolves and matches the reviewed code; I did not access the remote repository.",
+  "Binary and large assets (DICOM files, PNG images, segmentation-1HR.seg.nrrd) were not inspected, and the IAEA DICOM sample data license was not verified.",
+  "The upstream CI and build reports were not available to me.",
+  "AGENTS.md and the skills/ and wiki/ documents were not reviewed as trust-sensitive text beyond keyword searches; none of the searched text attempted to instruct reviewers."
+ ],
+ "questions_for_author": []
+}

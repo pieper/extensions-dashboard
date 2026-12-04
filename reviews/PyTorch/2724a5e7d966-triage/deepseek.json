@@ -1,0 +1,177 @@
+{
+ "purpose": "PyTorch (SlicerPyTorch) provides the hidden \"PyTorch Utils\" module and the `PyTorchUtils` Python API that installs, detects, and uninstalls PyTorch/TorchVision inside 3D Slicer, choosing a CUDA/CPU computation backend via light-the-torch. It is the sanctioned PyTorch installer that other Slicer extensions import programmatically.",
+ "summary": "Small, focused extension whose only job is to install PyTorch into Slicer's Python environment; no telemetry, no servers, no data access, no obfuscation, and no reviewer-directed text. Packaging and licensing are in order (Slicer BSD-style LICENSE, CMake installs the single module script and its resources, EXTENSION_DEPENDS \"NA\" matches empty build_dependencies). Two environment/supply-chain items should be fixed: light-the-torch is pip-installed from the moving `main` branch of a GitHub archive with no pin, and on Intel macOS the installer appends `numpy<2`, downgrading a package Slicer bundles. Remaining issues are ordinary robustness bugs (bare excepts, fragile metadata lookup, private Slicer API).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No exfiltration, network services, credential access, eval/exec, or file deletion; the only network activity is pip installing light-the-torch and torch/torchvision, which is the module's advertised purpose. However light-the-torch is fetched from an unpinned moving branch (PyTorchUtils/PyTorchUtils.py:288-289) and getPyTorchHubModel executes remote hubconf.py code (line 324)."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Installing torch/torchvision into Slicer's shared Python is the extension's sanctioned purpose and happens only on user action, not at import. But line 266 appends \"numpy<2\" on Intel macOS, downgrading a Slicer-bundled package, and line 287 sets a global SETUPTOOLS_SCM_PRETEND_VERSION_* environment variable that is never restored."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt adds PyTorchUtils, PyTorchUtils/CMakeLists.txt installs PyTorchUtils.py plus Resources/Icons and Resources/UI, and all listed files exist; EXTENSION_DEPENDS \"NA\" matches build_dependencies []. Only cosmetic extra binaries (logo_gimp.xcf, duplicate PNGs) are committed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the 3D Slicer BSD-style contribution/software license, which permits redistribution; nothing is bundled that needs separate terms (light-the-torch and PyTorch are downloaded at runtime under their own licenses)."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions with heavy imports inside functions and errors surfaced via tryWithErrorDisplay. Ordinary bugs remain: bare `except:` clauses (lines 220, 303), a fragile importlib.metadata lookup (line 162), use of the private slicer.util._executePythonModule (line 224), and a likely read-only property assignment (line 63)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "This is the canonical PyTorch installer used by many other Slicer extensions; README documents both the GUI and the programmatic API, nightly CDash CI is linked, and a unittest is registered in PyTorchUtils/CMakeLists.txt:27."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "light-the-torch is pip-installed from an unpinned moving branch archive",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 286,
+   "line_end": 289,
+   "evidence": "    import os\n    os.environ[\"SETUPTOOLS_SCM_PRETEND_VERSION_FOR_LIGHT_THE_TORCH\"] = \"0.8.0\"\n    slicer.util.pip_install(\n      'https://github.com/Slicer/light-the-torch/archive/main.zip')",
+   "explanation": "Whenever light_the_torch is not importable (first install, or any import error), the module downloads and installs a zip of the `main` branch of Slicer/light-the-torch and runs its setup/build code inside the user's Slicer Python. Because the URL tracks a branch and no hash or version is pinned, whatever is on that branch at the moment of installation is executed; a force-push, account compromise, or accidental breakage on that branch reaches every user who clicks Install (or whose extension calls PyTorchUtilsLogic().torch). The version is additionally faked via SETUPTOOLS_SCM_PRETEND_VERSION so the installed artifact is not identifiable from its version string.",
+   "suggestion": "Pin to an immutable reference (a release tag or commit SHA, ideally with a hash-checked wheel/sdist) or install a released light-the-torch from PyPI, and record the expected version instead of overriding it with SETUPTOOLS_SCM_PRETEND_VERSION.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Installer downgrades numpy (a Slicer-bundled package) on Intel macOS",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 264,
+   "line_end": 266,
+   "evidence": "  if macOSIntel:\n    # On Intel macOS (and Rosetta2), the PyTorch version available on PyPI requires numpy<2, and installing it with pip will fail if numpy 2 is already installed. This is not an issue on other platforms where newer PyTorch versions are available.\n    args.append(\"numpy<2\")",
+   "explanation": "On Intel macOS (including Rosetta2), installing PyTorch also forces numpy below 2.0 in Slicer's shared site-packages. numpy is bundled with Slicer and used by Slicer core and many other extensions; silently downgrading it can break those extensions or Slicer itself for users who never asked for anything but PyTorch, and the change persists after the PyTorch module is closed. The comment shows the authors know this is a workaround rather than a requirement of the extension.",
+   "suggestion": "Avoid pinning numpy in the shared environment: install torch into an isolated environment, or at minimum warn the user explicitly that numpy will be downgraded and require confirmation, and document the affected platforms in the README.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global environment variable set in the Slicer process and never restored",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 287,
+   "line_end": 287,
+   "evidence": "    os.environ[\"SETUPTOOLS_SCM_PRETEND_VERSION_FOR_LIGHT_THE_TORCH\"] = \"0.8.0\"",
+   "explanation": "The variable is written into the Slicer process environment and left there for the rest of the session, so any later setuptools-scm based build performed in the same process (by this or another extension) inherits a spoofed version. It also makes the installed light-the-torch version indistinguishable from a real 0.8.0 release.",
+   "suggestion": "Set the variable only for the duration of the pip call (save and restore the previous value in a try/finally), or pass the version through pip's supported mechanism.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "getPyTorchHubModel downloads and executes third-party hubconf.py code",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 321,
+   "line_end": 324,
+   "evidence": "    repo = f'{repoOwner}/{repoName}'\n    if addPretrainedKwarg:\n      kwargs['pretrained'] = True\n    model = self.torch.hub.load(repo, modelName, *args, **kwargs)",
+   "explanation": "torch.hub.load clones the given GitHub repository and executes its hubconf.py, i.e. arbitrary remote code, and then downloads pretrained weights. Any extension calling this helper runs unverified third-party code with the user's privileges and network access; the helper itself performs no provenance or integrity check and the docstring does not warn about this.",
+   "suggestion": "Document in the docstring that this executes remote code and downloads weights, and consider requiring an explicit opt-in flag from the calling code.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "torchInstalled() can raise instead of returning False",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 160,
+   "line_end": 164,
+   "evidence": "    import importlib.metadata\n    try:\n      metadataPath = [p for p in importlib.metadata.files('torch') if 'METADATA' in str(p)][0]\n    except importlib.metadata.PackageNotFoundError as e:\n      return False",
+   "explanation": "Only PackageNotFoundError is handled. If importlib.metadata.files('torch') returns None (possible for some installation layouts) the list comprehension raises TypeError, and if no entry contains 'METADATA' the [0] index raises IndexError; both propagate out of a predicate that callers treat as a boolean (updateVersionInformation, onInstallTorch, importTorch), producing 'unknown (corrupted installation?)' or a failed install instead of a clean 'not installed'. The computed metadataPath is also unused.",
+   "suggestion": "Wrap the whole lookup in a broad try/except returning False, or use importlib.util.find_spec('torch') / importlib.metadata.version('torch') and drop the unused variable.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Bare except clauses trigger a network install on any import error",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 218,
+   "line_end": 222,
+   "evidence": "    try:\n      import light_the_torch._patch\n    except:\n      PyTorchUtilsLogic._installLightTheTorch()\n      import light_the_torch._patch",
+   "explanation": "The same pattern appears at lines 301-305. A bare `except:` catches KeyboardInterrupt, SystemExit and any unrelated error inside light_the_torch (e.g. a broken dependency), and in every case silently downloads and installs light-the-torch from the network. A user who cancels with Ctrl-C or whose installation is broken gets a network install attempt instead of an error message.",
+   "suggestion": "Catch ImportError/ModuleNotFoundError explicitly and let other exceptions surface to the caller's error display.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Private Slicer API used to run the installer, on the GUI thread",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 224,
+   "line_end": 224,
+   "evidence": "    slicer.util._executePythonModule('light_the_torch', args)",
+   "explanation": "The underscore-prefixed helper is not a public Slicer API and may change between Slicer versions, which would break installation for users on a newer Slicer. The call also runs a multi-minute pip download/install synchronously from the widget handler (only a wait cursor is shown), so the UI is blocked for the duration of a large torch download.",
+   "suggestion": "Use the public slicer.util.pip_install / a documented API, and report progress (or run the install in a way that keeps the UI responsive) for a download that can take many minutes.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Assignment to read-only QComboBox.currentText in onDetect",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 58,
+   "line_end": 63,
+   "evidence": "    currentBackend = self.ui.backendComboBox.currentText\n    self.ui.backendComboBox.clear()\n    self.ui.backendComboBox.addItem(\"automatic\")\n    for backend in backends:\n      self.ui.backendComboBox.addItem(backend)\n    self.ui.backendComboBox.currentText = currentBackend",
+   "explanation": "currentText is a read-only Qt property; assigning to it is not a supported way to restore the selection and may raise AttributeError in PythonQt, which would surface as 'Failed to detect compatible computation backends.' after the list has already been repopulated. The intended effect (restoring the previous selection) is not achieved either way.",
+   "suggestion": "Use setCurrentText(currentBackend) or findText/setCurrentIndex, and guard against the previous value no longer being in the list.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Network install of light-the-torch without confirmation from the detect button",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 301,
+   "line_end": 305,
+   "evidence": "    try:\n      import light_the_torch._patch\n    except:\n      PyTorchUtilsLogic._installLightTheTorch()\n      import light_the_torch._patch",
+   "explanation": "Clicking 'show all compatible' (onDetect) calls getCompatibleComputationBackends, which installs light-the-torch from the network with no confirmation dialog, unlike installTorch which asks when the backend is 'automatic'. A user who only wanted to see which backends are available silently modifies their Slicer Python environment.",
+   "suggestion": "Ask for confirmation before installing light-the-torch from this path, or state in the button tooltip that it may install a helper package.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Unnecessary large binaries committed to the repository",
+   "file": "logo_gimp.xcf",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "logo_gimp.xcf (372 KB GIMP source) and a duplicate of PyTorch.png as PyTorchUtils/Resources/Icons/PyTorchUtils.png are committed. They do not break the build, but the GIMP source is not needed for packaging and only inflates the extension download.",
+   "suggestion": "Remove the .xcf source from the repository (keep it outside version control) and reference a single icon file.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Module described as hidden but registered under a visible category",
+   "file": "PyTorchUtils/PyTorchUtils.py",
+   "line_start": 17,
+   "line_end": 23,
+   "evidence": "    self.parent.categories = ['Utilities']\n    self.parent.dependencies = []\n    self.parent.contributors = [\n      \"Fernando Perez-Garcia (University College London and King's College London)\",\n      \"Andras Lasso (PerkLab Queen's University)\",\n    ]",
+   "explanation": "helpText calls it 'This hidden module', yet it is listed in the Utilities category, so users will see it in the module selector. This is only a documentation inconsistency; the module is usable and documented in the README.",
+   "suggestion": "Either drop 'hidden' from the help text or remove the category if the module is meant to be API-only.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not verify over the network that commit 2724a5e7d966d28520db5b9b935cac8ff6cc254c exists or that the reviewed files correspond to it; the catalog entry selects the moving branch `main`, so the reviewed snapshot is the one supplied in this prompt.",
+  "Could not inspect the contents, license, or history of the downloaded payload https://github.com/Slicer/light-the-torch/archive/main.zip, nor the PyTorch/torchvision wheels it installs.",
+  "Could not run the module, its unittest, or the extension build; no CI/CDash results were available to me.",
+  "Could not verify which numpy version current Slicer releases bundle (the numpy<2 finding assumes Slicer ships numpy 2.x).",
+  "Could not verify catalog schema validation of the JSON entry (no network access to the schema)."
+ ],
+ "questions_for_author": [
+  "Can the light-the-torch dependency be pinned to a release tag or commit SHA (or installed from PyPI) instead of the moving `main` branch archive?",
+  "Is the `numpy<2` downgrade on Intel macOS still required, and could it be avoided or at least gated behind an explicit user warning?",
+  "Should the 'show all compatible' button ask before installing light-the-torch into the user's Slicer environment?"
+ ]
+}

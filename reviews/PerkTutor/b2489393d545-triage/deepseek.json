@@ -1,0 +1,168 @@
+{
+ "purpose": "PerkTutor is a training/assessment extension for needle interventions: it records tracked tool transforms (TransformRecorder), computes performance metrics from Python metric scripts (PerkEvaluator, PythonMetricsCalculator), segments workflow steps (WorkflowSegmentation), scores operator skill (SkillAssessment), and can upload/download training sessions to a CouchDB/FTP server (PerkTutorCouchDB). It targets simulation-education researchers and trainees using tracked ultrasound/needle setups.",
+ "summary": "Substantial, research-grade training extension, but not ready as-is. Blocking: PerkTutorCouchDB.py installs the `couchdb` PyPI package at module import (i.e. at Slicer startup for every user), and the repository has no license file at all, so distribution permission is unverified. Major: shell=True FTP commands built from remote database content (command injection), download-and-exec of a moving `master.zip` of Python metric scripts, `exec()` of Python source stored in MRML scene nodes, and DB credentials stored in plain text and sent over plain HTTP. Packaging risk: the PythonMetrics submodule is fetched by a malformed `execute_process`, yet its .py files are what CMake installs. Soundness/utility issues are minor (stub tests, 19-byte README).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "PerkTutorCouchDB.py builds shell commands with shell=True from remote database fields (lines 514-529), PythonMetricsCalculator.py downloads and executes Python from a moving GitHub master.zip (lines 75, 101-121) and exec()s Python source stored in MRML nodes (line 232), and DB credentials are stored in plain text and embedded in plain-HTTP URLs (lines 263-274, 403)."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "PerkTutorCouchDB/PerkTutorCouchDB.py lines 12-17 call slicer.util.pip_install('couchdb') at module top level, which runs when Slicer imports scripted modules at startup, modifying the shared Python environment for every user of the extension without consent."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "PythonMetricsCalculator/CMakeLists.txt installs PythonMetrics/*.py from a git submodule that is not in the repository tree, and the submodule fetch at lines 10-12 passes WORKING_DIRECTORY as a git argument rather than an execute_process keyword; a stale TissueModelCreator.pyc and ~4 MB of .mrb test data are committed."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "No LICENSE/COPYING/NOTICE file exists anywhere in the repository (searched case-insensitively); README.md is only 'PerkTutor / ========='. The only license text is Slicer boilerplate headers referring to Slicer's own COPYRIGHT.txt, which does not grant rights to this extension's code."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Read PerkTutorCouchDB.py, PythonMetricsCalculator.py (1-300), TissueModelCreator.py and the CMake files: connection retry loops leave allSessions/queryResults undefined on failure (NameError), errors are only logged rather than shown to the user, and tests are stubs ('Tests are not implemented for TissueModelCreator')."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The modules are coherent and cover a real training workflow, but documentation is essentially absent (README.md 19 bytes, SkillAssessment/README.md 17 bytes), there is no tutorial or sample-data walkthrough, and no clinical/research-use disclaimer for the skill-scoring output."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "couchdb package installed with pip at module import (Slicer startup)",
+   "file": "PerkTutorCouchDB/PerkTutorCouchDB.py",
+   "line_start": 12,
+   "line_end": 17,
+   "evidence": "try:\n  import couchdb\nexcept ImportError:\n  slicer.util.pip_install('couchdb')\n  import couchdb",
+   "explanation": "This code is at module top level, so it executes when Slicer imports the scripted module during startup module discovery, not when the user opens the module. Every user who installs PerkTutor therefore gets a PyPI package (and its dependency tree) written into Slicer's shared Python environment without being asked, which can break Slicer or other extensions. The policy explicitly requires changes for package installation at import/startup or without user confirmation.",
+   "suggestion": "Move the import into the logic/widget code, and if the package is really needed, prompt the user (slicer.util.pip_install inside a try/except with a confirmation dialog and progress) or document it as a manual prerequisite.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file: distribution permission is not granted",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "PerkTutor\n=========",
+   "explanation": "A case-insensitive search for LICENSE/COPYING/NOTICE across the repository returns no file, and the root README contains only the project name. The only license text present is the Slicer/Kitware boilerplate header in the C++ sources ('See COPYRIGHT.txt or http://www.slicer.org/copyright/copyright.txt'), which refers to Slicer's own license and does not grant rights to redistribute this extension. Without terms, the index cannot establish permission to distribute the extension or the bundled PythonMetrics submodule and test data.",
+   "suggestion": "Add a LICENSE file at the repository root (any OSI-approved or otherwise permissive license) and state the license of the PythonMetrics submodule and of the bundled sample data.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Shell command injection via FTP helper built from remote database fields",
+   "file": "PerkTutorCouchDB/PerkTutorCouchDB.py",
+   "line_start": 514,
+   "line_end": 529,
+   "evidence": "getCommand = serverFtpClient + \" \" + serverSessionName + \" /command \" + \"\\\"lcd \\\"\\\"\" + localDirectory + \"\\\"\\\"\\\"\" + \" \\\"get \\\"\\\"\" + fileBaseName + \"\\\"\\\"\\\"\" + \" \\\"exit\\\"\"\n    getter = subprocess.Popen( getCommand, shell = True, stderr = subprocess.PIPE )",
+   "explanation": "fileBaseName comes from the CouchDB document (sessionDoc[\"SessionFileName\"], line 508) and localDirectory/serverSessionName/serverFtpClient come from user settings; all are concatenated into a string executed by a shell. A document in the configured (possibly shared/remote) database whose SessionFileName contains shell metacharacters (e.g. `x; rm -rf ~`) is executed on the user's machine when they double-click a search result. The hand-rolled quoting (`\\\"lcd \\\"\\\"` + path + `\\\"\\\"\\\"`) is also broken, so even benign paths with spaces fail.",
+   "suggestion": "Use subprocess with an argument list and shell=False, or better, use a Python FTP client (ftplib) instead of shelling out to an external FTP client; validate the file name against a strict pattern.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Download-and-execute of Python metric scripts from a moving GitHub branch",
+   "file": "PythonMetricsCalculator/PythonMetricsCalculator.py",
+   "line_start": 101,
+   "line_end": 121,
+   "evidence": "urlretrieve( PythonMetricsCalculatorLogic.ADDITIONAL_METRICS_URL, metricsFullZipFileName )\n\n    # Extract the zip file\n    metricsZipFile = zipfile.ZipFile( metricsFullZipFileName )\n    metricsZipFile.extractall( metricsDownloadDirectory )",
+   "explanation": "ADDITIONAL_METRICS_URL is 'https://github.com/PerkTutor/PythonMetrics/archive/master.zip' (line 75), i.e. whatever is on the branch at click time, with no checksum or signature. The extracted .py files are loaded as metric scripts and later executed via exec() (line 232), so a compromised or force-pushed upstream branch becomes arbitrary code execution on the user's machine. extractall() also performs no path validation (zip-slip) and writes into the MRML remote cache directory.",
+   "suggestion": "Pin the download to a tagged release with a published SHA-256, verify the hash before extraction, extract only expected .py members, and warn the user that downloaded scripts will be executed.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "exec() of Python source stored in MRML scene nodes",
+   "file": "PythonMetricsCalculator/PythonMetricsCalculator.py",
+   "line_start": 229,
+   "line_end": 232,
+   "evidence": "for i in range( metricScriptNodes.GetNumberOfItems() ):\n      execVars = collections.OrderedDict() # force the defined metric to be the last variable in the dictionary\n      currentMetricScriptNode = metricScriptNodes.GetItemAsObject( i )\n      exec( currentMetricScriptNode.GetPythonSourceCode(), execVars )",
+   "explanation": "Metric scripts are Python source embedded in vtkMRMLMetricScriptNode, which is serialized into .mrml/.mrb scenes. Opening a scene or session file obtained from a colleague, a shared training database, or the FTP server and then computing metrics executes that embedded Python with full Slicer/Python privileges, with no warning. This is a design-level risk for a module whose whole purpose is exchanging session files.",
+   "suggestion": "Warn the user before executing metric scripts loaded from a scene, and/or restrict metric scripts to a signed/allow-listed set; at minimum document the risk in the module help text.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Database password stored in plain text and sent over unencrypted HTTP",
+   "file": "PerkTutorCouchDB/PerkTutorCouchDB.py",
+   "line_start": 263,
+   "line_end": 274,
+   "evidence": "settings.setValue( self.moduleName + \"/DatabasePassword\", self.databasePasswordLineEdit.text )\n    settings.setValue( self.moduleName + \"/DatabaseAddress\", self.databaseAddressLineEdit.text )",
+   "explanation": "The CouchDB password is persisted unencrypted in Slicer's user settings (an .ini file readable by other local users/processes) and then embedded in a URL: `fullRemoteAddress = username + \":\" + password + \"@\" + address` (line 274), which is written into the replicator documents as `\"http://\" + remoteAddress + \"/\" + self.database.name` (lines 403, 408). Credentials and the uploaded session data (user/study/trial IDs, scene files) therefore travel over plain HTTP with no TLS option, and the password is also stored in the CouchDB _replicator database.",
+   "suggestion": "Do not persist the password in plain settings (prompt per session or use a keyring), support https:// addresses, and avoid embedding credentials in URLs written to the replicator database.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Submodule fetch is malformed and the installed PythonMetrics files come from that submodule",
+   "file": "PythonMetricsCalculator/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 21,
+   "evidence": "execute_process(\n  COMMAND ${GIT_EXECUTABLE} submodule update --init WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}\n)",
+   "explanation": "WORKING_DIRECTORY is placed inside COMMAND, so it is passed to git as a pathspec instead of being an execute_process keyword; the submodule update therefore fails (and GIT_EXECUTABLE may be unset). The files that CMake installs (PythonMetrics/ElapsedTime.py, PathLength.py, TissueDamage.py, TissuePath.py, TissueTime.py) exist only in the PythonMetrics submodule declared in .gitmodules, which is not present in the repository tree, so a build from a plain clone without submodule support cannot install the metric scripts the module loads at runtime (AddCoreMetricsToScene, line 97).",
+   "suggestion": "Fix the call to `execute_process(COMMAND ${GIT_EXECUTABLE} submodule update --init WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})` with the keyword outside COMMAND (or vendor the metric scripts into the repository), and confirm the extension build actually initializes submodules.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Committed compiled bytecode and multi-megabyte test data",
+   "file": "TissueModelCreator/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 7,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )",
+   "explanation": "TissueModelCreator/TissueModelCreator.pyc (16 KB Python 2 bytecode) is committed but never installed by CMake, so it is dead weight that can drift from the source. PythonMetricsCalculator/CMakeLists.txt lines 43 and 47 also commit ~2 MB .mrb bundles (ImageToReference-Sequence.mrb, NeedleToReference-Sequence.mrb) plus a 221 KB transform buffer, which are only installed when BUILD_TESTING is on.",
+   "suggestion": "Remove the .pyc from version control and add a .gitignore; consider hosting the large test bundles outside the repository or generating them at test time.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Retry loops leave result variables undefined and errors are only logged",
+   "file": "PerkTutorCouchDB/PerkTutorCouchDB.py",
+   "line_start": 461,
+   "line_end": 474,
+   "evidence": "connectAttempts = MAX_CONNECT_ATTEMPTS\n    while ( connectAttempts > 0 ):\n      try:\n        allSessions = self.database.view( DESIGN_DOC_VIEW_PATH + \"trial\", include_docs = True )\n        break",
+   "explanation": "If every attempt raises, allSessions (line 474) and queryResults (line 504) are never assigned, so the user gets a NameError traceback instead of a message. All failures are reported with logging.warning/logging.error rather than a dialog, so a user whose CouchDB or FTP client is misconfigured sees nothing in the GUI. uploadSession also calls os.makedirs(localDirectory) with whatever string is in settings, which raises if the setting is empty.",
+   "suggestion": "Initialise the result variables to empty values, surface failures with slicer.util.errorDisplay/warningDisplay, and validate the local directory setting before use.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No documentation, tutorial, or working tests",
+   "file": "TissueModelCreator/TissueModelCreator.py",
+   "line_start": 596,
+   "line_end": 596,
+   "evidence": "self.delayDisplay('Tests are not implemented for TissueModelCreator')",
+   "explanation": "README.md is 19 bytes and SkillAssessment/README.md is 17 bytes; the C++ test drivers have their test sources commented out and the Python tests are stubs, so nothing verifies the metric or skill-assessment math. Users must rely on the external perktutor.org site, and there is no statement that skill scores are for training/research and not for credentialing or clinical decisions.",
+   "suggestion": "Add a README with install/usage steps and a sample-data walkthrough, implement at least the PythonMetricsCalculator tests that the bundled Data/ scenes were clearly built for, and add a research-use disclaimer.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Contents and license of the PythonMetrics submodule (https://github.com/PerkTutor/PythonMetrics.git, branch Core) — not present in the repository tree and no network access",
+  "Whether Slicer's extension build system initializes git submodules, which determines if the malformed execute_process actually breaks the build",
+  "CI/build results for this revision; the catalog entry pins scm_revision 'master', so the exact reviewed commit b2489393d5454b2ba4e101f2712993887d909931 could not be resolved",
+  "Binary contents of the committed .mrb/.stl/.h5 test data and the .pyc file",
+  "Most C++ module sources (TransformRecorder, WorkflowSegmentation, PerkEvaluator logic/widgets) were only skimmed via search, not read line by line",
+  "The CouchDB server side (design documents, replication security) and the external FTP client invoked by the module"
+ ],
+ "questions_for_author": [
+  "Why is `slicer.util.pip_install('couchdb')` executed at module import rather than on explicit user action?",
+  "Which license applies to PerkTutor and to the PythonMetrics submodule? Can a LICENSE file be added at the repository root?",
+  "Does the extension build reliably from a fresh clone, given that PythonMetrics/*.py are installed from a submodule and the `execute_process` call passes WORKING_DIRECTORY as a git argument?",
+  "Is there a reason the FTP transfer uses `subprocess.Popen(..., shell=True)` with database-supplied file names instead of ftplib?",
+  "Should users be warned that opening a scene containing metric scripts executes embedded Python, and that 'Download Additional Metrics' executes code from the current master branch?"
+ ]
+}
