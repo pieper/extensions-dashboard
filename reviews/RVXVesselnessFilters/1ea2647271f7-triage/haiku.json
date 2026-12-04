@@ -1,0 +1,126 @@
+{
+ "purpose": "Provides several Hessian-based and morphological vesselness filters (Frangi/Antiga, OOF, Jerman, Meijering, Sato, Zhang, and RORPO) as SlicerCLI command-line modules under Filtering > Vesselness, aimed at users segmenting liver and other vessels. Users run them on a volume and write a new vesselness volume.</purpose>\n<parameter name=\"summary\">The extension is a set of ITK-based CLI modules under a BSD-2 license with no network use, no Python-environment changes, and no telemetry. The main concerns are supply-chain and soundness. CMakeLists.txt on Unix fetches RORPO from an unpinned master bran",
+ "summary": "",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No telemetry, network service, or Python-environment modification was seen in CMakeLists.txt, the module .cxx files, or the .xml files. However, CMakeLists.txt lines 45-48 fetch and compile third-party code from an unpinned branch at build time, which is a supply-chain risk. I did not review the RORPO source."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no Python code, and no Slicer-wide environment changes were found. CMakeLists.txt lines 58-60 set a global link_libraries(m) and CACHE variables, which is a minor build-side side effect."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "EXTENSION_DEPENDS is \"NA\" and build_dependencies is [], which is consistent. All module subdirectories referenced in CMakeLists.txt lines 33-38 exist. The catalog entry uses scm_revision \"main\", a moving branch, so the built source is not fixed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 2-Clause and permits redistribution. The ITK-derived headers and the RORPO dependency have their own terms, which I did not verify; the OOF code credits Turetken and Benmansour without stating their license."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "ZhangVesselness.cxx lines 117-128 and 153 index initialMeans and estimatedMeans with nbClasses-based indices. The XML at ZhangVesselness.xml lines 88-91 allows nbClasses to be 0. Line 154 uses estimatedMeans[nbClasses-1] twice, which looks like a typo for nbClasses-2."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README describes the filters, parameters, citation, and a tutorial with sample data (README.md lines 67-78). There are no tests, and the <license> tags in the .xml files are empty."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "RORPO fetched from an unpinned branch and compiled at build time",
+   "file": "CMakeLists.txt",
+   "line_start": 45,
+   "line_end": 50,
+   "evidence": "FetchContent_Declare(\n      RORPO\n      GIT_REPOSITORY https://github.com/path-openings/RORPO.git\n      GIT_TAG master",
+   "explanation": "On Unix builds, CMake downloads https://github.com/path-openings/RORPO.git at tag/branch 'master' and builds it into the extension. Any upstream change, or a compromised repository, is pulled into every build without review. The extension source does not pin a commit hash, so the reviewed code can change silently.",
+   "suggestion": "Pin GIT_TAG to a specific commit SHA that was reviewed, and document the RORPO license and provenance. Consider a release tag over master.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Out-of-bounds access in Zhang filter when nbClasses < 2",
+   "file": "ZhangVesselness/ZhangVesselness.cxx",
+   "line_start": 117,
+   "line_end": 128,
+   "evidence": "EstimatorType::ParametersType initialMeans(nbClasses);\n    \n    std::cout<<\"min seed: \"<<min<<std::endl;\n    \n    initialMeans[0] = min;",
+   "explanation": "The nbClasses parameter has minimum 0 in the XML, and the code indexes initialMeans[0] and initialMeans[nbClasses-1] unconditionally. With nbClasses=0, the array has size 0 and initialMeans[0] is written, a heap out-of-bounds write. With nbClasses=1, estimatedMeans[nbClasses-2] reads index -1. A user who sets the parameter to a low value can crash Slicer or corrupt memory.",
+   "suggestion": "Change the XML minimum to 2 and validate nbClasses >= 2 in DoIt, returning an error before indexing.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Beta computed from the same mean twice",
+   "file": "ZhangVesselness/ZhangVesselness.cxx",
+   "line_start": 153,
+   "line_end": 154,
+   "evidence": "double alpha = (estimatedMeans[nbClasses-1] - estimatedMeans[nbClasses-2])/2.0;\n    double beta  = (estimatedMeans[nbClasses-1] + estimatedMeans[nbClasses-1])/2.0;",
+   "explanation": "beta is computed as (m[n-1] + m[n-1])/2, which is just m[n-1]. This is probably intended to be m[n-1] + m[n-2], so the sigmoid threshold is likely wrong. The output would differ from the published method.",
+   "suggestion": "Verify the intended formula against the Zhang paper or the LiverVesselness source and correct the index.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Optimally oriented flux exceptions are swallowed and output still written",
+   "file": "OOFVesselness/OOFVesselness.cxx",
+   "line_start": 75,
+   "line_end": 88,
+   "evidence": "catch(itk::ExceptionObject &e)\n        {\n            std::cerr << e << std::endl;\n        }",
+   "explanation": "If OOFfilter->Update() throws, the error is only printed and the function continues to write the output volume. The user may receive a silently invalid or empty vesselness result with no error status.",
+   "suggestion": "Rethrow or return EXIT_FAILURE after logging so the Slicer CLI reports the failure.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Known hang and mask workaround in Zhang filter",
+   "file": "ZhangVesselness/ZhangVesselness.cxx",
+   "line_start": 99,
+   "line_end": 100,
+   "evidence": "// TODO : stats hangs when masked option is passed....\n    // The function works well without masks, suggesting that the duplicator... is at fault...",
+   "explanation": "The source itself notes that stats hangs when a mask is supplied and suspects the duplicator. The masked path is therefore unreliable, and the mask is applied in a manual loop over the image on the calling thread.",
+   "suggestion": "Resolve the masked-path hang or remove the mask option from the Zhang module until it is fixed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Empty license and documentation fields in CLI XML",
+   "file": "FrangiVesselness/FrangiVesselness.xml",
+   "line_start": 9,
+   "line_end": 10,
+   "evidence": "<documentation-url></documentation-url>\n    <license></license>",
+   "explanation": "Each CLI XML has an empty <license> and <documentation-url>. Slicer shows these in the module help, so users get no license or documentation link from the module itself.",
+   "suggestion": "Fill in the license (BSD-2) and a documentation URL, such as the README.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Copy-pasted description in Sato module",
+   "file": "SatoVesselness/SatoVesselness.xml",
+   "line_start": 5,
+   "line_end": 7,
+   "evidence": "<description>\n          Optimally oriented flux Vesselness filter, used with geometric mean.\n      </description>",
+   "explanation": "SatoVesselness.xml describes itself as 'Optimally oriented flux Vesselness filter', which is the OOF description, not Sato's. This is misleading in the Slicer UI.",
+   "suggestion": "Correct the description to describe the Sato filter.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "RORPO source at any revision; I did not verify its contents, license, or whether it is the upstream project.",
+  "The .hxx implementation files (ITK-derived filters, OOF, Zhang, Jerman, Meijering) were not read, so their correctness and any memory-safety issues there are unverified.",
+  "The Meijering, Jerman, and RORPO-related headers and the Jerman/Meijering .cxx files were only partly read.",
+  "The scm_revision 'main' was not resolved, and the build was not run.",
+  "The license terms of the ITK-derived headers and the OOF code's upstream license were not verified.",
+  "No CI reports or test data were available, and the Slicer version compatibility was not checked."
+ ],
+ "questions_for_author": []
+}

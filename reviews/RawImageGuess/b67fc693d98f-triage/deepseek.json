@@ -1,0 +1,153 @@
+{
+ "purpose": "RawImageGuess helps a Slicer user load images stored in unknown/raw file formats by interactively guessing pixel type, endianness, dimensions, header offset and spacing with a live preview, and can write an NRRD .nhdr header next to the raw file. It targets researchers/clinical imaging users who receive undocumented raw image dumps.",
+ "summary": "Small, self-contained scripted module: no network use, no package installation, no eval/exec, no telemetry; it only reads a user-selected file and writes an .nhdr next to it. BSD-2-Clause LICENSE present, CMake installs the .py, .ui and icon, EXTENSION_DEPENDS \"NA\" matches empty build_dependencies. Main defects are ordinary correctness issues: the registered ctest calls updateImage with a stale signature (TypeError, so the test fails), and several unguarded divisions/negative extents when dimensions are 0 or the header offset exceeds the file size. Admission requirements (security, license, usable catalog entry) appear met; the test fix is a non-blocking follow-up. 🟢 Recommend merge.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read all of RawImageGuess/RawImageGuess.py and searched the whole repo for pip_install/urllib/requests/socket/subprocess/eval/exec/pickle/torch with no matches; the module only opens the user-chosen file and writes an .nhdr beside it. The only network access is a plain-HTTP sample-data download inside the unit test."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No package installation, no sys.path or environment changes, no monkey-patching; numpy is imported inside updateImage (line 386) rather than at module import, and only standard Slicer modules (vtk, qt, ctk, slicer) are imported at top level."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "RawImageGuess/CMakeLists.txt installs RawImageGuess.py plus Resources/Icons/RawImageGuess.png and Resources/UI/RawImageGuess.ui, all of which exist; EXTENSION_DEPENDS \"NA\" matches the entry's empty build_dependencies and build_subdirectory \".\" is correct. Only the committed PNG/SVG screenshots are large-ish binaries (0.2-0.4 MB), which is normal."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard BSD 2-Clause text ('Copyright (c) 2018, acetylsalicyl') permitting redistribution of source and binaries; no bundled third-party code, model weights or datasets were found in the repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The logic is straightforward and follows ScriptedLoadableModule conventions, but the registered unit test is stale relative to the current updateImage signature and will fail, and the size/offset arithmetic has unguarded divisions and can produce negative extents. Auto-update also performs the full file read on the GUI thread on every slider change."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents the step-by-step guessing workflow and links a YouTube tutorial, two screenshots are included, and the module overlaps little with existing Slicer loaders; there is no sample data in the repository and no clinical-use disclaimer, which is acceptable for a format-guessing utility."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Registered unit test calls updateImage with a stale signature and will fail",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 586,
+   "line_end": 589,
+   "evidence": "    logic.updateImage(outputVolumeNode, inputFileName,\n      \"float\", \"Little endian\", 256, 256, 51,\n      361, 0,\n      1.0, 1.0, 2.6)",
+   "explanation": "updateImage (line 376) requires 14 arguments (outputVolumeNode, imageFilePath, scalarType, numberOfComponents, bigEndian, lsbFirst, sizeX, sizeY, sizeZ, headerSize, skipSlices, spacingX, spacingY, spacingZ) but the test passes only 12, and passes strings (\"float\", \"Little endian\") where vtk constants/booleans are expected. Because RawImageGuess/CMakeLists.txt line 27 registers this class via slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py), the extension's ctest fails with TypeError on every build, so the test provides no regression protection and marks the build as failing.",
+   "suggestion": "Update the test to the current signature (vtk.VTK_FLOAT, numberOfComponents=1, bigEndian=False, lsbFirst=False) and assert on the resulting volume; remove the unused pixelTypeString = \"floar\" line.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unguarded division and negative slice count when dimensions are 0 or header exceeds file size",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 389,
+   "line_end": 396,
+   "evidence": "        bytesPerRow = (sizeX + 7) // 8\n        bytesPerSlice = bytesPerRow * sizeY\n        totalHeaderSize = headerSize + skipSlices * bytesPerSlice\n\n        totalFilesize = os.path.getsize(imageFilePath)\n        voxelDataSize = max(0, totalFilesize - totalHeaderSize)",
+   "explanation": "The X/Y/Z sliders allow 0 (loadParametersFromSettings defaults imageSizeMin to 0, line 233), so bytesPerSlice or sliceSize (line 421) can be 0 and 'voxelDataSize // bytesPerSlice' / 'voxelDataSize/sliceSize' raises ZeroDivisionError. If headerSize+skipSlices*sliceSize exceeds the file size, maxNumberOfSlices becomes negative and finalSizeZ is negative, so SetDataExtent(0, sizeX-1, 0, sizeY-1, 0, finalSizeZ-1) (line 431) is invalid and VTK errors out. With auto-update enabled this happens on every slider move and surfaces as an unhandled Python traceback rather than a user-facing message.",
+   "suggestion": "Validate sizeX/sizeY/sizeZ > 0 and headerSize < file size before computing, and report the problem with slicer.util.errorDisplay instead of letting the exception escape.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "generateImageHeader divides by finalSizeZ which can be zero",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 469,
+   "line_end": 471,
+   "evidence": "      maxNumberOfSlices = int(voxelDataSize/sliceSize)\n      finalSizeZ = min(sizeZ, maxNumberOfSlices)\n      maxNumberOfVolumes = int(voxelDataSize/sliceSize/finalSizeZ)",
+   "explanation": "If the chosen header offset/slice size leaves no complete slice in the file (or sizeZ is 0), finalSizeZ is 0 and the next line raises ZeroDivisionError; the user clicked 'Generate NRRD header' and gets a traceback instead of an explanation. The same expression also divides by sliceSize, which is 0 when sizeX or sizeY is 0.",
+   "suggestion": "Guard finalSizeZ > 0 and sliceSize > 0 and show an error dialog explaining that the parameters do not match the file size.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Generated .nhdr silently overwrites an existing file in the input directory",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 475,
+   "line_end": 481,
+   "evidence": "      filename, file_extension = os.path.splitext(imageFilePath)\n      if finalNumberOfVolumes > 1:\n        nhdrFilename = filename + \".seq.nhdr\"\n      else:\n        nhdrFilename = filename + \".nhdr\"",
+   "explanation": "The header is written with open(nhdrFilename, \"w\") into the directory of the input file, so a pre-existing <name>.nhdr (for example one the user created earlier or received with the data) is replaced without confirmation; if the directory is read-only the write raises an unhandled IOError. The user is not asked where to save the file.",
+   "suggestion": "Ask for the output file with a save dialog (or at least confirm overwrite) and catch write errors to report them to the user.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Auto-update reads the whole file on the GUI thread on every parameter change",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 199,
+   "line_end": 204,
+   "evidence": "    def onImageSizeChanged(self, value):\n      # Keep bit-order controls visible only for 1bpp\n      self.updateBitOrderControlsVisibility()\n      if self.ui.updateButton.checkState == qt.Qt.Checked:\n        self.onUpdate()",
+   "explanation": "With the Update button's checkbox enabled, every slider tick triggers onUpdate -> logic.updateImage, which calls self.reader.Update() (line 440) or reads the whole bit-packed volume (line 401) synchronously in the GUI thread. For large raw files this freezes the Slicer UI while the user drags a slider, with no progress indication or cancellation.",
+   "suggestion": "Debounce the auto-update (e.g. a short QTimer) and/or show a busy cursor/progress and allow cancelling long reads.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Unit test downloads sample data over plain HTTP without integrity check",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 568,
+   "line_end": 571,
+   "evidence": "      volumeNode = SampleData.downloadFromURL(\n        nodeNames='FA',\n        fileNames='FA.nrrd',\n        uris='http://slicer.kitware.com/midas3/download?items=5767')[0]",
+   "explanation": "The registered test fetches a file over unencrypted HTTP with no checksum, so a network attacker could substitute content that is then parsed by Slicer during CI or a developer's local test run. Impact is limited to test runs (the module itself never downloads anything), but it is an avoidable supply-chain weakness.",
+   "suggestion": "Use an https:// URL and verify a checksum, or ship a small synthetic raw file in the test instead of downloading.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Settings values may be None on first run when assigned to combo boxes",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 240,
+   "line_end": 242,
+   "evidence": "      self.ui.pixelTypeComboBox.currentText = settings.value('RawImageGuess/pixelType')\n      self.ui.endiannessComboBox.currentText = settings.value('RawImageGuess/endianness')\n      self.ui.bitOrderComboBox.currentText = settings.value('RawImageGuess/bitOrder')",
+   "explanation": "Unlike the numeric settings above, these three calls pass no default, so on a fresh profile QSettings.value returns None; assigning None to a QString property can raise a conversion error during widget setup, which would leave the module panel half-initialized. I could not run Slicer to confirm how PythonQt handles None here, so this is reported as a robustness risk rather than a confirmed failure.",
+   "suggestion": "Pass explicit defaults, e.g. settings.value('RawImageGuess/pixelType', '8 bit unsigned'), and guard against values that are no longer in the combo box.",
+   "confidence": "low"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Testing/Python/CMakeLists.txt contains only a commented-out test registration",
+   "file": "RawImageGuess/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The file is effectively empty and the referenced ModuleTest.py does not exist; the only real test is the one registered from RawImageGuess.py. This is harmless but dead configuration that suggests a test file was removed without cleaning up.",
+   "suggestion": "Either add the intended test file or drop the empty Testing/Python directory.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No sample data in the repository; help text has typos",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 19,
+   "evidence": "Short video tutorial on YouTube: https://youtu.be/ajpOQEAyWkA",
+   "explanation": "The README gives a clear step-by-step workflow and a video, but there is no bundled example raw file, so a new user cannot try the module without their own data; the module help text also contains typos ('unkwnon', 'Queens's University'). Neither affects correctness.",
+   "suggestion": "Add a small synthetic raw test image (or a download link) and fix the help-text typos.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the source repository or the exact revision (no network access); the catalog entry pins scm_revision \"master\", so the reviewed code is whatever the provided snapshot contains, not a verified commit.",
+  "Could not build the extension or run its ctest, so the predicted TypeError in RawImageGuessTest and the division-by-zero paths are reasoned from the code, not observed.",
+  "Could not run Slicer to confirm how PythonQt handles assigning None to ctkComboBox.currentText on a fresh profile.",
+  "The scan hints mention two ~7 MB testdata/*.pan files, but no testdata directory appears in the repository listing I could inspect; I could not verify whether they exist on another branch.",
+  "Read RawImageGuess/Resources/UI/RawImageGuess.ui only partially (lines 1-120 plus targeted searches for widget names); widget ranges/defaults were inferred from the Python code and the searched property blocks.",
+  "Did not inspect the binary PNG/SVG assets beyond searching the SVG for script/remote references (none found)."
+ ],
+ "questions_for_author": [
+  "Was the unit test in RawImageGuess.py intentionally left with the old updateImage signature, and does the extension's ctest currently pass in your build?",
+  "Would you consider asking the user where to save the generated .nhdr instead of writing it next to the input file, and confirming before overwriting an existing file?"
+ ]
+}

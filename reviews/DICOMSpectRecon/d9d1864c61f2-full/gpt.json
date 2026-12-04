@@ -1,0 +1,103 @@
+{
+ "purpose": "DICOMSpectRecon reconstructs SPECT projection studies from Slicer's DICOM browser using PyTomography, with optional attenuation, scatter and motion correction. It provides camera calibration and collimator-library tools for users working with quantitative nuclear medicine images.",
+ "summary": "The extension has a documented workflow, a permissive license for its own code, and a PyTorch dependency consistent with its CMake declaration. However, calibration-library writes can destroy an unrelated JSON file selected by mistake and can lose concurrent edits on shared drives. Calibration inputs can also be changed without invalidating a computed result. Dependency metadata, third-party distribution terms, and the catalog revision could not be independently verified. 🔴 Do not merge yet: prevent unintended calibration-library data loss and complete the external dependency and revision checks.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected dependency installation, DICOM temporary-file handling, calibration-library selection and writes, and searched for network and execution APIs. Calibration writes can replace an unrelated valid JSON file and race with other writers on a shared library."
+  },
+  "environment": {
+   "rating": "unknown",
+   "rationale": "Inspected import paths and the user-confirmed PyTorch and PyTomography installation in DICOMSpectRecon.py. The externally resolved PyTomography dependency tree and its effects on Slicer's bundled packages were not available to inspect."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Both CMake files list the Python helpers and declare PyTorch consistently with the supplied catalog entry. The catalog branch target, exact revision, icon contents and an actual build could not be verified."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "The repository LICENSE grants MIT distribution rights for the extension itself. The terms and provenance of the externally installed PyTomography package and its SIMIND-derived data were not available for verification."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected calibration calculations, input signal connections, DICOM CT matching and reconstruction progress handling. Some calibration input changes leave an old computed record enabled, and a weakly matched CT can be used automatically."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents usage, quantification, algorithms and references; the repository contains phantom comparison and Slicer multi-bed test scripts. Independent clinical validation and a clinical-use disclaimer were not found in the inspected README."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Choosing a non-library JSON file can silently replace its contents",
+   "file": "DICOMSpectRecon/DICOMSpectReconLib/quantification.py",
+   "line_start": 193,
+   "line_end": 198,
+   "evidence": "    if not path or not os.path.exists(path):\n        return []\n    with open(path, \"r\", encoding=\"utf-8\") as f:\n        data = json.load(f)\n    records = data.get(\"calibrations\", []) if isinstance(data, dict) else []\n    return [r for r in records if isinstance(r, dict) and r.get(\"id\")]",
+   "explanation": "The library picker accepts an existing JSON file without an overwrite confirmation. If the user selects an unrelated valid JSON object without a calibrations key, or a JSON list, it is treated as an empty library; saving a calibration then replaces that file with a new library via _writeLibrary. This destroys its original contents rather than rejecting the wrong file.",
+   "suggestion": "Validate the existing file's format and schema before accepting or writing it, and refuse to replace an unrecognized file; provide an explicit separate create/overwrite flow.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Concurrent edits can silently discard shared calibration records",
+   "file": "DICOMSpectRecon/DICOMSpectReconLib/quantification.py",
+   "line_start": 220,
+   "line_end": 224,
+   "evidence": "    record.setdefault(\"id\", uuid.uuid4().hex)\n    record.setdefault(\"created\", toIso(datetime.datetime.now()))\n    records = loadLibrary(path)\n    records.append(record)\n    _writeLibrary(path, records)",
+   "explanation": "For the advertised shared-drive library, two workstations can read the same old records, append independently, and each atomically replace the file; the last write silently discards the other calibration. Deletion uses the same unprotected read-modify-write pattern. Atomic replacement prevents partial JSON but not lost updates.",
+   "suggestion": "Serialize read-modify-write operations with a shared-filesystem-compatible lock, or detect concurrent changes and require a retry instead of overwriting them.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Changing several phantom inputs leaves the previous calibration saveable",
+   "file": "DICOMSpectRecon/SPECTCalibration.py",
+   "line_start": 283,
+   "line_end": 289,
+   "evidence": "        self.midFromDicom.connect(\"toggled(bool)\", self.onMidSourceChanged)\n        self.computeButton.connect(\"clicked()\", self.onCompute)\n        self.saveButton.connect(\"clicked()\", self.onSave)\n        for widget in (self.activitySpin, self.residualSpin, self.durationSpin, self.halfLifeSpin):\n            widget.connect(\"valueChanged(double)\", self._invalidate)\n        for radio in (self.voiCtRadio, self.voiSegmentRadio, self.voiWholeRadio):\n            radio.connect(\"toggled(bool)\", self._invalidate)",
+   "explanation": "The measured, residual and scan time edits, activity-unit selector, CT and segment selectors, and CT threshold and margin are used by onCompute but are not connected to _invalidate. After computing a calibration, changing one of these inputs leaves Save enabled and saves the old record, which can later scale quantitative images incorrectly.",
+   "suggestion": "Invalidate the computed record on every calculation input change, or recompute and validate against current inputs when saving.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Weakly matched CT is automatically used for attenuation correction",
+   "file": "DICOMSpectRecon/DICOMSpectReconLib/dialog.py",
+   "line_start": 1417,
+   "line_end": 1423,
+   "evidence": "        else:\n            if not self.acUserSet:\n                self.acCheckBox.setChecked(True)  # a CT is available, so correct by default\n            text = f\"{len(self.ctFiles)} CT slices, {self.ctMatchType}\"\n            if self.ctMatchType != \"same frame of reference\":\n                # Not registered by the scanner: attenuation correction may be misaligned\n                self.acNote.setText(f\"<span style='color:#d08000'>&#9888; {text}</span>\")",
+   "explanation": "CT candidates can include a same-study CT without a matching frame of reference or an unrelated CT selected in the browser. When this is the best available candidate the dialog enables correction by default, despite the displayed alignment warning, so an initial reconstruction can use an unregistered attenuation map.",
+   "suggestion": "Default attenuation correction off for weak matches until the user explicitly confirms the CT and its alignment.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Document intended clinical use and validation status",
+   "file": "README.md",
+   "line_start": 82,
+   "line_end": 85,
+   "evidence": "- **Quantification (optional)**: with a calibration factor (cps/MBq) made in the **SPECT Calibration**\n  module, the static image is converted to Bq/ml and optionally to SUV:\n  `Bq/ml = acquisition counts / (T x CF) x 1e6 / voxel volume (ml)`, where T is the total view time.\n  Calibrations are kept in a JSON library that can live on a shared drive.",
+   "explanation": "The documentation describes quantitative outputs, but the inspected README does not state clinical-use limitations or provide validation results for the extension's reconstruction and calibration workflow. Users cannot tell from the documentation what degree of quantitative validation has been performed.",
+   "suggestion": "State the intended use and clinical limitations, and link to available phantom and clinical validation results.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The supplied source commit and the current main branch target were not independently resolved against the remote repository; no prior catalog revision or PR checklist was available.",
+  "PyTomography's package metadata, transitive dependencies, license, and the distribution terms of its SIMIND-derived collimator data could not be inspected with the available repository tools.",
+  "No Slicer execution, build, automated tests, network access, or CI results were available; icon binaries were not inspected.",
+  "The large dialog, reconstruction, motion-dialog and DICOM helper files were inspected selectively and searched for sensitive APIs, not read exhaustively."
+ ],
+ "questions_for_author": [
+  "Can you provide the PyTomography version's dependency metadata and distribution terms, including those for the collimator data?",
+  "Can you provide quantitative validation results and clarify whether the extension is intended for clinical decision-making?"
+ ]
+}

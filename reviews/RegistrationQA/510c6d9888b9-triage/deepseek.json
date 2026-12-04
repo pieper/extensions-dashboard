@@ -1,0 +1,215 @@
+{
+ "purpose": "RegistrationQA is a 3D Slicer extension (C++ loadable module plus three CLI modules and one scripted module) that lets radiotherapy/imaging users assess the quality of image registrations: overlay/flicker/checkerboard inspection, absolute difference, fiducial distance, contour (Dice/Hausdorff) measures, Jacobian determinant and inverse consistency, with results collected in a table and screenshots saved for documentation. It is aimed at researchers and clinicians doing deformable image registration QA, and depends on SlicerRT.",
+ "summary": "No malicious or concealed behavior found: no telemetry, no data upload, no package installation, no pip/PyTorch, no obfuscation, and no text aimed at reviewers. Licensing is clear (BSD-3-Clause, with Slicer-derived helper files under the Slicer license) and the catalog entry is mechanically usable (SlicerRT declared in both EXTENSION_DEPENDS and build_dependencies). The main weaknesses are ordinary code-quality bugs: undefined names and a use-before-assignment in the scripted module, a self-test that cannot pass, several unchecked null dereferences and a fixed-size sprintf buffer in the logic, and developer-specific hard-coded paths. None of these give a concrete path to data loss or exposure, so they are non-blocking.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched the whole tree for network, download, eval/exec, pickle, subprocess and file-writing calls: the only network use is a Slicer sample-data download inside a self-test (CreateRegistrationHierarchy.py:725-734) and no user data leaves the machine. Two robustness issues remain: an unbounded sprintf into a 512-byte stack buffer in SaveScreenshot (vtkSlicerRegistrationQALogic.cxx:335-336) and an eval() in a developer reload helper (CreateRegistrationHierarchy.py:292)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "The extension is C++/CMake plus one scripted module; there is no pip_install, no PyTorch, no sys.path or environment manipulation, and no global logging/warning changes. CreateRegistrationHierarchy.py only does the conventional 'from __main__ import vtk, qt, ctk, slicer' at module level."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt builds all five modules and installs the scripted module and its icon; EXTENSION_DEPENDS SlicerRT matches the entry's build_dependencies. Non-blocking cruft: committed .svn metadata with text-base copies of SlicerRT sources, ~5 MB of screenshots plus a 1.3 MB PDF and 3 MB DOCX, a stale RegQAExtension.s4ext, and a hard-coded LINK_DIRECTORIES(\"${SlicerRT_DIR}/../Plastimatch-build\")."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 3-Clause (Copyright (c) 2018, GSI, Helmholtz Center for Heavy Ion Research) permitting redistribution; the ConvertSlicerROIToRegion.* files carry the BWH/Slicer copyright header pointing to the Slicer license, and the CLI XMLs declare <license>Slicer</license>. The tutorial dataset is downloaded separately from a GitHub release and is described as 'data downloaded and modified from [2]' (AAPM), so its terms are not bundled but are worth clarifying."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read the logic, widget header, scripted module and CLI sources: the scripted module contains undefined names (INVVECTOR_FIELD, INVABSOLUTEDIFFERENCE), a use-before-assignment of itemID, and a self-test calling a non-existent hasImageData(); the logic dereferences volumes and slice-composite nodes before null checks (e.g. vtkSlicerRegistrationQALogic.cxx:743, 884-889, 936) and runs the Movie loop on the GUI thread with processEvents()."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Documentation.md is a substantial tutorial with screenshots, a sample-data download and a worked example table, and there are Python and C++ tests; however the scripted module's templates point at the author's private paths, the self-test cannot pass as written, and there is no clinical-use disclaimer for a tool aimed at radiotherapy registration QA."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Unbounded sprintf into fixed 512-byte buffer when saving screenshots",
+   "file": "RegistrationQA/Logic/vtkSlicerRegistrationQALogic.cxx",
+   "line_start": 335,
+   "line_end": 336,
+   "evidence": "\tchar fileName[512];\n\tsprintf(fileName, \"%s/%s.png\", directory.c_str(), outSS.c_str());",
+   "explanation": "The output directory comes from a user-chosen folder (qSlicerRegistrationQAModuleWidget.cxx:510, QFileDialog::getExistingDirectory) and is concatenated with sprintf into a 512-byte stack buffer with no length check. A deep directory path (easily >500 characters on Windows or with long network paths) overflows the stack and can crash or corrupt Slicer while the user is saving QA documentation.",
+   "suggestion": "Use std::string concatenation or snprintf with sizeof(fileName), or better, build the path with QDir/QFileInfo and pass it as a std::string.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "eval() in developer reload helper",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 288,
+   "line_end": 293,
+   "evidence": "      evalString = 'globals()[\"%s\"].%sTest()' % (moduleName, moduleName)\n      tester = eval(evalString)",
+   "explanation": "onReloadAndTest builds a string and evaluates it. The default argument is a constant module name and the slot is not connected to any widget (the reload buttons are commented out), so there is no reachable injection path today; it is still an unnecessary eval in shipped code that would become dangerous if the helper were re-enabled with a user-supplied name.",
+   "suggestion": "Replace the eval with a direct call, e.g. globals()[moduleName].CreateRegistrationHierarchyTest().runTest(), or delete the unused reload helpers.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Undefined names in checkDirqaFile make that code path raise NameError",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 612,
+   "line_end": 614,
+   "evidence": "      checks = [VECTOR_FIELD, INVVECTOR_FIELD,NAME_INVCONSIST, NAME_JACOBIAN,\n                NAME_INVJACOBIAN, ABSOLUTEDIFFERENCE, INVABSOLUTEDIFFERENCE, NAME_DEFABS,",
+   "explanation": "INVVECTOR_FIELD and INVABSOLUTEDIFFERENCE are never defined in the module, so any call to checkDirqaFile raises NameError. The call site is currently commented out (line 493-494), so the failure is latent, but the DIRQA-file import feature advertised in the documentation cannot work.",
+   "suggestion": "Define the missing constants (or remove the dead function) and re-enable the call if the feature is intended to work.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "itemID used before assignment in the 4DCT fiducial branch",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 504,
+   "line_end": 516,
+   "evidence": "                 phase = '0' + phaseStr\n                 shNode.SetItemAttribute(itemID,FIXEDIMAGEID,str(phaseDictID[phase]))",
+   "explanation": "In the fourD fiducial loop, SetItemAttribute is called with itemID before itemID is created at line 516. For a 4DCT hierarchy build with .fcsv fiducials this raises NameError (or, if a stale itemID from a previous loop iteration exists, silently writes the attribute to the wrong item).",
+   "suggestion": "Move the createChild() call above the SetItemAttribute call.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Self-test calls a method that does not exist and uses Python-2-only urllib",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 725,
+   "line_end": 742,
+   "evidence": "      import urllib\n      downloads = (\n          ('http://slicer.kitware.com/midas3/download?items=5767', 'FA.nrrd', slicer.util.loadVolume),\n          )",
+   "explanation": "The test uses urllib.urlretrieve (removed in Python 3, which current Slicer uses) and then asserts logic.hasImageData(volumeNode), but CreateRegistrationHierarchyLogic defines no hasImageData method. The module's self-test therefore cannot pass on any supported Slicer version, so it provides no regression protection.",
+   "suggestion": "Use slicer.util.downloadFile/urllib.request and assert on real logic behaviour (e.g. that the hierarchy items were created).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Null dereferences before validity checks in the logic",
+   "file": "RegistrationQA/Logic/vtkSlicerRegistrationQALogic.cxx",
+   "line_start": 743,
+   "line_end": 765,
+   "evidence": "        referenceVolumeDisplayNode = referenceVolume->GetScalarVolumeDisplayNode();\n...\n\tif (!referenceVolume || !foregroundVolume) {",
+   "explanation": "FalseColor() dereferences referenceVolume at line 743 before the null check at line 765, so clicking the overlay/contrast-colour button with no reference image assigned crashes Slicer instead of reporting an error. Similar patterns exist in Movie() (pNode dereferenced at line 889 after the null check, and scn->GetBackgroundVolumeID() at line 936 where scn may be NULL) and in CalculateRegQAFrom (absoluteDiffVolume->GetScalarVolumeDisplayNode() at line 389 without a null check).",
+   "suggestion": "Move the null checks to the top of each function and report missing inputs with vtkErrorMacro before touching nodes.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Movie loop runs on the GUI thread with processEvents()",
+   "file": "RegistrationQA/Logic/vtkSlicerRegistrationQALogic.cxx",
+   "line_start": 945,
+   "line_end": 996,
+   "evidence": "    while(pNode->GetMovieRun() && foundSlice) {",
+   "explanation": "The slice-scrolling loop spins inside the logic call and pumps the event loop with qSlicerApplication::application()->processEvents() (line 995). This re-enters the GUI from inside a slot, so the user can trigger other module actions (including stopping/restarting the movie or changing the scene) while the loop is running, which can leave stale node pointers in use.",
+   "suggestion": "Drive the animation from a QTimer in the widget instead of a blocking loop with processEvents().",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "CLI longflags are malformed and duplicated",
+   "file": "JacobianFilter/JacobianFilter.xml",
+   "line_start": 44,
+   "line_end": 50,
+   "evidence": "      <boolean>\n        <name>enable_log</name>\n        <label>Calculate logarithm of Jacobian?</label>\n        <default>false</default>\n        <longflag>--enablestage0</longflag>",
+   "explanation": "The longflag includes a leading '--' and is a copy-paste of an unrelated parameter name; InverseConsistency.xml:47 uses the same '--enablestage0' for its 'normalize' option. Generated command lines therefore do not match the documented option names, making the log-Jacobian and normalize options awkward or impossible to set from the CLI/scripting interface.",
+   "suggestion": "Use plain longflags such as 'enable_log' and 'normalize'.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Wrong pixel type in the USHORT branch of AbsoluteDifference",
+   "file": "AbsoluteDifference/AbsoluteDifference.cxx",
+   "line_start": 194,
+   "line_end": 196,
+   "evidence": "        case itk::ImageIOBase::USHORT:\n          return DoIt( argc, argv, static_cast<unsigned int>(0) );\n          break;",
+   "explanation": "The USHORT case instantiates the filter with unsigned int instead of unsigned short (copy-paste from the UINT case below). For 16-bit CT input the difference is computed in a wider type than intended, which changes the output type and can alter the reported absolute-difference statistics.",
+   "suggestion": "Use static_cast<unsigned short>(0) in the USHORT case.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Hard-coded developer paths in the hierarchy templates",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 759,
+   "line_end": 783,
+   "evidence": "           patientDirectory = '/u/kanderle/AIXd/Data/FC/' + patName + '/'",
+   "explanation": "The 'FC', '4DCT', 'SingleFC', 'Example' and 'MDACC' templates all point at the author's private filesystem (/u/kanderle/..., /u/motion/...). A user selecting a template gets unusable paths and must overwrite every field; the documentation acknowledges this ('you should modify it to serve your needs'), but shipping personal paths is confusing and leaks the author's directory layout.",
+   "suggestion": "Ship templates with empty or relative paths, or derive them from a user-selected base directory.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Committed .svn metadata with copies of SlicerRT sources",
+   "file": "RegistrationQA/SubjectHierarchyPlugins/.svn/entries",
+   "line_start": 5,
+   "line_end": 6,
+   "evidence": "https://subversion.assembla.com/svn/slicerrt/trunk/SlicerRt/src/DicomRtImportExport/SubjectHierarchyPlugins\nhttps://subversion.assembla.com/svn/slicerrt",
+   "explanation": "Subversion working-copy metadata (including .svn/text-base copies of SlicerRT plugin sources and icons) is committed in three directories. It is dead weight in the source package and in the extension build, and it makes the provenance of the copied SlicerRT files harder to audit.",
+   "suggestion": "Remove the .svn directories from the repository.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Hard-coded Plastimatch link directory and stale metadata files",
+   "file": "CMakeLists.txt",
+   "line_start": 24,
+   "line_end": 26,
+   "evidence": "# SlicerRT does not add Plastimatch library path to additional link directories\n# or target properties, so we need to add it here.\nLINK_DIRECTORIES(\"${SlicerRT_DIR}/../Plastimatch-build\")",
+   "explanation": "The build assumes a sibling 'Plastimatch-build' directory next to the SlicerRT build tree, which is not guaranteed by the extension build system and can break configuration on some platforms. Additionally EXTENSION_HOMEPAGE points to a differently named repository (Slicer-RegQA/wiki) and a legacy RegQAExtension.s4ext file is still present.",
+   "suggestion": "Link against the Plastimatch target/imported library exported by SlicerRT if available, and update the homepage URL.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Tutorial dataset provenance and terms not stated",
+   "file": "Documentation.md",
+   "line_start": 58,
+   "line_end": 59,
+   "evidence": "Download the data from [here](https://github.com/gsi-biomotion/SlicerRegistrationQA/releases/download/0.0.1/RegistrationData.zip) (data downloaded and modified from [2])",
+   "explanation": "The tutorial data is hosted in the project's own release and is described as derived from AAPM MPPG TPS data. It is not bundled in the extension, so this does not block distribution, but users are not told under which terms the sample data may be used.",
+   "suggestion": "State the license/terms of the sample dataset next to the download link.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer for a radiotherapy QA tool",
+   "file": "Documentation.md",
+   "line_start": 10,
+   "line_end": 10,
+   "evidence": "Slicer RegQA extension enables quality assurance (QA) for image registration. It can perform different test, both qualitative and quantitative to estimate registration quality.",
+   "explanation": "The extension is explicitly aimed at registration QA in radiotherapy (AAPM TG-132 workflow) but neither the documentation nor the module help text states that results are not a substitute for clinical judgement or regulatory-approved QA software.",
+   "suggestion": "Add a short research-use/not-for-clinical-decision-making disclaimer to README/Documentation and the module help text.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The catalog entry pins scm_revision 'master'; I could not resolve the branch to the stated commit 510c6d9888b9beea0cfc5be786a6b03f11657276 or verify that the files shown correspond to that exact revision.",
+  "RegistrationQA/Logic/vtkSlicerRegistrationQALogic.cxx beyond line ~1100 (checkerboard, CLI invocation, table handling, transform/vector conversion) was not read.",
+  "RegistrationQA/qSlicerRegistrationQAModuleWidget.cxx (43 KB) and qSlicerSubjectHierarchyRegistrationQAPlugin.cxx (77 KB) were only searched, not read in full; observer cleanup and file-writing paths there are unverified.",
+  "RegistrationQA/Logic/vtkMRMLRegistrationQANode.cxx/.h and RegistrationQA/Testing/Python/RegistrationQATest.py were not read.",
+  "Binary/opaque content: Introduction/RegistrationQA Introduction.pdf (1.3 MB), the 3 MB DOCX flagged by the scanner, screenshots and icons were not inspected.",
+  "No build or test was run; whether the extension configures and compiles against current Slicer/SlicerRT (including the Plastimatch link directory) is unverified.",
+  "Repository activity/maintenance history and the upstream wiki were not accessible."
+ ],
+ "questions_for_author": [
+  "Is the DIRQA-file import (checkDirqaFile) still intended to work? It references undefined constants and its call site is commented out.",
+  "Should the 'Create Registration Hierarchy' templates keep the author's private paths (/u/kanderle/..., /u/motion/...), or can they be replaced with user-selectable base directories?",
+  "Under what terms may the tutorial dataset (RegistrationData.zip, derived from AAPM MPPG TPS data) be redistributed and used?"
+ ]
+}

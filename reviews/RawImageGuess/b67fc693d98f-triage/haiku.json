@@ -1,0 +1,129 @@
+{
+ "purpose": "RawImageGuess is a Slicer scripted module that loads raw binary images with unknown formats by letting the user set voxel type, endianness, dimensions, header skip and spacing with a live preview. It can also write an NRRD header file next to the input so the data can be loaded directly. It is aimed at researchers who have headerless image files.",
+ "summary": "The module is small, BSD-2 licensed, has no network access, no package installation and no import-time side effects in the code I read. The main defect is the only test: it passes a string (\"float\", \"Little endian\") where the logic expects a VTK scalar type and a boolean, so the test will fail, and it downloads data over plain HTTP. There are also minor robustness issues (divide-by-zero in the header generator, silent overwrite of an existing .nhdr). I could not inspect the referenced testdata files or the .ui file. Overall: minor issues, not a safety concern.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read CMakeLists.txt and RawImageGuess/RawImageGuess.py in full. No network calls outside the test, no subprocess/eval/exec/pickle, no pip installs; the only write is the .nhdr header next to the user's chosen input file."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path or global logging changes, no monkey-patching; imports are vtk, qt, ctk, slicer, numpy (lazily, inside a branch), which are already part of Slicer."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMake uses slicerMacroBuildScriptedModule with RawImageGuess.py, Resources/Icons/RawImageGuess.png and Resources/UI/RawImageGuess.ui, which is standard. The catalog uses scm_revision 'master' (a moving branch), so the reviewed commit is not pinned by the entry. The Testing/Python CMake file is effectively empty, and the referenced testdata/ files are not present in the listing."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 2-Clause with a standard text and no restrictions on distribution."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Test in RawImageGuess.py lines 586-589 passes arguments in the wrong types; the test is registered through slicer_add_python_unittest in RawImageGuess/CMakeLists.txt, so it will fail. Other issues: division by zero in generateImageHeader (line 471 and 469 when sizes are zero), silent overwrite of an existing .nhdr (line 481), and an UnboundLocalError path in scalarTypeComponentBigEndianLsbFirst for unknown pixel-type text."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README gives usage steps and a video link, and the module has screenshots. No working automated test exists, the test downloads data from a legacy plain-HTTP midas URL, and the contributors string has a typo ('Queens's')."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Module test passes wrong argument types and will fail",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 586,
+   "line_end": 589,
+   "evidence": "logic.updateImage(outputVolumeNode, inputFileName,\n \"float\", \"Little endian\", 256, 256, 51,\n 361, 0,\n 1.0, 1.0, 2.6)",
+   "explanation": "updateImage expects scalarType as a VTK integer constant and bigEndian/lsbFirst as booleans, but the test passes the strings \"float\" and \"Little endian\". The scalarType comparison and vtk.vtkDataArray.GetDataTypeSize(scalarType) will raise a TypeError, so the test cannot pass. The module's CMake (RawImageGuess/CMakeLists.txt) registers this test via slicer_add_python_unittest, so the failure appears in ctest. The test also does not exercise the real widget path.",
+   "suggestion": "Pass vtk.VTK_FLOAT, False/True for bigEndian and lsbFirst, and the correct 14-argument order. Remove the unused 'floar' variable. Use a local fixture file instead of the remote download.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test downloads sample data over plain HTTP from a legacy URL",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 566,
+   "line_end": 571,
+   "evidence": "uris='http://slicer.kitware.com/midas3/download?items=5767')[0]",
+   "explanation": "The test fetches data over unencrypted HTTP, so the content is not authenticated. This only affects developers or CI running the test, not end users, and the module itself makes no network calls. The URL is a legacy midas item that may no longer exist.",
+   "suggestion": "Use HTTPS, or better, a SampleData source that is still maintained, or a small bundled test file.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Divide-by-zero when generating NRRD header with zero-sized or empty input",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 469,
+   "line_end": 471,
+   "evidence": "maxNumberOfSlices = int(voxelDataSize/sliceSize)\n finalSizeZ = min(sizeZ, maxNumberOfSlices)\n maxNumberOfVolumes = int(voxelDataSize/sliceSize/finalSizeZ)",
+   "explanation": "If the file is smaller than the header offset, or sizeZ is 0, finalSizeZ becomes 0 or negative, and the division on line 471 raises ZeroDivisionError (or produces a nonsense volume count). The Qt slot does not catch this, so the user gets a Python traceback in the console and no message. The non-bit path in updateImage has the same unguarded division at line 426.",
+   "suggestion": "Validate that the voxel data size is positive and finalSizeZ >= 1 before dividing, and show a slicer.util.errorDisplay message as the 1-bit path does.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Existing .nhdr file silently overwritten next to user data",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 475,
+   "line_end": 481,
+   "evidence": "nhdrFilename = filename + \".nhdr\"\n with open(nhdrFilename, \"w\") as headerFile:",
+   "explanation": "The header is written next to the input file with the same base name, and any existing .nhdr or .seq.nhdr with that name is truncated without warning. If the user already has a header for another file with the same base name, its content is lost. This is a small risk of unintended overwriting of user files.",
+   "suggestion": "Check for an existing file and ask for confirmation, or let the user choose the output path with a file dialog.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unknown pixel-type text leads to UnboundLocalError",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 128,
+   "line_end": 146,
+   "evidence": "elif scalarTypeStr == \"1 bit\":\n scalarType = vtk.VTK_BIT\n\n bigEndian = self.ui.endiannessComboBox.currentText.lower() == \"big endian\"",
+   "explanation": "If the combo box text does not match any branch (for example, during restoration of the saved setting in loadParametersFromSettings at line 240, when the setting is missing or was saved from another version), scalarType is never assigned and the function raises UnboundLocalError. This is called from updateBitOrderControlsVisibility during setup, so the module could fail to initialise.",
+   "suggestion": "Add an else branch that falls back to a default type or raises a clear error, and guard the saved-setting restore.",
+   "confidence": "low"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks a moving branch rather than a pinned revision",
+   "file": "RawImageGuess.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "The index builds whatever is at master at build time, so the reviewed source (b67fc693...) is not guaranteed to be what users receive. This is a branch reference and not a defect by itself, but it means the review applies only to the commit examined.",
+   "suggestion": "Pin scm_revision to a commit hash or release tag that has been reviewed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Typo in contributor names and metadata",
+   "file": "RawImageGuess/RawImageGuess.py",
+   "line_start": 21,
+   "line_end": 21,
+   "evidence": "\"Csaba Pinter (Queens's University, Kingston, Ontario, Canada)\"",
+   "explanation": "'Queens's' should be \"Queen's\". This is cosmetic and non-blocking, but it appears in the module's displayed contributors.",
+   "suggestion": "Correct the spelling in both the module and CMakeLists.txt.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The testdata/ files named in the automated hints (two ~7 MB binary files) are not present in the file listing or the repository I could read, so I could not inspect them or confirm they exist.",
+  "RawImageGuess/Resources/UI/RawImageGuess.ui and the icon file were not opened; widget names used in the Python code were not checked against the .ui file.",
+  "The module was not run and the Slicer API usage (slicer.util.loadUI, childWidgetVariables, updateVolumeFromArray, setSliceViewerLayers) was not checked against a specific Slicer version.",
+  "The source was not resolved at the remote repository; I reviewed the content supplied in the prompt, which is attributed to commit b67fc693.",
+  "No CI results or build logs were available, so build and test status is unknown."
+ ],
+ "questions_for_author": [
+  "Does the module test in RawImageGuess.py (test_RawImageGuess1) pass in CI? As written it passes string arguments where the logic expects VTK constants and booleans.",
+  "Can scm_revision be pinned to a tagged release or commit rather than 'master'?",
+  "Is the testdata/ folder meant to be in the repository? The automated scan reports two large files there that are not in the listing."
+ ]
+}

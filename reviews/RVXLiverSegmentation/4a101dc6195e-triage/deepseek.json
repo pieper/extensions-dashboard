@@ -1,0 +1,166 @@
+{
+ "purpose": "A Slicer extension by Kitware/ANR R-Vessel-X for interactive annotation of liver anatomy: liver, portal vein and IVC vessel, and tumor segmentation, plus a MONAI/PyTorch-based UNet liver segmentation Segment Editor effect, with export of labelmaps, models, vessel-tree CSVs and an MRB scene. It targets researchers building liver datasets from CT/MRI rather than clinical use.",
+ "summary": "Well-documented, actively maintained liver-annotation extension with tests, sample data and BSD-2 licensing; it does not send user data anywhere and its downloads are user-initiated. The main admission problem is environment safety: a fallback path installs PyTorch directly from PyPI and unpinned `monai`, `itk`, `scikit-image` and an unused `gdown` into Slicer's shared Python, which the Extensions Index policy explicitly forbids. Secondary issues: two 19 MB model weights committed to the repository, undocumented AI model provenance/validation, a few robustness gaps (GUI-thread inference, modal progress dialog without try/finally), and silent overwrite of files in the user-chosen export folder.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read the module, logic, utils, effect and widget code: no network transmission of images or identifiers, no telemetry, no exec/eval, no archive extraction; the only downloads are the user-triggered extension/pip installs and a checksum-verified SampleData URL (RVXLiverSegmentation.py:54-59). Minor: export silently overwrites files in the user-chosen directory, and torch.load falls back to the unsafe (weights_only=False) mode on older torch."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "RVXLiverSegmentationEffect/RVXLiverSegmentationEffect.py:72-82 installs PyTorch via `slicer.util.pip_install(\"torch\")` when PyTorchUtils is missing, and then pip-installs unpinned itk, nibabel, scikit-image, gdown and `monai>=1.3.1` (monai declares torch as a dependency) into Slicer's shared environment — all explicitly forbidden by the index policy."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "The CMake script lists match the source tree (all 12 Lib files and 6 Test files are installed; the effect Lib installs SegmentEditorEffect.py plus both .pt models and the PNG), and EXTENSION_DEPENDS in CMakeLists.txt:13 matches the catalog build_dependencies. The catalog revision is the moving branch `main`, and 38 MB of model weights are committed rather than downloaded on demand."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE is BSD 2-Clause (Copyright (c) 2021, ANR R-Vessel-X Project) and the author list in CMakeLists.txt:9 is consistent with it. The bundled 3D-IRCADb sample data is CC BY-NC-ND 3.0 (README.md:122-123, RVXLiverSegmentation.py:34-38), which restricts commercial use and redistribution of modified versions, and the license/provenance of the two .pt model weights is not stated anywhere I read."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure is conventional (ScriptedLoadableModule/widget/logic, tests, observers removed in cleanup, node state in the MRML scene). But the UNet inference runs synchronously on the GUI thread (SegmentEditorEffect.py:116-128), VesselSegmentEditWidget.proceedToVesselSplitting (VesselSegmentEditWidget.py:34-50) has no try/finally around a modal progress dialog, and export builds a labelmap even when no input volume is set (SegmentWidget.py:143-152)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md is a full user guide with screenshots, six video tutorials, a changelog (README.md:338-345), sample data registered via SampleData, and six unit-test modules wired into the Reload & Test button. The AI component lacks documented training data, metrics and validation, and the paper (Paper/paper.md:61) only describes CT AI while the module also offers MRI."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Fallback installs PyTorch from PyPI and unpinned packages into Slicer's shared Python",
+   "file": "RVXLiverSegmentationEffect/RVXLiverSegmentationEffect.py",
+   "line_start": 72,
+   "line_end": 82,
+   "evidence": "    except ImportError:\n      # Fallback on default torch available on PIP\n      slicer.util.pip_install(\"torch\")",
+   "explanation": "When `PyTorchUtils` cannot be imported (e.g. the PyTorch extension is missing or failed to load), the module installs `torch` straight from PyPI, which the Extensions Index policy explicitly prohibits ('This includes pip_install(\"torch\")'). It then pip-installs `itk`, `nibabel`, `scikit-image`, `gdown` and `monai>=1.3.1` without version constraints; monai itself declares torch as a dependency, so on a machine without the PyTorch extension this path can pull a second, uncontrolled torch/CPU build and can upgrade Slicer-bundled packages. These installs mutate the Slicer Python environment used by every other extension. The code does show a `Download dependencies and restart` button and calls `installTorch()` first, but the pip fallback remains reachable and is the actionable defect; the fix is to require the PyTorch extension (already in EXTENSION_DEPENDS) and abort with a message if it is absent, and to install only pinned/compatible versions with explicit user confirmation listing the packages.",
+   "suggestion": "Remove the `pip_install(\"torch\")` fallback and error out telling the user to install the PyTorch extension; pin the remaining dependencies (or install them only if their installed versions are missing) and show the exact package list before installing.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unused `gdown` is installed into the shared environment",
+   "file": "RVXLiverSegmentationEffect/RVXLiverSegmentationEffect.py",
+   "line_start": 50,
+   "line_end": 57,
+   "evidence": "      import gdown",
+   "explanation": "`gdown` is imported only inside `areDependenciesSatisfied` and installed at line 80, but a repository-wide search found no other use of it (no Google Drive download anywhere). It is an unnecessary third-party dependency added to Slicer's Python, increasing install time and supply-chain surface; it should be dropped or its purpose documented.",
+   "suggestion": "Remove `gdown` from the dependency list and the import check unless a download path that needs it is added.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "torch.load falls back to unsafe deserialization mode",
+   "file": "RVXLiverSegmentationEffect/RVXLiverSegmentationEffectLib/SegmentEditorEffect.py",
+   "line_start": 286,
+   "line_end": 290,
+   "evidence": "            state_dict = torch.load(model_path, map_location=device, weights_only=True)\n          except TypeError:\n            state_dict = torch.load(model_path, map_location=device)",
+   "explanation": "On torch versions that do not accept `weights_only`, the code retries with unrestricted unpickling of the .pt file. The files ship with the extension, so the risk is limited to a tampered installation or a future move to downloaded weights, but unrestricted `torch.load` executes arbitrary pickle payloads. Raising a clear error on old torch, or requiring `weights_only=True` support, would close the path.",
+   "suggestion": "Fail with an explanatory error instead of retrying without `weights_only=True`.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Export silently overwrites files in the user-chosen directory",
+   "file": "RVXLiverSegmentation/RVXLiverSegmentation.py",
+   "line_start": 346,
+   "line_end": 359,
+   "evidence": "    selectedDir = qt.QFileDialog.getExistingDirectory(None, \"Select export directory\", Settings.exportDirectory())\n\n    if not selectedDir:\n      return",
+   "explanation": "Every export writes fixed file names (per-tab labelmaps, models, `*AdjacencyMatrix.csv`, `Scene.mrb`) into the directory picked with a plain directory chooser, without checking for existing files or offering to create a subfolder. If the user selects, for example, their Desktop or a previous export folder, existing files with the same names are replaced without confirmation, and the previous `Scene.mrb` is lost. Creating a timestamped subdirectory or asking to overwrite would avoid unintended data destruction.",
+   "suggestion": "Write into a new uniquely named subfolder, or confirm before overwriting existing files.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "UNet inference runs synchronously on the GUI thread",
+   "file": "RVXLiverSegmentationEffect/RVXLiverSegmentationEffectLib/SegmentEditorEffect.py",
+   "line_start": 121,
+   "line_end": 128,
+   "evidence": "    qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)\n    masterVolumeNode = slicer.vtkMRMLScalarVolumeNode()",
+   "explanation": "`onApply` calls `launchLiverSegmentation` directly from the effect's button slot; MONAI sliding-window inference over a 160^3/240x240x96 window with 4 folds can take minutes, during which the Slicer UI does not repaint and there is no progress bar or cancel. With no ROI the whole volume is processed, so users may believe Slicer has hung and force-quit, losing unsaved scene work. Slicer convention is to run long work off the GUI thread or at least with a progress dialog and `processEvents`.",
+   "suggestion": "Run the inference in a worker (e.g. `slicer.util.createProgressDialog` with `processEvents`, or a `qt.QThread`/Task) and provide cancellation feedback.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Modal progress dialog left open when centerline extraction raises",
+   "file": "RVXLiverSegmentation/RVXLiverSegmentationLib/VesselSegmentEditWidget.py",
+   "line_start": 34,
+   "line_end": 50,
+   "evidence": "    progressDialog.setModal(True)\n    progressDialog.show()\n    slicer.app.processEvents()",
+   "explanation": "`proceedToVesselSplitting` shows a modal dialog and then calls `_extractCenterLine`, `_addSegmentationNodes`, `self._segmentNode.GetDisplayNode().SetOpacity3D(...)` with no `try`/`finally`. If the segment is empty (`_importLabelMap` raises ValueError), if `_centerLineVolume` is None after the early return in `_extractCenterLine`, or if the display node is missing, the exception propagates while the modal dialog is still visible, and no error message is shown to the user. Compare `VesselWidget._extractVessel` (VesselWidget.py:507-528), which wraps the work in try/except and always hides the dialog.",
+   "suggestion": "Wrap the body in try/except/finally, hide the dialog in `finally`, and report failures with `slicer.util.errorDisplay`/`QMessageBox`.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "38 MB of model weights committed and installed as extension resources",
+   "file": "RVXLiverSegmentationEffect/CMakeLists.txt",
+   "line_start": 10,
+   "line_end": 14,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  ${MODULE_NAME}Lib/SegmentEditorEffect.png\n  ${MODULE_NAME}Lib/liver_ct_model.pt\n  ${MODULE_NAME}Lib/liver_mri_model.pt",
+   "explanation": "Two 19 MB `.pt` binaries are stored in the source repository and installed with the extension, so they are shipped in every extension package for every platform/Slicer version. Everything else in the CMakeLists matches the tree (all Lib/Test scripts are listed) and EXTENSION_DEPENDS matches the catalog entry, so this is a size/hygiene issue rather than a broken build; the weights could be downloaded on demand (with a checksum, as already done for sample data) or hosted as release assets.",
+   "suggestion": "Consider downloading the weights from a versioned release with a SHA256 check, or document why they must be committed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "AI segmentation model provenance, training data and validation are undocumented",
+   "file": "README.md",
+   "line_start": 339,
+   "line_end": 342,
+   "evidence": "### 1.1.0 (2023/07/12)\n\n* Add MRI AI Liver segmentation support\n* Reduce CUDA insufficient memory error by managing sliding window inference devices",
+   "explanation": "The extension ships AI liver segmentation for CT and MRI (17-parameter 3D UNet, `channels=(16, 32, 64, 128, 256)`), but nothing I read states which data the two .pt models were trained on, their license, or any accuracy/validation figures; Paper/paper.md:61 only mentions an automatic deep-learning algorithm '(for CT scans only)', while the changelog adds MRI support with no accompanying evaluation. Users cannot judge when the automatic result is trustworthy. No clinical-use disclaimer beyond the 'research' framing was found.",
+   "suggestion": "Document training data and its license, expected modality/resolution, validation metrics, and known failure modes for both models; add an explicit 'research use only, not for clinical decisions' statement.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Redistributed 3D-IRCADb sample data is CC BY-NC-ND 3.0",
+   "file": "README.md",
+   "line_start": 122,
+   "line_end": 123,
+   "evidence": "This data is extracted from the 3D-IRCADb (3D Image Reconstruction for Comparison of Algorithm Database) database. The\ncontent of 3D-IRCADb is subject to a CC Attribution-Non commercial-No Derivative Works 3.0 licence.",
+   "explanation": "Attribution and the non-commercial restriction are stated both in the README and in the module acknowledgement text (RVXLiverSegmentation.py:34-38), and the data is fetched on demand from a GitHub release rather than committed, which is good practice. The open question is whether redistributing a format-converted (NIfTI) copy of the dataset is permitted under the 'No Derivative Works' clause; if the conversion is not covered by their terms, the release asset itself may not be distributable. This is a question to resolve with the authors rather than an established defect.",
+   "suggestion": "Confirm that the 3D-IRCADb terms allow redistribution of the converted NIfTI (or link to the official source instead), and note the non-commercial restriction in the README section where sample data is introduced.",
+   "confidence": "low"
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "Heavy dependency imports executed at every Slicer startup",
+   "file": "RVXLiverSegmentationEffect/RVXLiverSegmentationEffect.py",
+   "line_start": 29,
+   "line_end": 33,
+   "evidence": "  def registerEditorEffect(self):\n    import qSlicerSegmentationsEditorEffectsPythonQt as qSlicerSegmentationsEditorEffects\n\n    if not PythonDependencyChecker.areDependenciesSatisfied():\n      return",
+   "explanation": "Because the hidden effect module connects to `startupCompleted`, every Slicer start (for users who never open RVX) imports monai, itk, torch, skimage, gdown, nibabel and packaging in `areDependenciesSatisfied`. Nothing is installed here and exceptions are swallowed, but the imports add noticeable startup latency for all users of the extension. Lazy-checking only when the module or effect is opened would avoid this.",
+   "suggestion": "Defer the dependency probe until the module widget or effect is actually requested.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The two 19 MB model files (RVXLiverSegmentationEffect/RVXLiverSegmentationEffectLib/liver_ct_model.pt and liver_mri_model.pt) are binary and could not be read; their contents, provenance, training data license and any embedded metadata are unverified.",
+  "I did not read VesselBranchTree.py, VesselBranchWizard.py, ExtractVesselStrategies.py, the VesselBranchTree/VesselBranchWizard/ExtractVesselStrategy/VesselSegmentEdit test cases, CONTRIBUTING.md, .zenodo.json or Paper/paper.bib.",
+  "No build, CI, packaging or test run was possible, so I could not verify that the extension actually builds for any Slicer version or that the test suite passes; the CMakeLists/source consistency was checked by reading only.",
+  "I could not confirm whether installing monai unpinned would upgrade or downgrade Slicer-bundled numpy/VTK-level packages on current Slicer versions (dependency resolution not executed).",
+  "The upstream repository was reviewed only through the files provided for commit 4a101dc6195e435ca1e39f6e4568df991dc29cb8; the catalog entry points at the moving branch `main`, so later code was not examined."
+ ],
+ "questions_for_author": [
+  "Can the `slicer.util.pip_install(\"torch\")` fallback be removed so PyTorch is only ever installed through the Slicer PyTorch extension (already declared in EXTENSION_DEPENDS)?",
+  "Which datasets and licenses were used to train liver_ct_model.pt and liver_mri_model.pt, and what validation figures support the AI liver segmentation shown in the README?",
+  "Do the 3D-IRCADb terms permit redistributing a converted NIfTI copy as a GitHub release asset, given the CC BY-NC-ND 3.0 'No Derivative Works' clause?",
+  "Was the MRI model evaluated at all, given that Paper/paper.md describes AI segmentation only for CT scans?"
+ ]
+}

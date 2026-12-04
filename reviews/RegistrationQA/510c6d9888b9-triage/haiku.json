@@ -1,0 +1,139 @@
+{
+ "purpose": "RegistrationQA is a Slicer extension (C++ Qt module, CLI tools, subject-hierarchy plugin, and one scripted helper module) for quality assurance of image registrations, such as absolute difference, Jacobian determinant, inverse consistency, and fiducial/contour measures. It is aimed at medical physics and radiotherapy researchers who compare deformable registrations.",
+ "summary": "I found no malicious, concealed, or data-exfiltrating behavior in the inspected code. The catalog entry is structurally consistent (SlicerRT dependency matches EXTENSION_DEPENDS and the .s4ext; scm_revision is a branch, not a pinned commit). Main concerns are soundness issues: a legacy Python 2-style scripted module with an unauthenticated HTTP download inside its self-test, hardcoded developer-specific absolute paths, unchecked pointer dereferences in the screenshot/output paths, fixed-size sprintf buffers, and committed .svn metadata. Several referenced assets and the test data were not inspectable.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected CMakeLists, s4ext, CLI sources, widget and logic save paths. No network transmission of user data or telemetry, no subprocess/pip installs, no eval of untrusted input. Only the scripted module's self-test downloads a file over plain HTTP from a legacy URL, and only when the test runs."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no Python package pins, no sys.path or global logging changes found in the inspected files; the scripted module only defines a slicer.selfTests entry. Dependency is SlicerRT, not bundled Qt or VTK."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt adds all five subdirectories and the Logic/SubjectHierarchy subdirectories; EXTENSION_DEPENDS SlicerRT matches build_dependencies. Committed .svn metadata folders and large PDF/DOCX introduction files are present in the repo, and the listed Testing data was not verifiable."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE at repo root is the BSD 3-Clause License with copyright GSI, which permits distribution. The bundled Introduction PDF and screenshots carry no separate license terms that I could see; the SubjectHierarchy plugin's .svn text-base suggests derivation from SlicerRT (also BSD), not checked in detail."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "CreateRegistrationHierarchy.py uses Python 2 idioms (urllib.urlretrieve, coding header, from __main__ import) and hardcoded developer paths such as '/u/kanderle/Documents/' (line 783); vtkSlicerRegistrationQALogic.cxx uses a fixed char fileName[512] with sprintf (line 335-336); qSlicerRegistrationQAModuleWidget.cxx dereferences pNode without a null check (lines 719-721, 747-751)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Has documentation (Documentation.md), a PDF introduction, screenshots, and a test directory; helpText in the module is a TODO list (qSlicerRegistrationQAModule.cxx line 75). Tier 3 and Beta status are declared. Overlap with SlicerRT and the ITK-based CLI tools is plausible but not a defect."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Scripted module uses Python 2 APIs and legacy hardcoded HTTP download",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 725,
+   "line_end": 734,
+   "evidence": "('http://slicer.kitware.com/midas3/download?items=5767', 'FA.nrrd', slicer.util.loadVolume),\n urllib.urlretrieve(url, filePath)",
+   "explanation": "The shipped CreateRegistrationHierarchy.py calls urllib.urlretrieve, which does not exist in Python 3 (Slicer 5 runtime), and fetches test data over plain HTTP from a legacy Midas URL. If the self-test runs, it downloads and loads an unverified file from an unencrypted endpoint; on current Slicer the module's test will fail and the module's Python code may not load cleanly.",
+   "suggestion": "Port to urllib.request.urlretrieve, use https and a pinned checksum, or use SampleData / the Slicer download utilities; remove the legacy-URL fetch from the module file.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Hardcoded developer-specific absolute paths in template loader",
+   "file": "CreateRegistrationHierarchy/CreateRegistrationHierarchy.py",
+   "line_start": 783,
+   "line_end": 783,
+   "evidence": "patientDirectory = '/u/kanderle/Documents/' + patName + '/'",
+   "explanation": "createFromTemplate sets paths under /u/kanderle/ and /u/motion/ (lab-specific filesystem layouts). Selecting a template in the UI points the hierarchy at non-existent paths on other machines, and the code silently prints errors instead of informing the user.",
+   "suggestion": "Remove developer-specific templates or make them configurable; report missing directories to the user through the GUI.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Fixed-size sprintf buffer for screenshot path",
+   "file": "RegistrationQA/Logic/vtkSlicerRegistrationQALogic.cxx",
+   "line_start": 335,
+   "line_end": 336,
+   "evidence": "char fileName[512];\n sprintf(fileName, \"%s/%s.png\", directory.c_str(), outSS.c_str());",
+   "explanation": "The output file name is built with sprintf into a 512-byte stack buffer from a user-chosen directory path. A long output directory path overflows the buffer, which is undefined behavior and a potential crash.",
+   "suggestion": "Use std::string concatenation (or snprintf with sizeof) and pass fileName.c_str() to fileParameters.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Possible null dereference of registration QA node in widget handlers",
+   "file": "RegistrationQA/qSlicerRegistrationQAModuleWidget.cxx",
+   "line_start": 719,
+   "line_end": 721,
+   "evidence": "vtkMRMLRegistrationQANode* pNode = d->logic()->GetRegistrationQANode();\n\n if (! pNode->GetOutputDirectory() ) {",
+   "explanation": "pNode is obtained from the logic and dereferenced without a null check before GetOutputDirectory() in the screenshot and output-file handlers; if no node is selected, the module crashes instead of showing an error.",
+   "suggestion": "Check pNode for NULL and return early with a message to the user, as the other handlers in this file do.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Exceptions caught by value and reported through error label only",
+   "file": "RegistrationQA/qSlicerRegistrationQAModuleWidget.cxx",
+   "line_start": 732,
+   "line_end": 734,
+   "evidence": "try {\n d->logic()->SaveScreenshot(text.toLatin1().constData());\n } catch (std::runtime_error e) {",
+   "explanation": "catch (std::runtime_error e) catches by value (slicing and copying) and the functions called (SaveScreenshot) use vtkErrorMacro and return without throwing, so the catch blocks are effectively dead and failures are not reported to the user.",
+   "suggestion": "Check the return status from logic calls and surface errors via the StillErrorLabel; catch by const reference if exceptions are actually thrown.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Version-control metadata and large binaries committed to the source tree",
+   "file": "RegistrationQA/SubjectHierarchyPlugins/.svn/entries",
+   "line_start": 5,
+   "line_end": 6,
+   "evidence": "https://subversion.assembla.com/svn/slicerrt/trunk/SlicerRt/src/DicomRtImportExport/SubjectHierarchyPlugins",
+   "explanation": "Several .svn directories (from an old Subversion checkout of SlicerRT sources) are committed, and a 1.3 MB PDF plus a 3 MB DOCX introduction are in the repo. This bloats the source and leaks old upstream paths and URLs; SVN text-base copies may also carry third-party license headers not reflected in LICENSE.",
+   "suggestion": "Remove .svn directories from the repository; host the large introduction document externally or via release assets.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog revision is a moving branch",
+   "file": "RegQAExtension.s4ext",
+   "line_start": 10,
+   "line_end": 10,
+   "evidence": "scmrevision master",
+   "explanation": "scm_revision is 'master' rather than a commit hash, so the built extension can change without a catalog update. Policy accepts branch references, but this reduces reproducibility of the reviewed source.",
+   "suggestion": "Pin scm_revision to the reviewed commit (510c6d9888b9beea0cfc5be786a6b03f11657276) in the catalog entry.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Module help text is a TODO list",
+   "file": "RegistrationQA/qSlicerRegistrationQAModule.cxx",
+   "line_start": 74,
+   "line_end": 76,
+   "evidence": "return \"TODO:\\n-FalseColour\\n-Flicker\\n-Checkerboard\\n-Movie\\n-CURL\\n-Jacobian\\n-InverseConsistencyError\";",
+   "explanation": "The module's helpText returns a TODO list rather than usage guidance, so users opening the module help get no description of how to run the QA checks.",
+   "suggestion": "Replace with real help text and link to the wiki or Documentation.md.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Source code of the catalog-referenced commit was read only in the working checkout provided; I did not resolve scm_revision or fetch the GitHub repo.",
+  "vtkMRMLRegistrationQANode.cxx/.h, vtkSlicerRegistrationQALogic.cxx/.h (most of it), qSlicerSubjectHierarchyRegistrationQAPlugin.cxx (76 KB), and qSlicerRegistrationQAModuleWidget.cxx (beyond the excerpts) were not fully read; no network calls or external process execution were confirmed or excluded",
+  "RegistrationQATest.py and the InverseConsistency ExternalData test data (.sha512 or data files) were not inspected.",
+  "Icon/resource files in qrc (e.g., CURLIcon.png) and their presence were not verified.",
+  "Introduction PDF/DOCX contents and any license terms within them were not reviewed.",
+  "Did not build or load the extension; behaviour on Slicer 5.x is unverified.",
+  "No CI results were available."
+ ],
+ "questions_for_author": []
+}
