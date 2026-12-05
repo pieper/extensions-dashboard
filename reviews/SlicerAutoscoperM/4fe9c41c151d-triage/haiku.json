@@ -1,0 +1,138 @@
+{
+ "purpose": "SlicerAutoscoperM is a 3D Slicer extension (Tracking category) that bundles three scripted modules: AutoscoperM, which launches the external Autoscoper tracking executable and pre-processes videoradiography inputs; Hierarchical3DRegistration, which runs ITK-elastix registration; and TrackingEvaluation, which compares tracking results against ground truth. It is intended for biomechanics researchers doing 2D-3D skeletal motion tracking.",
+ "summary": "No malicious or concealed behavior found in the files read. Sample data downloads are pinned by SHA256 and the Autoscoper superbuild is pinned to a commit. Main concerns are on-demand pip installs into Slicer's shared environment (PyAutoscoper without a confirmation prompt, itk-elastix with one), a broken sequence-volume segmentation path (getItemInSequence returns a tuple), and a chained-comparison bug in onLoadPV. Catalog metadata is consistent with CMake. Scm_revision is a branch (\"main\"), which is noted but not a defect. Overall: minor-to-major fixes needed, not blocking.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Read the module, logic, IO, Validation, and SuperBuild files. No exfiltration or obfuscation found. Concerns are runtime pip installs (AutoscoperM.py:967, Hierarchical3DRegistration.py:609) and zipfile extractall of a checksum-verified archive (AutoscoperM.py:89-90), with no member path validation."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "PyAutoscoper~=2.0.0 is pip-installed into the shared Slicer Python environment at AutoscoperM.py:967 with no confirmation prompt, after an ImportError. itk-elastix is installed at Hierarchical3DRegistration.py:609 after a confirm dialog; it brings its own ITK wheel, which may conflict with Slicer's bundled ITK. No torch or pinned Slicer packages were seen."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists for each module lists every Lib .py file (AutoscoperM/CMakeLists.txt:5-11, TrackingEvaluation/CMakeLists.txt:5-9, Hierarchical3DRegistration/CMakeLists.txt:5-9). EXTENSION_DEPENDS (Sandbox, SegmentEditorExtraEffects) matches build_dependencies. build_subdirectory matches. Resource existence was not fully verified."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "MIT LICENSE at repo root (LICENSE:1-21), referenced in README.md:40. Bundled Autoscoper is a separate MIT-style project at a pinned commit; its license was not inspected. Sample-data license is not stated."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "getItemInSequence returns a tuple (AutoscoperM.py:1203) but onSegmentation assigns it to a volume node (AutoscoperM.py:705) and uses it as one (line 711), so sequence-volume segmentation fails. onLoadPV uses a chained comparison (line 750) that does not check all counts. time.sleep(4) blocks the GUI thread (line 1015). Tests are commented out."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README is short and points to external docs. Module help text links to external user guides. The Testing/Python CMake files are commented out (AutoscoperM/Testing/Python/CMakeLists.txt:2), so there are effectively no automated tests. Tier 3 is stated."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Sequence-volume segmentation passes a tuple as a volume node",
+   "file": "AutoscoperM/AutoscoperM.py",
+   "line_start": 703,
+   "line_end": 711,
+   "evidence": "currentVolumeNode = self.logic.getItemInSequence(volumeNode, 0)\n                      segmentationSequenceNode = self.logic.createSequenceNodeInBrowser(",
+   "explanation": "getItemInSequence returns a tuple (proxy node, name) (AutoscoperM.py:1203). The result is assigned to currentVolumeNode and then used as a node in currentVolumeNode.GetName() (line 710) and SubVolumeExtraction.automaticSegmentation(currentVolumeNode, ...) (line 711). For sequence volumes this raises an AttributeError, so the sequence workflow cannot run. Also, self.logic.cleanFilename(...) on line 710 has its return value discarded, so it does nothing.",
+   "suggestion": "Unpack the tuple (e.g. currentVolumeNode, _ = self.logic.getItemInSequence(...)) and check the return value of cleanFilename or remove the call. Add a test for the sequence path.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "PyAutoscoper pip-installed into Slicer's environment without user confirmation",
+   "file": "AutoscoperM/AutoscoperM.py",
+   "line_start": 960,
+   "line_end": 968,
+   "evidence": "        try:\n            from PyAutoscoper.connect import AutoscoperConnection\n        except ImportError:\n            slicer.util.pip_install(\"PyAutoscoper~=2.0.0\")",
+   "explanation": "When a user clicks the Autoscoper connect path and PyAutoscoper is missing, the module installs a package into the shared Slicer Python environment with no prompt, unlike the itk-elastix path, which asks first. This changes the environment of all users of Slicer, including those who never open the module, and the package's own dependencies are not inspected. The change is not visible to the user.",
+   "suggestion": "Ask for confirmation (confirmOkCancelDisplay, as in Hierarchical3DRegistration.installITKElastix) before pip_install, state the package name and source, and pin or check the transitive dependencies against Slicer-bundled packages.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "itk-elastix installed into the shared environment brings its own ITK",
+   "file": "Hierarchical3DRegistration/Hierarchical3DRegistration.py",
+   "line_start": 609,
+   "line_end": 610,
+   "evidence": "        slicer.util.pip_install(\"itk-elastix\")\n        import itk",
+   "explanation": "After the user confirms, itk-elastix is installed unpinned into the shared Slicer environment. It pulls its own ITK wheel, which can shadow or conflict with the ITK bundled with Slicer for other modules. The install is not version-pinned, so results can change over time.",
+   "suggestion": "Pin a tested itk-elastix version range, check whether Slicer's bundled ITK is compatible, and document the side effect for users.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "zipfile extraction of the sample-data archive without member path validation",
+   "file": "AutoscoperM/AutoscoperM.py",
+   "line_start": 89,
+   "line_end": 90,
+   "evidence": "with zipfile.ZipFile(os.path.join(cache_dir, source.fileNames[0]), \"r\") as zip_ref:\n            zip_ref.extractall(cache_dir)",
+   "explanation": "extractall does not guard against absolute paths or '..' members (zip-slip). Risk is low because the archive is checksum-verified (AutoscoperM.py:141 pins SHA256) and comes from the project's GitHub release. However, if the checksum were ever changed or the source compromised, files could be written outside the cache directory.",
+   "suggestion": "Validate each member's resolved path stays inside cache_dir before extraction, or use the Python 3.12 filter argument.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Chained comparison in the transform-count check",
+   "file": "AutoscoperM/AutoscoperM.py",
+   "line_start": 750,
+   "line_end": 750,
+   "evidence": "            if len(vols) != len(tfms_t) != len(tfms_scale):",
+   "explanation": "Python evaluates this as (len(vols) != len(tfms_t)) and (len(tfms_t) != len(tfms_scale)). It does not check that all three counts are equal. For example, 2, 3, 2 passes the check, and the mismatch is then found only later, or not at all, when the per-volume file lookup runs.",
+   "suggestion": "Use: if not (len(vols) == len(tfms_t) == len(tfms_scale)):",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Blocking time.sleep on the GUI thread when starting Autoscoper",
+   "file": "AutoscoperM/AutoscoperM.py",
+   "line_start": 1015,
+   "line_end": 1015,
+   "evidence": "        time.sleep(4)  # wait for autoscoper to boot up before connecting",
+   "explanation": "A fixed 4-second sleep blocks the Slicer GUI, which can look like a hang. If the executable is slow, the connection attempt may fail. The comment on lines 1017-1020 shows the authors know this.",
+   "suggestion": "Poll for the socket to become available with a timeout and processEvents, instead of a fixed sleep.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests are active",
+   "file": "AutoscoperM/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The test registration is commented out in all three modules, so the ctest suite does not exercise the code. The pure-Python helpers (Validation, IO.generateConfigFile, transform math) have no tests, which makes regressions like the ones above more likely.",
+   "suggestion": "Add unit tests for the Lib helpers and the sequence path, and enable the registered tests.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog tracks a moving branch (scm_revision: main)",
+   "file": "AutoscoperM/AutoscoperM.py",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The catalog entry (not a file in this repo) tracks main, so the reviewed source is not fixed. Per the index policy this is not by itself a security defect, but the reviewed commit was not resolved, and the source may change after review. The dependent Autoscoper build is pinned to ec47a87 (SuperBuild/External_Autoscoper.cmake:38), which is good.",
+   "suggestion": "Consider pinning scm_revision to a reviewed commit SHA, or record the reviewed commit.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Did not read the full text of Hierarchical3DRegistration.py (only lines 590-630 and searches), TreeNode.py, the full TrackingEvaluation/data.py, or SubVolumeExtraction.py beyond line 60.",
+  "Did not resolve the scm_url or the scm_revision 'main' to a commit, and did not inspect the upstream BrownBiomechanics/Autoscoper repository or its license.",
+  "Did not check PyAutoscoper's source, its transitive dependencies, or whether it conflicts with Slicer-bundled packages.",
+  "Did not check that the .ui and icon resource files listed in CMake exist beyond the file listing.",
+  "Did not check the sample-data archives' contents or licenses, or verify the SHA256 values.",
+  "Did not check the CI workflows' results or run anything; I could not execute the extension or its build."
+ ],
+ "questions_for_author": []
+}

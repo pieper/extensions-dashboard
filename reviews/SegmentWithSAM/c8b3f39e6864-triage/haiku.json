@@ -1,0 +1,155 @@
+{
+ "purpose": "SegmentWithSAM is a 3D Slicer scripted module that runs Meta's Segment Anything (SAM v1) and SAM 2 models to produce 2D/3D segmentation masks from point and box prompts, for medical image annotation research. It is intended for researchers using Slicer's Segment Editor; the module downloads model checkpoints and installs Python dependencies on first use.",
+ "summary": "No malicious behavior found. Model checkpoints are fetched from Meta's public servers with SHA256 checks and user confirmation. The main problems are environment and packaging: the module pip-installs an unpinned torch on non-Windows/Linux, installs non-headless opencv-python (bundles Qt), and clones the GitHub 'main' branch at runtime to obtain the sam2 package, which CMake does not install. Also, pip installs of matplotlib/tqdm/opencv run without confirmation, and pickle.load is used on local cache files. Needs fixes before it is offered to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected SegmentWithSAM/SegmentWithSAM.py lines 1-420, 1020-1060, 1235-1260. No data exfiltration or telemetry seen; checkpoints come from dl.fbaipublicfiles.com with SHA256 checks after user confirmation. Concerns are the unpinned runtime git clone of 'main' that feeds code into the install, and pickle.load of cache files (local, low risk)."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "Inspected lines 217-330. The module pip-installs unpinned torch/torchvision/torchaudio outside the PyTorch extension (line 261), installs opencv-python which bundles its own Qt (line 325), and installs matplotlib/tqdm/hydra/ninja without a confirmation prompt on some paths. Also sets vtk.vtkObject.GlobalWarningDisplayOff() globally (line 90). These affect Slicer's shared Python environment."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "CMakeLists.txt and SegmentWithSAM/CMakeLists.txt install only SegmentWithSAM.py and the icon/UI resources. The sam2 package (and sam2_configs) is not installed by CMake, so the module depends on a runtime git clone of the 'main' branch (line 227) to obtain it. EXTENSION_DEPENDS 'PyTorch' matches build_dependencies in the catalog entry."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE in the repo is Apache License 2.0 (header read, lines 1-30). sam2/setup.py states Apache 2.0 with Meta copyright. Full license text and the checkpoint license terms were not checked in detail."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Heavy work (checkpoint download, package install, git clone) runs inside the widget __init__ (lines 55-330). np.ptp at line 1032 is removed in NumPy 2.0. The clone at line 227 has no error handling if the network fails, and there are no unit tests beyond the generic ones."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents install and usage with a tutorial video and paper citations; the widget shows a research-only, not-for-clinical-use warning (line 92-94). Tier 3 and screenshots are present. No automated tests of the segmentation logic were found."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Unpinned PyTorch installed via pip outside the PyTorch extension",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 259,
+   "line_end": 261,
+   "evidence": "else:\n                slicer.util.delayDisplay(\"PyTorch Python package is required. Installing... (it may take several minutes)\")\n                slicer.util.pip_install(\"torch torchvision torchaudio\")",
+   "explanation": "On platforms other than Windows/Linux (i.e. macOS), the module calls pip_install directly for torch, bypassing the PyTorch extension's install logic. This is the pattern the index policy requires be rejected: it changes the shared Slicer Python environment for every user of the Slicer install, and the unpinned install can replace or conflict with the torch that the PyTorch extension manages.",
+   "suggestion": "Remove the direct pip torch install and use PyTorchUtilsLogic.installTorch (with version requirements) for all platforms, or fail with a clear message if torch is missing.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "opencv-python installed instead of opencv-python-headless",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 322,
+   "line_end": 325,
+   "evidence": "try:\n                import cv2\n            except ModuleNotFoundError:\n                slicer.util.pip_install(\"opencv-python\")",
+   "explanation": "opencv-python ships its own Qt libraries, which can conflict with Slicer's bundled Qt when imported in the same process. The package is installed into Slicer's shared environment for all users once the module is opened.",
+   "suggestion": "Use opencv-python-headless, or avoid cv2 entirely (cv2.cvtColor and connectedComponents are easily replaced with numpy/SimpleITK/skimage).",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "sam2 package fetched at runtime from unpinned 'main' branch via git clone",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 224,
+   "line_end": 231,
+   "evidence": "if not os.path.exists(self.resourcePath(\"UI\") + \"/../../../sam2_configs\"):\n            copyFolder = self.resourcePath(\"UI\") + \"/../../../repo_copy\"\n            os.makedirs(copyFolder)\n            git.Repo.clone_from(\"https://github.com/mazurowski-lab/SlicerSegmentWithSAM.git\", copyFolder)",
+   "explanation": "The sam2 code is not installed by CMake. On first widget creation the module clones the GitHub repo's default branch (not a pinned revision) into a temp folder and moves sam2/ and sam2_configs/ into the extension tree. The code that gets loaded is therefore whatever is on 'main' at that moment, not the reviewed commit, and the clone runs without user confirmation. Failure of the clone or move leaves a partial install.",
+   "suggestion": "Package sam2/ and sam2_configs/ through CMake (install them as Python files of the module), so the code shipped is the code reviewed; drop the runtime clone. If a runtime fetch is kept, pin a commit SHA and ask for confirmation first.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Package installs without user confirmation",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 214,
+   "line_end": 217,
+   "evidence": "try:\n            import git\n        except ModuleNotFoundError:\n            slicer.util.pip_install(\"gitpython\")",
+   "explanation": "matplotlib, tqdm, and opencv-python are installed into Slicer's Python environment with no prompt, and gitpython (line 217) is installed the same way. Users who never intend to run segmentation still get these packages installed globally when the module widget is first created.",
+   "suggestion": "Ask the user before installing any package (as is done for segment-anything, hydra, and ninja) and check installation only when the user starts segmenting.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global VTK warning display disabled",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 90,
+   "line_end": 90,
+   "evidence": "vtk.vtkObject.GlobalWarningDisplayOff()",
+   "explanation": "vtk.vtkObject.GlobalWarningDisplayOff() silences VTK warnings process-wide, including for other Slicer modules and extensions, for as long as this module's widget has been constructed.",
+   "suggestion": "Remove this call, or scope it to the operations that need it, and restore the previous state afterward.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unsafe pickle deserialization of cached features",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 1248,
+   "line_end": 1252,
+   "evidence": "with open(self.featuresFolder + \"/\" + f\"slice_{currentSliceIndex}_features.pkl\", \"rb\") as f:\n                  if \"SAM-2\" in self.modelName:\n                      self.sam._features = pickle.load(f)\n                  else:\n                      self.sam.features = pickle.load(f)",
+   "explanation": "Feature caches are written with pickle.dump and read back with pickle.load. The files live in the extension's own folders, so an attacker needs local write access to exploit this, but a planted or corrupted .pkl file will execute arbitrary code when the user starts segmentation.",
+   "suggestion": "Store the features as .npy/.npz (torch.save with weights_only=True, or numpy) and load them without pickle.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "np.ptp is removed in NumPy 2.x",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 1032,
+   "line_end": 1032,
+   "evidence": "image = (255 * (image - np.min(image)) / np.ptp(image)).astype(np.uint8)",
+   "explanation": "np.ptp as a free function was removed in NumPy 2.0. The slice normalization breaks on newer NumPy builds, which Slicer versions may ship, and fails only when segmentation features are computed.",
+   "suggestion": "Use (image.max() - image.min()) and guard against division by zero for constant slices.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Heavy setup and network work performed in widget constructor",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 92,
+   "line_end": 118,
+   "evidence": "slicer.util.warningDisplay(\n            \"Please note that this software is developed for research purposes and is not intended for clinical use yet. Users should exercise caution and are advised against employing it immediately in clinical or medical settings.\"\n        )",
+   "explanation": "SegmentWithSAMWidget.__init__ shows dialogs, downloads gigabytes of checkpoints, clones a repo, and installs packages. Errors raised here, including network failures, surface as widget-construction failures rather than user-facing messages, and the operations block the GUI thread.",
+   "suggestion": "Move dependency and checkpoint setup out of __init__ into an explicit setup step (e.g. on first segmentation request) with progress reporting and error handling.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Checkpoint downloads are checksum-verified and confirmation-gated",
+   "file": "SegmentWithSAM/SegmentWithSAM.py",
+   "line_start": 102,
+   "line_end": 112,
+   "evidence": "if not os.path.exists(self.checkpointFolder + \"sam_vit_h_4b8939.pth\"):\n            if slicer.util.confirmOkCancelDisplay(\n                \"Would you like to use SAM (ViT-H) checkpoint (2.38 GB)? Click OK to install it now!\"\n            ):",
+   "explanation": "Model weights come from dl.fbaipublicfiles.com (Meta's official host) with SHA256 values embedded, and each download is preceded by a user confirmation. This is the expected pattern and does not exfiltrate data.",
+   "suggestion": "None required.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The sam2 model code (sam2_image_predictor.py, sam2_video_predictor.py, automatic_mask_generator.py, modeling/sam/*, backbones/hieradet.py, image_encoder.py) was not read; only the listed sam2 utility and base modules were inspected.",
+  "The full LICENSE text beyond lines 1-30 and the licensing of the downloaded SAM/SAM2 checkpoints were not verified in detail.",
+  "The SampleData.downloadFileIntoCache checksum enforcement was assumed from its use, not verified against Slicer source.",
+  "Remote source at the catalog scm_revision 'main' was not resolved to a commit; this review relies on the files provided in the submission.",
+  "Runtime behavior was not executed; no Slicer instance, network access, or GPU was used.",
+  "Runtime cleanup via os.remove on the frames, slices, and features folders (lines 353, 999, 1019) was only noted, not traced to confirm it stays inside the extension directory."
+ ],
+ "questions_for_author": [
+  "Why is torch installed with a direct pip call on non-Windows/Linux platforms instead of through PyTorchUtils.installTorch?",
+  "Can sam2/ and sam2_configs/ be installed by CMake so that the code loaded is the reviewed commit, instead of being cloned from 'main' at runtime?",
+  "Can the catalog scm_revision be pinned to a specific commit rather than 'main'?",
+  "Would opencv-python-headless be acceptable in place of opencv-python?"
+ ]
+}

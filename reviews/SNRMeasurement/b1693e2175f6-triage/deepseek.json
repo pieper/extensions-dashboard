@@ -1,0 +1,117 @@
+{
+ "purpose": "A C++ Slicer CLI module that computes the signal-to-noise ratio of MR images using the \"difference image\" method: it resamples two identically acquired volumes, adds/subtracts them, and reports the mean signal and noise standard deviation inside a user-painted label-map ROI. It targets researchers measuring MRI SNR, e.g. for MRI-compatible robotics/phantom work.",
+ "summary": "Small, self-contained C++ CLI extension (one .cxx, one XML, CMake + ExternalData tests). No Python, no network access, no downloads, no data transmission, no installs — nothing that touches Slicer's shared environment. The catalog entry is mechanically usable (build_subdirectory \".\", no dependencies, tier 3). The main gap is licensing: there is no LICENSE file and the XML declares `<license>Slicer</license>`, which is not a distribution grant; the README also has no license statement. Soundness issues are ordinary bugs (label-0 assumption, no ROI validation, divide-by-zero producing a misleading \"SNR = ERROR\", unused variables, stale documentation URL).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read SNRMeasurement.cxx (all 160 lines), SNRMeasurement.xml, both CMakeLists.txt and the test sources: no network, no subprocess, no file deletion, no deserialization, no obfuscation, no reviewer-directed text. The only file written is the CLI return-parameter file at SNRMeasurement.cxx:140-150, which Slicer supplies."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Pure C++ CLI built against SlicerExecutionModel/ITK; no Python, no pip, no sys.path or environment changes, no PyTorch. SNRMeasurement/CMakeLists.txt:14-20 only requests ITK components (ITKIOImageBase, ITKSmoothing) already provided by Slicer's build."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt:18 adds the SNRMeasurement subdirectory and SNRMeasurement/CMakeLists.txt:34-39 uses SEMMacroBuildCLI, so the CLI and its XML are installed; Testing/Cxx/CMakeLists.txt:16-21 wires an ExternalData test whose .md5 sidecar files exist in Data/Input and Data/Baseline. Catalog entry has build_subdirectory '.', empty build_dependencies and no EXTENSION_DEPENDS, consistent with the source; no binaries committed."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "No LICENSE/COPYING file exists anywhere in the repository (search for 'license|copyright' matched only SNRMeasurement/SNRMeasurement.xml:8 '<license>Slicer</license>'), and README.md contains no license statement. 'Slicer' is not a license text granting redistribution, so distribution permission for the extension is unverified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read SNRMeasurement.cxx:26-159: the SNR math is plausible but the code silently assumes label 0 is background and that at least two labels exist (lines 135-136), never validates the ROI, and reports a NaN result as the string 'SNR = ERROR' while still returning EXIT_SUCCESS (lines 138-150). Documentation in SNRMeasurement.xml:5-7 is stale (GaussianBlurImageFilter, Slicer 4.2 wiki URL)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md:9-34 gives a real introduction, formula image, step-by-step Segment Editor tutorial and references, and there is a regression test; but the module description/URL are outdated and there is no clinical-use disclaimer or statement of validation for the SNR numbers."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "No license file and no valid license grant; XML declares \"Slicer\" as the license",
+   "file": "SNRMeasurement/SNRMeasurement.xml",
+   "line_start": 8,
+   "line_end": 8,
+   "evidence": "    <license>Slicer</license>",
+   "explanation": "The repository contains no LICENSE/COPYING file (a repository-wide search for 'license|copyright' returns only this XML line) and README.md has no license section. \"Slicer\" is not a license text and grants no redistribution rights, so the index has no evidence that the extension may be built and distributed to users. This is the one admission requirement that is not met.",
+   "suggestion": "Add a LICENSE file (e.g. the standard Slicer/Apache-2.0 or BSD-3-Clause text used by Slicer extensions) and set <license> in SNRMeasurement.xml to match, plus a short license section in README.md.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SNR computation silently assumes label 0 is background and that >=2 labels exist",
+   "file": "SNRMeasurement/SNRMeasurement.cxx",
+   "line_start": 135,
+   "line_end": 136,
+   "evidence": "       double sumMean = std::accumulate(lAddMean.begin()+1, lAddMean.end(),0);\n       double subStdv = std::accumulate(lSubStdv.begin()+1, lSubStdv.end(),0);",
+   "explanation": "The first entry of the label-value list is dropped unconditionally, which is only correct if label 0 (background) is present and sorted first. If the user's label map has no background label, or the ROI is empty, the vectors can be empty and `begin()+1` is past-the-end (undefined behaviour) or the sums are 0, producing a meaningless or NaN SNR without any diagnostic.",
+   "suggestion": "Skip label 0 explicitly (compare the label value) instead of dropping the first element, and report an error to the user when fewer than two labels or an empty ROI are found.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "NaN SNR is reported as the string \"SNR = ERROR\" while the CLI still exits successfully",
+   "file": "SNRMeasurement/SNRMeasurement.cxx",
+   "line_start": 138,
+   "line_end": 150,
+   "evidence": "       float snr = 10*log10((1.0/sqrt(2.0))*sumMean/subStdv);\n...\n \t  rts << \"SNR = ERROR \"<<std::endl;",
+   "explanation": "If subStdv is 0 (e.g. a single-pixel or uniform ROI) the division yields inf/NaN and the module writes the non-numeric text \"SNR = ERROR\" into the output parameter and returns EXIT_SUCCESS, so Slicer shows no error dialog and the user cannot tell a failed measurement from a valid one. The output parameter is also declared as a plain string with default 'na', so a numeric result is not machine-readable.",
+   "suggestion": "Validate subStdv > 0 and sumMean > 0, return EXIT_FAILURE with a descriptive message (or use itkGenericExceptionMacro) so Slicer reports the failure, and consider a float output parameter for SNR.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unused variables and unused ITK includes; no progress reporting for the resample/statistics steps",
+   "file": "SNRMeasurement/SNRMeasurement.cxx",
+   "line_start": 110,
+   "line_end": 124,
+   "evidence": "       std::vector<double> lAddMean;\n       std::vector<double> lAddStdv;\n...\n       std::vector<double> lSubMean;",
+   "explanation": "lAddStdv and lSubMean are never used, and itkImageFileWriter.h / itkPluginUtilities.h are included but unused. The heavy resample and label-statistics filters run without a PluginFilterWatcher on the statistics filters, so the GUI progress bar does not reflect the actual work on large volumes.",
+   "suggestion": "Remove the unused vectors/includes and attach PluginFilterWatcher to the LabelStatistics filters.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Module metadata is stale and copied from a template",
+   "file": "SNRMeasurement/SNRMeasurement.xml",
+   "line_start": 5,
+   "line_end": 7,
+   "evidence": "    <description><![CDATA[This is a CLI module (based on GaussianBlurImageFilter) bundled in an extension]]></description>\n    <version>0.0.1</version>\n    <documentation-url>http://www.slicer.org/slicerWiki/index.php/Documentation/4.2/Modules/SNRMeasurement</documentation-url>",
+   "explanation": "The description claims the module is based on GaussianBlurImageFilter (it is not), and the documentation URL points to a Slicer 4.2 wiki page that does not describe this module. Users looking for help from inside Slicer are sent to irrelevant or dead documentation.",
+   "suggestion": "Describe the actual difference-image SNR method and point documentation-url at the GitHub README.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical/research-use disclaimer or validation statement for the reported SNR",
+   "file": "README.md",
+   "line_start": 15,
+   "line_end": 17,
+   "evidence": "The SNR module is created to compute the SNR for MR sequences based on the difference image method. In this method, two MR images are acquired under identical conditions. These images are then added and subtracted from each other pixel by pixel. In the resulting images, a region of interest is defined and the mean and standard deviation of the ROI is computed. SNR is computed as:",
+   "explanation": "The README explains the method and cites the literature but does not state that the tool is for research use and not for clinical decisions, nor does it describe any validation of the implementation against the cited NEMA method. This is informational for a measurement tool.",
+   "suggestion": "Add a short 'not for clinical use' note and, if available, a validation comparison against the NEMA difference-image reference values.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins scm_revision 'master' (a moving branch), so the reviewed content is the snapshot provided for commit b1693e2175f6c33184ab078e70ccb5f9dd82cb69; I could not confirm that this commit is the current tip of master.",
+  "Binary files (SNRFormula.png, SNRMeasurement.png, SNRRegions.png) were not inspected for embedded content.",
+  "The ExternalData objects referenced by the .md5 sidecars (CTHeadAxial.nhdr/raw.gz, SNRMeasurementTest.nhdr/raw) were not downloaded, so the test data content and provenance are unverified.",
+  "No build or test run was possible; compilation against current Slicer/ITK versions and the ExternalData test result are unverified.",
+  "Repository-level metadata (GitHub topics, releases, maintenance activity) was not accessible."
+ ],
+ "questions_for_author": [
+  "Which license applies to this extension? Please add a LICENSE file and make the <license> field in SNRMeasurement.xml match it.",
+  "Should the module fail loudly (EXIT_FAILURE with a message) when the ROI is empty or the noise standard deviation is zero, instead of writing \"SNR = ERROR\" and exiting successfully?",
+  "Is the ROI expected to always contain a background label 0? If not, the label-0 skipping logic at SNRMeasurement.cxx:135-136 needs to change."
+ ]
+}

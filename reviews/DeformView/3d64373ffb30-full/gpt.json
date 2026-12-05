@@ -1,0 +1,113 @@
+{
+ "purpose": "DeformView helps 3D Slicer users visualize and quantify deformation fields from registration transforms and image volumes. It generates displacement and local volume-change maps, interactive overlays, and incremental deformation views for research and registration analysis.",
+ "summary": "Opening the module can remove unrelated scene nodes named JacobianMap, and recomputing maps can overwrite an earlier result. The code also modifies the selected shared transform and has coordinate-handling problems in measurements. The MIT license and listed runtime files were inspected; the PyQt5 import occurs only in an unused generated UI file. The supplied source commit, moving catalog branch and repository-size hint could not be independently verified. 🔴 Do not merge yet: prevent unintended scene-data loss and verify the catalog source and revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected setup, named-node cleanup, map computation and reload paths in DeformView/DeformView.py. Opening the module can remove arbitrary existing scene nodes, and repeated computations can overwrite prior volume data."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Inspected module imports, setup and cleanup, and searched for dependency installation. The generated PyQt5 file is not imported or installed, but opening the module replaces the process-wide VTK output window and cleanup removes all crosshair observers."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Compared both CMake files with the listed source, resources and catalog entry; the runtime test import and UI resource are installed and extension dependencies match. Remote revision resolution, repository history size and an actual build were unavailable."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt grants MIT distribution rights for the software, and the inspected CMake files do not download third-party payloads. Provenance of individual binary illustrations was not independently verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected computation, visualization, transform manipulation and measurement paths, and the analytic self-tests. Shared-transform mutation, world-coordinate sampling and landmark distance computation can affect results even though the tests cover several numerical transform cases."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents the workflow, limitations of intermediate Jacobians, and self-tests; paper/paper.md describes validation and intended research use. Tests were not executed."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Opening the module removes any scene node named JacobianMap",
+   "file": "DeformView/DeformView.py",
+   "line_start": 700,
+   "line_end": 707,
+   "evidence": "        for i in range(allNodes.GetNumberOfItems()):\n            node = allNodes.GetNextItemAsObject()\n            nodes_to_remove.append(node)\n            # print(f\"Will remove duplicate {nodeName} (ID: {node.GetID()})\")\n        \n        # Remove duplicates\n        for node in nodes_to_remove:\n            slicer.mrmlScene.RemoveNode(node)",
+   "explanation": "Widget setup calls removeAllNamedNode(\"JacobianMap\") at lines 237–238. The helper filters only by name, not type or ownership, so opening DeformView removes even an unrelated unsaved volume, transform, or custom color node with that name from the active scene.",
+   "suggestion": "Do not remove existing user nodes; reuse only an identifiable module-owned color node or create a uniquely named one.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Recomputing a map can overwrite an earlier scene volume",
+   "file": "DeformView/DeformView.py",
+   "line_start": 2233,
+   "line_end": 2239,
+   "evidence": "        if flag == 0 and hasattr(self, '_fullDisplacementArray') and self._fullDisplacementArray is not None:\n            # Restore full displacement array\n            imageData = selectedVolume.GetImageData()\n            if imageData:\n                scalars = imageData.GetPointData().GetScalars()\n                numpy_scalars = vtk_to_numpy(scalars)\n                numpy_scalars[:] = self._fullDisplacementArray",
+   "explanation": "On each computation, the newly computed array is stored at lines 2087–2094 and the load routine is invoked at line 2145. Lines 2191–2197 select the first scene volume whose name contains the suffix, not necessarily the new output; consequently a second computation with the same voxel count silently replaces an earlier volume's data with the new array. If sizes differ, the assignment can fail instead. The Jacobian branch has the same issue.",
+   "suggestion": "Keep explicit references to the current output nodes and never copy an array into another existing volume by name; add a repeated-computation test with two inputs.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Increment slider changes the user's shared transform in place",
+   "file": "DeformView/DeformView.py",
+   "line_start": 1262,
+   "line_end": 1264,
+   "evidence": "        # Apply the scale to the transform (updates spatial positions)\n        bsplineTransform.SetDisplacementScale(scale)\n        transformNode.Modified()",
+   "explanation": "The slider obtains the original selected transform at lines 1222–1224 and alters it directly. Any other scene nodes using this B-spline transform also change, and leaving or saving the scene can retain the intermediate transform rather than the original registration; the previous scale is not restored in exit().",
+   "suggestion": "Use a module-owned copy or derived transform for visualization, or preserve and explicitly restore the original state.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Module replaces global VTK output handler and removes other crosshair observers",
+   "file": "DeformView/DeformView.py",
+   "line_start": 1934,
+   "line_end": 1936,
+   "evidence": "        crosshairNode = slicer.mrmlScene.GetFirstNodeByClass('vtkMRMLCrosshairNode')\n        if crosshairNode:\n            crosshairNode.RemoveAllObservers()",
+   "explanation": "Cleanup removes observers belonging to other components, not just DeformView, potentially breaking crosshair-dependent functionality after module reload. Separately, setup calls enableVTKErrorTracking, which replaces the process-wide VTK output window at lines 454–456 without restoring it.",
+   "suggestion": "Remove only observers registered by this module and avoid or restore the global VTK output handler.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Hover sampling ignores the displayed volume's parent transform",
+   "file": "DeformView/DeformView.py",
+   "line_start": 1644,
+   "line_end": 1649,
+   "evidence": "        # convert RAS to IJK\n        rasToIjk = vtk.vtkMatrix4x4()\n        displacementVolume.GetRASToIJKMatrix(rasToIjk)\n        ijk = [0.0, 0.0, 0.0, 1.0]\n        ras_hom = list(ras) + [1.0]\n        rasToIjk.MultiplyPoint(ras_hom, ijk)",
+   "explanation": "The cursor position is in world RAS, but the volume's RAS-to-IJK matrix alone does not undo its parent transform. The computation path attaches the selected transform to the displacement volume at line 2105, so hovering over a transformed overlay can report a value from a different voxel or an out-of-bounds position.",
+   "suggestion": "Transform world RAS into the volume's local RAS before converting to IJK, including non-linear parent transforms; test hover coordinates on a transformed volume.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Landmark distance is calculated in voxels but labelled millimetres",
+   "file": "DeformView/DeformView.py",
+   "line_start": 2953,
+   "line_end": 2961,
+   "evidence": "        dx = ijkA[0]-ijkB[0]\n        dy = ijkA[1]-ijkB[1]\n        dz = ijkA[2]-ijkB[2]\n        activeLabel = activeNode.GetNthControlPointLabel(activeIndex) or f\"{activeNode.GetName()}-{activeIndex+1}\"\n        pairLabel   = pairNode.GetNthControlPointLabel(pairIndex)   or f\"{pairNode.GetName()}-{pairIndex+1}\"",
+   "explanation": "The function returns the Euclidean norm of IJK index differences at line 2961, while the display labels it mm at line 2969. With non-unit or anisotropic spacing this is not the physical landmark distance; the preceding world coordinates already provide a suitable common physical frame.",
+   "suggestion": "Compute distance directly between the two world-RAS landmark coordinates and test with anisotropic spacing.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "No code, Slicer tests, build, CI, or remote network checks were run.",
+  "The exact commit of the provided checkout and the resolution of the catalog's moving main branch were not independently verified.",
+  "The 233 MB repository-size scan hint and any Git history or large-file storage were not independently verified.",
+  "Binary image contents and their third-party provenance were not inspected.",
+  "The entire 3,725-line module was not read line by line; targeted searches and relevant implementation paths were inspected."
+ ],
+ "questions_for_author": []
+}

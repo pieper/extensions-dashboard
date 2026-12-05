@@ -1,0 +1,116 @@
+{
+ "purpose": "Registers a 3D+t (4D) volume sequence to a chosen fixed frame, producing a motion-compensated volume sequence plus a per-timepoint transform sequence for Slicer users doing motion compensation or organ-motion analysis. It is a user-facing GUI module in the Sequences category that delegates the actual registration to the SlicerElastix extension.",
+ "summary": "Reviewed all text files at commit 3c817b5 (module CMakeLists, SequenceRegistration.py, README, catalog entry). No network use, no downloads, no pip installs, no eval/exec/deserialization or secrets; registration runs in-process through SlicerElastix. Packaging is consistent (EXTENSION_DEPENDS SlicerElastix matches build_dependencies, scripts and icon are installed, branch revision is supported). Blocking issue: the repository contains no license or other distribution-permission statement. Also flagged: registration runs synchronously on the GUI thread with only a wait cursor, and selected output sequences are wiped without confirmation. Recommend not merging until licensing is clarified.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the source for network, subprocess, installers and unsafe deserialization primitives; none found. SequenceRegistration/SequenceRegistration.py only calls slicer API and Elastix.ElastixLogic(); no data leaves the machine and no credentials are accessed."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path/env manipulation, no global logging or warning suppression; the only third-party import (import Elastix) happens inside SequenceRegistrationLogic.__init__ and the Elastix module comes from the declared SlicerElastix dependency."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "SequenceRegistration/CMakeLists.txt installs SequenceRegistration.py and Resources/Icons/SequenceRegistration.png via slicerMacroBuildScriptedModule, root CMakeLists.txt declares EXTENSION_DEPENDS \"SlicerElastix\" matching the entry's build_dependencies, and all listed files exist. scm_revision is the supported branch reference \"master\"."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "File listing and a repository-wide search for LICENSE/COPYING/copyright/licence terms found nothing; README.md and SequenceRegistration.py contain no license or distribution-permission statement. Without terms, the index has no documented permission to redistribute the extension."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The registration loop (SequenceRegistration.py:428-483) runs synchronously in the button handler on the GUI thread, so Slicer is blocked for the documented ~10 minutes with no progress reporting; the error path in the finally block can also raise NameError."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md provides a step-by-step tutorial with sample data (CTCardioSeq / CTP-cardio) and three input-preparation workflows, there is a self-test, and the module is tier 5 with named contributors; it complements rather than duplicates SlicerElastix's single-volume registration."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license or distribution-permission statement in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "# Volume sequence registration for 3D Slicer",
+   "explanation": "The repository has no LICENSE/COPYING/NOTICE file, and neither README.md nor SequenceRegistration.py carries a license header or any statement of terms. A repository-wide search for 'licen', 'BSD', 'Apache', 'MIT', 'copyright', 'SPDX' returned no matches. Under the index's admission requirement for clear distribution permission, the extension cannot be redistributed through the Slicer extension catalog because no terms grant that permission. This also matters for the bundled SlicerElastix/Elastix stack it invokes, though that code is not redistributed here.",
+   "suggestion": "Add a LICENSE file (any OSI-style license such as MIT, BSD-3-Clause or Apache-2.0 that permits redistribution) plus a one-line license statement in README.md and a header in SequenceRegistration.py.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Registration runs synchronously on the GUI thread with no progress reporting",
+   "file": "SequenceRegistration/SequenceRegistration.py",
+   "line_start": 309,
+   "line_end": 312,
+   "evidence": "      self.registrationInProgress = True\n      self.applyButton.text = \"Cancel\"\n      self.statusLabel.plainText = ''\n      slicer.app.setOverrideCursor(qt.Qt.WaitCursor)",
+   "explanation": "onApplyButton calls self.logic.registerVolumeSequence(...) directly from the button slot while only a wait cursor is set; the loop over every time point inside registerVolumeSequence then runs Elastix on the main thread. The README states this takes about 10 minutes for the sample, during which the Slicer GUI is unresponsive except for the processEvents() calls inside addLog. Slicer convention is to run long work off the GUI thread or via a CLI with progress reporting; here there is no progress bar and cancellation depends on click events being processed by the log callback.",
+   "suggestion": "Move the registration loop to a worker thread (e.g. via slicer.util.ProgressDialog / a Logic-side thread) and report per-frame progress to the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "User-selected output sequences are emptied without confirmation",
+   "file": "SequenceRegistration/SequenceRegistration.py",
+   "line_start": 413,
+   "line_end": 415,
+   "evidence": "    for seq in [outputVolSeq, outputTransformSeq]:\n      if seq:\n        seq.RemoveAllDataNodes()",
+   "explanation": "If the user picks an existing sequence node as output volume or output transform sequence, its entire content is deleted before registration starts, with no warning dialog. The combo boxes explicitly allow selecting existing nodes (addEnabled/renameEnabled with noneEnabled), so a user could overwrite a previously computed, possibly saved-in-scene result sequence by accident. There is a confirm dialog helper for parameter files (overwriteParFile) but none is used here.",
+   "suggestion": "Warn the user (or refuse) when the selected output sequence already contains data nodes before clearing it.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cleanup in finally block can raise NameError and mask the real error",
+   "file": "SequenceRegistration/SequenceRegistration.py",
+   "line_start": 494,
+   "line_end": 496,
+   "evidence": "      # Temporary input volume proxy nodes\n      slicer.mrmlScene.RemoveNode(fixedVolume)\n      slicer.mrmlScene.RemoveNode(movingVolume)",
+   "explanation": "movingVolume is assigned inside the try block at line 441. If anything before it fails (for example GetProxyNode or UpdateProxyNodesFromSequences), the finally block still executes slicer.mrmlScene.RemoveNode(movingVolume), which raises NameError. That exception replaces the original one, so the user sees an unrelated 'local variable referenced before assignment' error in the log instead of the actual failure.",
+   "suggestion": "Initialize movingVolume = None before the try block and guard the removals with `if node is not None:`.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Self-test runs a full registration on downloaded sample data",
+   "file": "SequenceRegistration/SequenceRegistration.py",
+   "line_start": 545,
+   "line_end": 547,
+   "evidence": "    import SampleData\n    sampleDataLogic = SampleData.SampleDataLogic()\n    inputVolSeq = sampleDataLogic.downloadSample(\"CTCardioSeq\")",
+   "explanation": "test_SequenceRegistration downloads the CTCardioSeq sample through SampleData and then runs a real Elastix registration; it truncates the sequence to three frames (line 552) presumably to keep runtime down, but this still makes the module's ctest slow and dependent on sample-data download availability during extension builds.",
+   "suggestion": "Keep the CI test to a minimal synthetic sequence or mark the slow test so extension builds do not time out.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Widget parameters are not stored in a parameter node, and dead code remains",
+   "file": "SequenceRegistration/SequenceRegistration.py",
+   "line_start": 258,
+   "line_end": 259,
+   "evidence": "    def overwriteParFile(self, filename):\n      d = qt.QDialog()",
+   "explanation": "Widget state (input/output selections, fixed/start/end indices, preset, transform direction) lives only in Qt widgets and is never saved to an MRML parameter node, so settings are not persisted with the scene. overwriteParFile (line 258) and getRowNumber (line 263) are unused leftovers from the template.",
+   "suggestion": "Create a vtkMRMLScriptedModuleNode parameter node for the module's settings and drop the unused helpers.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Only the files provided/read at commit 3c817b5 were inspected; I could not browse the GitHub repository history or verify that the commit is the current tip of master.",
+  "The SlicerElastix extension source that this module invokes (Elastix.ElastixLogic, ElastixLib.utils) was not inspected, so its download/install and temp-file behavior is outside this review.",
+  "Binary PNG files (screenshots, icon) were not opened; only their presence and size were checked.",
+  "No build, test run or CI result was available; the CMake configuration and the self-test were assessed by reading only."
+ ],
+ "questions_for_author": [
+  "Which license applies to this extension? There is no LICENSE file and no license statement in README.md or SequenceRegistration.py; please add explicit terms permitting redistribution through the Slicer extension catalog.",
+  "Could registration be moved to a background thread or CLI with per-frame progress, so Slicer does not freeze for the ~10 minutes the sample registration takes?",
+  "Should selecting an existing sequence as output really discard its current data nodes without a confirmation prompt?"
+ ]
+}
