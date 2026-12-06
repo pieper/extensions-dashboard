@@ -1,0 +1,201 @@
+{
+ "purpose": "SlicerIGSIO is a C++ utility extension for 3D Slicer (IGT category) that provides IGSIO-based video/sequence I/O: reading and writing MKV/WebM video and \".igs.*\" sequence metafiles into Slicer sequence nodes, re-encoding video with the VP9 codec, and a metafile importer. It is primarily a dependency provider for other extensions such as SlicerIGT.",
+ "summary": "No malicious or concealed behavior, no runtime network use, no Python package installation, no telemetry; the extension is pure C++ built through a superbuild. License is BSD-3-Clause and the catalog entry is mechanically usable (build_subdirectory \"inner-build\" matches EXTENSION_BUILD_SUBDIRECTORY, empty build_dependencies matches the absent EXTENSION_DEPENDS). Concerns are ordinary correctness: the streaming-volume storage node ignores every failure return and always reports a successful write, several null-dereference paths exist, and build-time dependencies are unpinned (IGSIO \"master\", a personal yasm fork, unverified Windows VP9 binaries). Under the index admission policy the three requirements are met, so these are non-blocking follow-ups, but the silent write failure should be fixed soon.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched all files for network, exec, deserialization and telemetry patterns: the only network activity is build-time ExternalProject downloads (SuperBuild/External_IGSIO.cmake, External_VP9.cmake, External_YASM.cmake). No runtime data transmission, no secrets, no obfuscation, and no text aimed at AI reviewers was found."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Pure C++/CMake extension: no pip installs, no sys.path or environment changes, no PyTorch, no bundled Qt/VTK. The only global effect is registering the IGSIO logger singleton and a VP9 codec in vtkStreamingVolumeCodecFactory inside module setup() (VideoUtil/qSlicerVideoUtilModule.cxx:129-146), which is the intended Slicer mechanism."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt sets EXTENSION_BUILD_SUBDIRECTORY inner-build matching the catalog entry, EXTENSION_DEPENDS is empty matching build_dependencies [], and every source listed in the module CMakeLists exists. Weaknesses: IGSIO is fetched at GIT_TAG \"master\" (SuperBuild/External_IGSIO.cmake:25-29) so builds are not reproducible, and SlicerIGSIOCommon/CMakeLists.txt:77-83 loops over an undefined variable lib_name."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard BSD 3-Clause text ('Copyright (c) 2018, Image Guided Surgery InterOperability'), permitting redistribution; source headers reference the Slicer BSD-style copyright. Bundled/downloaded dependencies (IGSIO, libvpx, yasm) are permissively licensed upstream."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Module structure follows Slicer conventions (loadable modules, logic classes, storage node, readers), but vtkMRMLStreamingVolumeSequenceStorageNode::WriteDataInternal ignores all failure returns and always returns 1, SequenceBrowserToTrackedFrameList logs errors without returning, and EncodeVideoSequence passes an IJKToRAS matrix to SetRASToIJKMatrix."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents the modules and how to drag-and-drop .igs.* files, but lists a 'Volume Reconstructor' module that is not in this repository and an incomplete file-type list; tests are thin (MetafileImporter/Testing/Cxx/CMakeLists.txt has the test commented out, only one C++ test in VideoUtil)."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Video write always reports success even when encoding or writing fails",
+   "file": "SequenceIO/MRML/vtkMRMLStreamingVolumeSequenceStorageNode.cxx",
+   "line_start": 156,
+   "line_end": 162,
+   "evidence": "  vtkSlicerIGSIOCommon::ReEncodeVideoSequence(videoStreamSequenceNode, 0, -1, this->CodecFourCC, parameters, false, true);\n\n  vtkSmartPointer<vtkIGSIOTrackedFrameList> trackedFrameList = vtkSmartPointer <vtkIGSIOTrackedFrameList>::New();\n  vtkSlicerIGSIOCommon::VolumeSequenceToTrackedFrameList(videoStreamSequenceNode, trackedFrameList);\n  this->WriteVideo(this->GetFileName(), trackedFrameList);\n\n  return 1;",
+   "explanation": "WriteDataInternal discards the boolean results of ReEncodeVideoSequence, VolumeSequenceToTrackedFrameList and WriteVideo and unconditionally returns 1. If the codec is missing, the re-encode fails, or the .mkv cannot be written (disk full, read-only folder, unsupported codec), Slicer's save workflow still reports success, so the user believes the sequence was saved and may discard the in-memory data. This is the classic 'errors swallowed' pattern the rubric calls out.",
+   "suggestion": "Check each return value and return 0 (with vtkErrorMacro) on failure, so Slicer reports the save error to the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "SequenceBrowserToTrackedFrameList logs invalid input but keeps dereferencing it",
+   "file": "SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx",
+   "line_start": 423,
+   "line_end": 439,
+   "evidence": "  if (!inputSequenceBrowserNode)\n  {\n    LOG_ERROR(\"Invalid input sequence browser!\");\n  }\n\n  if (!outputTrackedFrameList)\n  {\n    LOG_ERROR(\"Invalid output volume node!\");\n  }",
+   "explanation": "After logging the error the function continues and calls inputSequenceBrowserNode->GetMasterSequenceNode() (line 434) and outputTrackedFrameList->AddTrackedFrame(...) (line 446). Any caller passing a null browser node (e.g. a script calling the Python-wrapped helper with an unset node) gets a null-pointer dereference and crashes Slicer instead of a clean error return.",
+   "suggestion": "Return false immediately after each LOG_ERROR, as the other helpers in this file do.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Encoded output frames get the IJK-to-RAS matrix assigned as RASToIJK",
+   "file": "SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx",
+   "line_start": 676,
+   "line_end": 682,
+   "evidence": "          vtkNew<vtkMatrix4x4> ijkToRASMatrix;\n          inputVolumeNode->GetIJKToRASMatrix(ijkToRASMatrix);\n\n          vtkNew<vtkMRMLStreamingVolumeNode> outputStreamingVolumeNode;\n          outputStreamingVolumeNode->SetRASToIJKMatrix(ijkToRASMatrix);",
+   "explanation": "vtkMRMLVolumeNode::SetRASToIJKMatrix stores the inverse of the supplied matrix as IJKToRAS, so passing the input node's IJKToRAS matrix produces an inverted geometry on every re-encoded frame. Re-encoded sequences can therefore be displayed/exported with wrong orientation or spacing. (Verified by reading the call; the exact semantics of SetRASToIJKMatrix come from Slicer's vtkMRMLVolumeNode, which I could not open here.)",
+   "suggestion": "Use outputStreamingVolumeNode->SetIJKToRASMatrix(ijkToRASMatrix) (or pass the inverse).",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Codec pointer dereferenced without null check in compression-preset handling",
+   "file": "SequenceIO/MRML/vtkMRMLStreamingVolumeSequenceStorageNode.cxx",
+   "line_start": 186,
+   "line_end": 245,
+   "evidence": "      std::vector<vtkStreamingVolumeCodec::ParameterPreset> presets = codec->GetParameterPresets();",
+   "explanation": "CreateCodecByFourCC returns nullptr for an unregistered/unknown FourCC, but line 187 dereferences codec unconditionally, and line 245 does the same with GetDefaultParameterPresetValue(). A scene saved with a codec FourCC that is not registered in the current Slicer (e.g. VP9 on macOS where SlicerIGSIO_USE_VP9 is OFF) will crash when the storage node is written.",
+   "suggestion": "Guard both uses with `if (!codec) { vtkErrorMacro(...); return; }`.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Encoding runs synchronously on the GUI thread and progress can never reach 100%",
+   "file": "VideoUtil/qSlicerVideoUtilModuleWidget.cxx",
+   "line_start": 191,
+   "line_end": 204,
+   "evidence": "  vtkSlicerIGSIOCommon::EncodeVideoSequence(inputSequenceNode, outputSequenceNode, 0, -1, encoding, parameters, true, false, progressCallback);",
+   "explanation": "The whole encode loop runs inside the button slot, so Slicer's UI is blocked for the duration of a long video encode; the progress dialog has no cancel button (setCancelButton(nullptr)) and progress is computed as framesProcessed/numberOfFrames where numberOfFrames is the total sequence length while only frames in re-encode blocks are processed (vtkSlicerIGSIOCommon.cxx:685), so the bar can stop well short of 100%.",
+   "suggestion": "Run the encode in a worker thread (or at least process events and offer cancellation) and compute progress against the frames actually processed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "log10(0) when the tracked frame list is empty",
+   "file": "SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx",
+   "line_start": 111,
+   "line_end": 111,
+   "evidence": "    int frameNumberMaxLength = std::floor(std::log10(trackedFrameList->GetNumberOfTrackedFrames())) + 1;",
+   "explanation": "If a video/metafile yields zero frames, log10(0) is -inf and the conversion to int is undefined behaviour; the same expression is repeated at line 245. A malformed or empty input file can therefore produce garbage frame-name widths or a crash instead of a clean 'no frames' error.",
+   "suggestion": "Return false early when GetNumberOfTrackedFrames() == 0 before computing the width.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Metafile reader dereferences a module that may not exist",
+   "file": "MetafileImporter/qSlicerMetafileReader.cxx",
+   "line_start": 150,
+   "line_end": 157,
+   "evidence": "  qSlicerAbstractCoreModule* module = app->moduleManager()->module(moduleName);\n  qSlicerAbstractModuleRepresentation* widget = module->widgetRepresentation();",
+   "explanation": "app->nodeModule(browserNode) can return an empty string and moduleManager()->module() can return nullptr (for example if the Sequences module is not loaded); module->widgetRepresentation() then dereferences a null pointer while loading a metafile.",
+   "suggestion": "Check `module` for null before calling widgetRepresentation().",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Readers continue after a missing fileName property",
+   "file": "VideoUtil/qSlicerVideoUtilReader.cxx",
+   "line_start": 118,
+   "line_end": 122,
+   "evidence": "  if (!properties.contains(\"fileName\"))\n  {\n    qCritical() << Q_FUNC_INFO << \" did not receive fileName property\";\n  }\n  QString fileName = properties[\"fileName\"].toString();",
+   "explanation": "The same pattern exists in SequenceIO/qSlicerSequenceIOReader.cxx:120-124. After logging, the code proceeds with an empty file name and only fails later inside the IGSIO reader, producing a confusing error instead of an immediate, clear one.",
+   "suggestion": "Return false right after the qCritical when fileName is absent.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Build-time dependencies are unpinned or fetched from a personal fork / unverified binaries",
+   "file": "SuperBuild/External_IGSIO.cmake",
+   "line_start": 25,
+   "line_end": 29,
+   "evidence": "  ExternalProject_SetIfNotDefined(\n    ${CMAKE_PROJECT_NAME}_${proj}_GIT_TAG\n    \"master\"\n    QUIET\n    )",
+   "explanation": "IGSIO is cloned from GitHub at the moving branch 'master', so the code compiled into the extension changes without any review of the new commit. Additionally SuperBuild/External_YASM.cmake:44 clones yasm from a personal fork (\"https://github.com/jamesobutler/yasm.git\") and SuperBuild/External_VP9.cmake:104-106 downloads a prebuilt Windows libvpx zip from ShiftMediaProject releases with no URL_HASH, so a tampered or replaced artifact would be used silently. All of this happens at build time on the build machine, not on end users' machines, which limits the impact.",
+   "suggestion": "Pin IGSIO to a commit/tag, add URL_HASH (or a pinned commit) for the Windows VP9 archive, and prefer the upstream yasm repository.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry and superbuild track a moving branch, so builds are not reproducible",
+   "file": "SuperBuild/External_IGSIO.cmake",
+   "line_start": 25,
+   "line_end": 29,
+   "evidence": "  ExternalProject_SetIfNotDefined(\n    ${CMAKE_PROJECT_NAME}_${proj}_GIT_TAG\n    \"master\"\n    QUIET\n    )",
+   "explanation": "The catalog entry uses scm_revision \"master\" and the superbuild fetches IGSIO at \"master\" as well. Branch references are permitted by the index policy, but the resulting package is not reproducible and the reviewed source (commit 6e02018) is not necessarily what users receive.",
+   "suggestion": "Pin the catalog scm_revision and the IGSIO GIT_TAG to specific commits or tags.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Dead loop over an undefined variable in the Python wrapping block",
+   "file": "SlicerIGSIOCommon/CMakeLists.txt",
+   "line_start": 77,
+   "line_end": 83,
+   "evidence": "  if(${VTK_VERSION} VERSION_LESS \"8.90\")\n    foreach(library ${lib_name})\n      if(TARGET ${library}PythonD)\n        list(APPEND Slicer_Wrapped_LIBRARIES ${library}PythonD)\n      endif()\n    endforeach()\n  endif()",
+   "explanation": "lib_name is never defined in this file, so the loop body never runs and Slicer_Wrapped_LIBRARIES stays empty. Harmless with current VTK versions (the branch is only for VTK < 8.90) but misleading dead code.",
+   "suggestion": "Remove the block or iterate over the actual library list.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README documents a module that is not part of this extension and an incomplete file-type list",
+   "file": "README.md",
+   "line_start": 17,
+   "line_end": 21,
+   "evidence": "- ### Volume Reconstructor\n  This module can perform volume reconstruction from tracked volume sequences.",
+   "explanation": "No Volume Reconstructor module exists in this repository (the modules are SequenceIO, VideoUtil, MetafileImporter), and the 'Supported file types' list mentions only MKV although qSlicerSequenceIOReader.cxx:92-99 also registers .igs.mha/.igs.mhd/.igs.nrrd. Users looking for the documented functionality or file support will be misled.",
+   "suggestion": "Update the README module list and supported file types to match the code.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Very little automated testing",
+   "file": "MetafileImporter/Testing/Cxx/CMakeLists.txt",
+   "line_start": 4,
+   "line_end": 16,
+   "evidence": "set(KIT_TEST_SRCS\n  #qSlicer${MODULE_NAME}ModuleTest.cxx\n  )",
+   "explanation": "The MetafileImporter test is commented out and only VideoUtil has one C++ test (vtkEncodeUncompressedSequenceTest); the readers, storage node and re-encode paths exercised above have no automated coverage, which is why the swallowed-error and null-dereference bugs went unnoticed.",
+   "suggestion": "Add tests for reading/writing a small .mkv and .igs.mhd and for the failure paths.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The upstream IGSIO, libvpx, yasm and ShiftMediaProject sources/binaries that the superbuild downloads: their contents and licenses were not inspected, so the safety of the compiled third-party code is unverified.",
+  "Whether the catalog revision 6e020186281cc0bc0967c27ae923bd248eb414da exists and matches the files provided: no network access, and the entry itself pins the moving branch 'master'.",
+  "Actual build and CI results for this extension on any platform (no build or test execution possible).",
+  "Runtime behaviour of the VP9 codec, MKV reader/writer and metafile importer with real data (no Slicer installation available).",
+  "The remaining part of MetafileImporter/Logic/vtkSlicerMetafileImporterLogic.cxx (lines ~483-697) and the small UI/options widget files, which were not read in full."
+ ],
+ "questions_for_author": [
+  "Why does WriteDataInternal ignore the return values of ReEncodeVideoSequence/VolumeSequenceToTrackedFrameList/WriteVideo and always return 1?",
+  "Is SetRASToIJKMatrix(ijkToRASMatrix) in EncodeVideoSequence intentional, given that vtkMRMLVolumeNode stores the inverse of that matrix as IJKToRAS?",
+  "Can IGSIO and the Windows VP9 archive be pinned to fixed revisions/hashes so that builds are reproducible and reviewable?"
+ ]
+}

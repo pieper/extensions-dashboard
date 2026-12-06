@@ -1,0 +1,126 @@
+{
+ "purpose": "SlicerIGSIO is a utility extension that provides IGSIO-based C++ modules for reading, writing, re-encoding and playing back tracked video and sequence files (MKV, WebM, .igs.mha/mhd/nrrd, Sequence Metafile) in 3D Slicer, plus a VP9 codec. It is intended for users of image-guided therapy workflows and as a dependency for other IGT extensions such as SlicerIGT.",
+ "summary": "No malicious or concealed behavior found in the files I read. No Python environment changes, no network activity at runtime, and the BSD-3 LICENSE is present. Main concerns are supply-chain and reproducibility: the build fetches IGSIO from a moving master branch, the catalog uses scm_revision \"master\", the Windows VP9 build downloads prebuilt binaries with no checksum, and the Linux YASM build uses a personal fork. Some error paths in the shared common code log but do not return, which can lead to null dereferences. I did not build or run anything, and I read only a subset of the C++ sources.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No runtime data exfiltration, telemetry or Python-environment tampering was seen. However the superbuild downloads and builds unpinned code (IGSIO master, scm_revision master) and fetches an unverified Windows binary archive (External_VP9.cmake line 83), so the build inputs are not fixed or checked. Untrusted MKV/MHA files are parsed by native code on drag-and-drop."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Inspected CMakeLists.txt, SuperBuild.cmake and the SuperBuild/*.cmake files. Nothing is installed into Slicer's Python environment, no PyTorch or pip use, and no global monkey-patching or sys.path changes were found. VP9 and YASM are built into the extension's own superbuild tree."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "The catalog entry has build_dependencies [] and build_subdirectory inner-build, and the CMake superbuild matches that layout. Module sources are installed through slicerMacro CMake calls. The metafile module test is commented out (MetafileImporter/Testing/Cxx/CMakeLists.txt line 16). I could not verify that the scm_revision resolves or that a clean build succeeds."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 3-Clause, with a copyright line for IGSIO in 2018, and the README does not claim another license. Bundled or downloaded third-party components (VP9/libvpx, YASM) are BSD-family, but I did not check their license files."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read the reader loaders, the logger and the common utilities. vtkSlicerIGSIOCommon.cxx lines 425-439 use LOG_ERROR without returning, and then dereference masterSequenceNode. The reader load paths continue after a missing fileName property (qSlicerVideoUtilReader.cxx line 120). std::log10 on an empty list in TrackedFrameListToVolumeSequence is also unguarded. These are ordinary bugs, not safety issues."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README gives a short description of the modules and their file types, with no tutorial or sample data. Only one C++ test is active. The tier 5 setting in the catalog is not justified in the submission, and the entry is written for a non-moving tag ('master')."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Catalog points at a moving branch and the superbuild fetches unpinned IGSIO master",
+   "file": "SuperBuild/External_IGSIO.cmake",
+   "line_start": 25,
+   "line_end": 29,
+   "evidence": "ExternalProject_SetIfNotDefined(\n      ${CMAKE_PROJECT_NAME}_${proj}_GIT_TAG\n      \"master\"",
+   "explanation": "The entry sets scm_revision to \"master\", so the built source changes with every commit. External_IGSIO.cmake also defaults the IGSIO source to the master branch, so the code compiled into users' builds is not the code that was reviewed, and two builds of the same extension can differ. This is a reproducibility and supply-chain concern, not a proven defect.",
+   "suggestion": "Pin scm_revision to a reviewed commit hash and pin the IGSIO GIT_TAG to a specific commit or release tag.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Windows VP9 prebuilt binaries are downloaded without a checksum",
+   "file": "SuperBuild/External_VP9.cmake",
+   "line_start": 83,
+   "line_end": 83,
+   "evidence": "set(BASE_VP9_URL \"https://github.com/ShiftMediaProject/libvpx/releases/download/v1.12.0/libvpx_v1.12.0_\")",
+   "explanation": "On Windows the superbuild downloads a zip archive from a GitHub release URL and unpacks it, with no SHA256 or other integrity check. A tampered or substituted archive would be linked into the extension and loaded into Slicer. The risk is limited to the build step and the source is a known project, but the download is unverified.",
+   "suggestion": "Add URL_HASH SHA256=... to the ExternalProject_Add(VP9 URL ...) call so the archive is verified before it is extracted.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "YASM build is pulled from a personal fork",
+   "file": "SuperBuild/External_YASM.cmake",
+   "line_start": 42,
+   "line_end": 50,
+   "evidence": "\"https://github.com/jamesobutler/yasm.git\"",
+   "explanation": "YASM, which is needed only for the Linux VP9 build, is cloned from a personal GitHub account rather than the upstream project. The commit is pinned, which limits the risk, but provenance is weaker than upstream and the fork is not explained in the submission.",
+   "suggestion": "Document why the fork is used, or switch to the upstream YASM repository with a pinned commit.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "LOG_ERROR does not return, so invalid input leads to a null dereference",
+   "file": "SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx",
+   "line_start": 434,
+   "line_end": 439,
+   "evidence": "if (!masterSequenceNode || masterSequenceNode->GetNumberOfDataNodes() <= 0 || !masterSequenceNode->GetNthDataNode(0)->IsA(\"vtkMRMLVolumeNode\"))\n  {\n    LOG_ERROR(\"Invalid master sequence node!\");\n  }\n  int numberOfDataNodes = masterSequenceNode->GetNumberOfDataNodes();",
+   "explanation": "When the master sequence node is null, LOG_ERROR logs and execution continues. The next statement then calls masterSequenceNode->GetNumberOfDataNodes() on a null pointer, which crashes Slicer. This is reachable from a malformed or unusual sequence browser node. I am relying on LOG_ERROR logging without returning. I did not read its macro definition.",
+   "suggestion": "Return false after each LOG_ERROR in SequenceBrowserToTrackedFrameList, as the other utilities in the file do.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Reader continues after missing fileName property",
+   "file": "VideoUtil/qSlicerVideoUtilReader.cxx",
+   "line_start": 118,
+   "line_end": 122,
+   "evidence": "if (!properties.contains(\"fileName\"))\n    {\n      qCritical() << Q_FUNC_INFO << \" did not receive fileName property\";\n    }\n    QString fileName = properties[\"fileName\"].toString();",
+   "explanation": "qSlicerVideoUtilReader::load logs a critical message when fileName is missing but does not return, then reads an empty file name. The same pattern appears in the SequenceIO reader. The failure is handled by the read call returning false, so the impact is a misleading error rather than data loss.",
+   "suggestion": "Return false immediately after the qCritical call.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unguarded log10 on zero frames",
+   "file": "SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx",
+   "line_start": 111,
+   "line_end": 111,
+   "evidence": "int frameNumberMaxLength = std::floor(std::log10(trackedFrameList->GetNumberOfTrackedFrames())) + 1;",
+   "explanation": "frameNumberMaxLength is computed as floor(log10(N)) + 1. For an empty tracked frame list N is 0, so log10 returns -inf, and casting that to int is undefined behavior. The loop afterwards may not run, but the value is still computed and cast. This is a small robustness issue.",
+   "suggestion": "Return early when GetNumberOfTrackedFrames() is zero, or clamp the width to at least 1 before the cast.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Thin documentation and limited test coverage",
+   "file": "MetafileImporter/Testing/Cxx/CMakeLists.txt",
+   "line_start": 16,
+   "line_end": 16,
+   "evidence": "#simple_test(qSlicer${MODULE_NAME}ModuleTest)",
+   "explanation": "The README describes the modules at a high level and gives no tutorial or sample file for the video reader, re-encoding, or the Volume Reconstructor. Only one C++ test is active, and the MetafileImporter test is commented out. Users and maintainers have little to check behavior against.",
+   "suggestion": "Re-enable or add tests for the reader paths, and add a short tutorial with sample data to the README.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Most C++ sources were not read in full: VideoUtil/qSlicerVideoUtilModuleWidget.cxx, VideoUtil/Logic/vtkSlicerVideoUtilLogic.cxx, SequenceIO/Logic/vtkSlicerSequenceIOLogic.cxx, the MetafileImporter module, logic and widgets, and the MRML storage node (SequenceIO/MRML/vtkMRMLStreamingVolumeSequenceSto",
+  "The LOG_ERROR macro definition in vtkIGSIOLogger was not read, so whether it returns is inferred.",
+  "The CTestConfig.cmake dashboard URL was not read in full. It is a standard CDash template, so it is not a runtime data path.",
+  "The upstream IGSIO, VP9 and YASM source repositories and their licenses were not fetched. Revision existence for the SlicerIGSIO scm_url and the 'master' ref was not verified.",
+  "No build, CI report or Slicer runtime test was available or run. Loading behavior in Slicer is unverified.",
+  "Whether the Sequences dependency is satisfied in the targeted Slicer version was not checked."
+ ],
+ "questions_for_author": []
+}

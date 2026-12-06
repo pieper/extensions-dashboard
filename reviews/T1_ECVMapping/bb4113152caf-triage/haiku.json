@@ -1,0 +1,161 @@
+{
+ "purpose": "A 3D Slicer scripted module for cardiac Look-Locker T1 mapping (native and post-contrast), ECV map creation, and ROI statistics, aimed at cardiac imaging researchers. The catalog entry points to the master branch of the author's GitHub repository, with no build dependencies.",
+ "summary": "No malicious or network behavior found: the module only reads local DICOM/volume data and creates MRML nodes. Main issues are licensing (no LICENSE file; README only says it is \"in agreement with the Slicer License\"), a SciPy API that is removed in recent releases (interp2d), slice-index bugs in the resampling path, and invasive global view changes on widget construction. The test is a placeholder, and the catalog revision is the moving branch \"master\". Packaging and CMake structure look consistent. Recommend fixes before listing.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read T1_ECVMapping.py in full. No network calls, subprocess, pickle, eval/exec, or file deletion; DICOM is read only via pydicom.dcmread on the node's own storage path (lines 930-939). Only in-scene nodes are written."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "No pip installs or sys.path changes. However, the module imports pydicom, scipy.optimize, and scipy.interpolate at module top level (lines 7-13), so they load at Slicer startup. Global view state is also altered on construction: ResetSliceViews, LinkSlices, and ColorBarEnabled run in __init__ (lines 64-66), and LinkSlices enables linked control on all slice composite nodes (lines 402-411)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt lists T1_ECVMapping.py and Resources/Icons/T1_ECVMapping.png and Resources/UI/T1_ECVMapping.ui, all present per the file listing. EXTENSION_DEPENDS 'NA' matches build_dependencies []. Revision is the branch 'master', which is not pinned."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "No LICENSE file appears in the repository listing; the only license statement is README.md line 62, 'This Module is in agreement with the Slicer License', which is not an explicit grant of redistribution terms for the author's code. Bundled icon and screenshots have no stated terms either."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several concrete defects in the resampling and view code (see findings). Work runs on the GUI thread with no progress reporting, and the nested FitSignal recursion can be deep."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents the workflow, has a tutorial video link and sample data URL, and clearly describes inputs. Test file runTest/test_SegmentEditor1 only calls delayDisplay with no assertions, and the testing CMake is commented out. No clinical-use disclaimer or validation data is stated."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "No explicit license file or distribution grant for the extension code",
+   "file": "README.md",
+   "line_start": 60,
+   "line_end": 62,
+   "evidence": "# License\n\nThis Module is in agreement with the [Slicer License](https://github.com/Slicer/Slicer/blob/master/License.txt)",
+   "explanation": "The repository listing contains no LICENSE file. The only statement is README.md line 62 saying the module is 'in agreement with the Slicer License', which does not clearly state the terms under which third parties may use or redistribute this author's code. The index policy requires explicit distribution permission, so this needs clarification before listing.",
+   "suggestion": "Add a LICENSE file in the repository root with an explicit open-source license (for example BSD or Apache, matching Slicer's) and reference it in the README.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "scipy.interpolate.interp2d is removed in recent SciPy, breaking the mismatched-geometry path",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 634,
+   "line_end": 637,
+   "evidence": "      if DimE[1] > DimN[1]:  ## I concidered a square image\n        T1Nreshaped = np.zeros(DimE)\n        for k in range(DimN[0]):\n          f = interpolate.interp2d(iN, jN, np.nan_to_num(T1Native_Matrix[k,:,:]), fill_value = 0)",
+   "explanation": "MatchMatrixs calls interpolate.interp2d when the in-plane dimensions differ. interp2d was deprecated and removed in SciPy 1.14, so with a Slicer build that ships newer SciPy, ECV creation fails with AttributeError on this path. Users with matched geometry are not affected.",
+   "suggestion": "Replace interp2d with scipy.interpolate.RegularGridInterpolator or map_coordinates, and test the path with mismatched geometries.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Slice-index bugs when returning mismatched volumes",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 624,
+   "line_end": 640,
+   "evidence": "      if (DimE[1:3] == DimN[1:3]):\n        k = min([DimE[1],DimN[1]])\n        T1_ECVMappingLogic.setupNodeFromNode(self,self.ECVMapNode , self.NativeT1_Selector.currentNode())\n        return [T1Native_Matrix[:k,:,:],T1Enhanced_Matrix[:k,:,:]]",
+   "explanation": "In MatchMatrixs, the returned arrays use the loop variable k left over from an earlier loop instead of the intended count, and the first-axis slice is cut using an in-plane dimension. Line 627 cuts axis 0 using DimE[1]/DimN[1] (row count). Lines 638 and 646 use k from the previous for loop, which equals DimN[0]-1 or DimE[0]-1 rather than a matched slice count. Results can have mismatched slice counts or wrong rows, silently producing an incorrect ECV map.",
+   "suggestion": "Compute the common slice count explicitly (min of DimN[0], DimE[0]) and slice both arrays on that axis; avoid reusing loop variables across branches. Add a unit test with mismatched shapes.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Hacky reference-count manipulation on a MRML node collection",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 513,
+   "line_end": 519,
+   "evidence": "      layoutNodes = slicer.mrmlScene.GetNodesByClass('vtkMRMLLayoutNode')\n      layoutNodes.SetReferenceCount(layoutNodes.GetReferenceCount()-1)\n      layoutNodes.InitTraversal()\n      layoutNode = layoutNodes.GetNextItemAsObject()\n      layoutNode.SetViewArrangement(slicer.vtkMRMLLayoutNode.SlicerLayoutTwoOverTwoView)",
+   "explanation": "setupVolumeNodeViewLayout decrements the reference count of a collection returned by GetNodesByClass, then takes the first item as the layout node. This is undocumented VTK memory handling and can free or leak objects. It also runs on every view refresh and on construction, and it forces the layout to two-over-two for the user.",
+   "suggestion": "Use slicer.app.layoutManager().setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutTwoOverTwoView) instead, and only change the layout on explicit user action.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global Slicer view state altered on widget construction",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 64,
+   "line_end": 66,
+   "evidence": "      self.ResetSliceViews()\n      self.LinkSlices()\n      self.ColorBarEnabled()",
+   "explanation": "Constructing the widget clears background and foreground volumes on every slice composite node, links all slice views, and turns on scalar bars for all slice annotations. These changes affect the user's other work in the same session, even when the user only opened the module to look at it.",
+   "suggestion": "Move these side effects into explicit user actions (for example the Refresh views button), and restore the prior state when possible.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Test file is a placeholder and not registered as a CTest",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 1052,
+   "line_end": 1056,
+   "evidence": "    def test_SegmentEditor1(self):\n      \"\"\"Add test here later.\n      \"\"\"\n      self.delayDisplay(\"Starting the test\")\n      self.delayDisplay('Test passed!')",
+   "explanation": "The Python test is a stub that calls delayDisplay and asserts nothing, and the CMake test registration is commented out. The module has no regression check for the T1 fit or the ECV formula, so regressions in the numerical code would not be caught.",
+   "suggestion": "Add a unit test with a synthetic Look-Locker signal of known T1, check the fitted value, and enable the ctest registration.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Heavy computation on GUI thread with no progress feedback; ECV values silently clipped",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 579,
+   "line_end": 580,
+   "evidence": "      self.ECV_Matrix = np.nan_to_num(self.ECV_Matrix)\n      self.ECV_Matrix[ np.logical_or(self.ECV_Matrix<0 , self.ECV_Matrix>100) ] = 0",
+   "explanation": "Per-voxel curve_fit runs in a nested Python loop on the GUI thread (lines 1008-1013), so Slicer appears frozen for minutes. ECV values outside 0-100 are silently set to 0 (line 580), which hides fit failures and can bias the mean in statistics.",
+   "suggestion": "Report the fraction of clipped voxels to the user, use NaN instead of 0 for invalid values, and consider a progress dialog or worker thread.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog revision is a moving branch name",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "set(EXTENSION_ICONURL \"https://raw.github.com/RivettiLuciano/SlicerT1_ECVMapping/master/T1_ECVMapping.png\")",
+   "explanation": "scm_revision is 'master', so the installed build is whatever master holds when built. The reviewed source is not pinned, and later commits can change code without a new index review.",
+   "suggestion": "Pin scm_revision in the catalog entry to a tagged release or commit hash (the README already references release v1.0).",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No clinical-use disclaimer or validation information",
+   "file": "README.md",
+   "line_start": 6,
+   "line_end": 6,
+   "evidence": "T1 & ECV Mapping can be used to monitor fibrotic tissue since it provides four views in which the user can simultaneously see the Native and late contrast-enhanced T1 mapping, the ECV map and the viability sequence.",
+   "explanation": "The module computes T1 and ECV values used for clinical fibrosis assessment, but the README and help text give no disclaimer that it is for research use only and no validation data or accuracy figures are provided. Users could rely on the numbers clinically without understanding the limits.",
+   "suggestion": "Add a research-use-only disclaimer, the method reference and its limits, and a validation or sample-data description.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Undeclared dependencies on core modules and pydicom",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 8,
+   "line_end": 13,
+   "evidence": "from scipy.optimize import curve_fit\nimport pydicom\nimport slicer\nimport DataProbeLib\nimport SegmentStatistics",
+   "explanation": "The module imports DataProbeLib, SegmentStatistics, and pydicom at top level, but parent.dependencies is empty. Slicer usually ships these, but the dependency on pydicom is not declared, and loading the module at startup pays the import cost for all of them.",
+   "suggestion": "Declare SegmentStatistics in parent.dependencies, and consider moving the scipy and pydicom imports into the functions that use them.",
+   "confidence": "low"
+  }
+ ],
+ "not_checked": [
+  "Did not resolve the GitHub repository or the master revision; the commit examined is unknown and the source is limited to the file contents provided.",
+  "Did not check the .ui file (T1_ECVMapping/Resources/UI/T1_ECVMapping.ui) or the icon contents.",
+  "Did not verify the sample data (Sample1.zip) or the YouTube tutorial linked from the README.",
+  "Did not verify the numerical behavior of the fit or the SciPy version bundled with the target Slicer release.",
+  "Did not check CI or build results for the extension."
+ ],
+ "questions_for_author": []
+}

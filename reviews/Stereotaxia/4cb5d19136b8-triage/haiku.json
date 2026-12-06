@@ -1,0 +1,173 @@
+{
+ "purpose": "Stereotaxia is a bundle of five scripted Slicer modules (Stereotaxia, StereotaxiaLite, find_zFrame, probeView, stereo_points) for planning stereotactic neurosurgery with Micromar and Leksell frames. It is intended for neurosurgery research and planning users who load CT volumes with a stereotactic frame.",
+ "summary": "I found no malicious, networked, or deceptive behavior in the files I read. The main problems are packaging: find_zFrame's CMakeLists omits the Python helper and Leksell STL files it needs at runtime, and StereotaxiaLite imports a Recursos package its CMakeLists never installs. Secondary issues are writes into the extension install folder, generic top-level package names, missing clinical-use disclaimers, and no working tests. Review is partial: the stereo_points and StereotaxiaLite bodies were only grep-scanned, and the large binaries were not inspected.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Read Stereotaxia.py, Recursos/*.py, find_zFrame.py and probeView.py and grepped the rest. No network calls, obfuscation or download-and-execute were found; ast.literal_eval is used rather than eval. Patient-derived names are written to local JSON only."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Stereotaxia.py runs reload() on its helper modules at import and uses the generic top-level packages 'Recursos' and 'Resources'. segmentZframe.py calls slicer.util.pip_install('scipy') on import failure, which is a runtime install without confirmation, though scipy is normally bundled."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "find_zFrame/CMakeLists.txt lists only the module script and icon, but find_zFrame.py imports Resources.segmentZframe and builds models from Resources/Leksell_Frame/*.stl, and neither is installed. StereotaxiaLite/CMakeLists.txt also omits the Recursos package its script imports. The root CMakeLists sets EXTENSION_DEPENDS to NA, which matches the empty build_dependencies."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.md is an MIT license (Copyright 2022 Jorge Beninca) that permits distribution. The bundled CT sample, Leksell STLs and Micromar models have no separate terms, which I could not verify."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Stereotaxia.py:786 and :803 write scene and parameter files under self.moduloPath, which is the installed extension directory, not a user-chosen location, so saves can fail. Maquina_Russell_Brown.py:302 returns inside the for loop. Heavy computation runs on the GUI thread, and there are no working tests."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "The README gives a tutorial and sample data, but there is no clinical-use disclaimer and no validation statement for the frame geometry. Test scaffolds are commented out (find_zFrame/Testing/Python/CMakeLists.txt) or rely on a legacy Midas URL. Stereotaxia.py:31 helpText says 'Version 21.0203' while the file header says 21.0520."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "find_zFrame does not install its helper module or Leksell frame models",
+   "file": "find_zFrame/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 11,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png\n  )",
+   "explanation": "find_zFrame.py imports `from Resources.segmentZframe import segment_zFrame_slicer` at call time and reads `Resources/Leksell_Frame/ZFrame_*.stl` for 'Generate Model'. The module's CMake lists only the main script and an icon, so the installed extension will raise ImportError or a file-not-found error when the user clicks Segment or Generate Model, which breaks the core find_zFrame feature.",
+   "suggestion": "Add Resources/segmentZframe.py, Resources/__init__.py and Resources/Leksell_Frame/* (or the STL files needed) to MODULE_PYTHON_SCRIPTS / MODULE_PYTHON_RESOURCES, then verify on a built package.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "StereotaxiaLite imports a Recursos package that its CMake does not install",
+   "file": "StereotaxiaLite/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 11,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )",
+   "explanation": "StereotaxiaLite.py imports Recursos (utilitarios, gestion_Fiduciarios, Maquina_Russell_Brown) at module top level. Its CMake installs only StereotaxiaLite.py and an icon. The module loads only if another extension directory happens to provide Recursos on sys.path, so it may fail to load in a clean install.",
+   "suggestion": "Install the Recursos files from the Stereotaxia module into StereotaxiaLite, or make it depend on a shared package. Then test loading StereotaxiaLite in a clean Slicer with only this extension installed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Session saves are written into the extension install directory",
+   "file": "Stereotaxia/Stereotaxia.py",
+   "line_start": 785,
+   "line_end": 803,
+   "evidence": "sceneSaveDirectory = self.moduloPath + \"/Archivo/Escena_\" + ref_time\n...\nfp = open(sceneSaveDirectory + \"/parametros.json\", 'a')",
+   "explanation": "Save paths are built from the module's install location, not a user-chosen folder. Stereotaxia.py guarda() creates Archivo/Escena_<time> under the install directory, which can be read-only (for example under Program Files on Windows), so saving fails. Users also end up with their patient-related session data in the application folder, where it may be lost when the extension is updated or removed.",
+   "suggestion": "Ask the user for an output folder, or write to a user-writable directory such as slicer.app.temporaryPath or a documents folder. Use a context manager and report errors to the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Patient-identifying names are saved to a plain JSON file",
+   "file": "Stereotaxia/Stereotaxia.py",
+   "line_start": 579,
+   "line_end": 579,
+   "evidence": "param.SetParameter(\" Nombre_del_Paciente\", nodo_volu.GetName())",
+   "explanation": "guarda() dumps every Param_data parameter to JSON. Param_data includes ' Nombre_del_Paciente', set from the volume node name (Stereotaxia.py:579). DICOM-derived volume names often include the patient name, so the file stores identifiers in clear text next to the scene. Nothing is transmitted. This is a local privacy risk only.",
+   "suggestion": "Document that session files may contain patient-identifying data, or de-identify exported parameters, and let the user choose the destination.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Generic top-level package names could collide with other extensions",
+   "file": "Stereotaxia/Stereotaxia.py",
+   "line_start": 13,
+   "line_end": 19,
+   "evidence": "from Recursos import Maquina_Russell_Brown\nfrom Recursos import utilitarios\nfrom Recursos import gestion_Fiduciarios \n\nreload(Maquina_Russell_Brown)",
+   "explanation": "The modules import top-level packages named 'Recursos' and 'Resources' (Stereotaxia.py:13-15, find_zFrame.py:396). Slicer's shared sys.path can resolve these to another extension's package with the same name, which causes an ImportError or wrong code to load. Stereotaxia.py also calls reload() on these modules at import time.",
+   "suggestion": "Rename the packages with a unique prefix (for example stereotaxia_recursos), use relative imports, and remove the reload() calls.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Runtime pip install of scipy without user confirmation",
+   "file": "find_zFrame/Resources/segmentZframe.py",
+   "line_start": 157,
+   "line_end": 161,
+   "evidence": "try:\n        import scipy\n    except ImportError as e:\n        slicer.util.pip_install('scipy')",
+   "explanation": "segment_zFrame_slicer calls slicer.util.pip_install('scipy') when scipy import fails. This happens silently on the first segmentation and modifies the shared Python environment. Slicer normally bundles scipy, so the fallback is rarely needed, but it is still an install without consent.",
+   "suggestion": "Show a confirmation dialog before installing, or declare scipy as a requirement checked by the user. Remove the unused 'import pdb' at the top of the same file.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "major",
+   "title": "No clinical-use disclaimer or validation statement for a neurosurgical planning tool",
+   "file": "README.md",
+   "line_start": 3,
+   "line_end": 3,
+   "evidence": "[3DSlicer](https://www.slicer.org/) extension for computing stereotactic frame coordinates for neurosurgery planning allowing to work with stereotactic arc settings using a Micromar or Leksell Stereotactic device.",
+   "explanation": "The README and module help text describe the tool as computing stereotactic coordinates and entry and target angles for surgery planning, but include no statement that it is for research only, that output must be verified against the device, or how accuracy was validated. Users could rely on unverified coordinates for a real procedure.",
+   "suggestion": "Add a prominent not-for-clinical-use disclaimer, state the validation status and the frame geometry assumptions, and document what users must verify before surgery.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Transform helper returns after the first point",
+   "file": "Stereotaxia/Recursos/Maquina_Russell_Brown.py",
+   "line_start": 297,
+   "line_end": 302,
+   "evidence": "for f in lista:\n            f_out = self.Transforma_punto(f, Transfo)\n            lista_out.append(f_out)\n            return lista_out",
+   "explanation": "Transforma_lista_de_puntos has its return statement inside the loop, so it transforms only the first point. Callers would silently get truncated results. The function may be unused, but it is a correctness bug.",
+   "suggestion": "Move the return statement out of the loop, or remove the unused function.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Tests are stubs and reference a legacy external download",
+   "file": "find_zFrame/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The generated tests in find_zFrame and probeView download data from slicer.kitware.com/midas3 items=5767, and the Testing/Python CMake registrations are commented out. The extension therefore has no working automated test coverage of the registration or angle math.",
+   "suggestion": "Add unit tests for the Russell-Brown and angle computations using small synthetic data, and remove or update the legacy Midas download.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large binaries are committed to the source repository",
+   "file": "Stereotaxia/Stereotaxia.py",
+   "line_start": 49,
+   "line_end": 58,
+   "evidence": "uris='https://github.com/JBeninca/SlicerStereotaxia/raw/main/CTHeadFrame.nrrd',\n          fileNames='CTHeadFrame.nrrd',",
+   "explanation": "The repository root contains a 21 MB CTHeadFrame.nrrd, a 4 MB demo mp4 and a 4 MB Fantasma_Modelo.vtk, which the sample-data registration fetches from GitHub raw. Committing large data inflates clones and history. I did not inspect these files because they were not provided in the text.",
+   "suggestion": "Host large sample data as a release asset or in the Slicer sample-data storage, and keep the repository small.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Catalog pins the moving branch 'main' rather than a commit",
+   "file": "Stereotaxia.json",
+   "line_start": 1,
+   "line_end": 9,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "scm_revision is 'main', so the built extension can change without a catalog update. This does not itself indicate a security problem, but it means the reviewed source (commit 4cb5d19) may not match what is later built. The catalog tier 3 is also not justified in the submission.",
+   "suggestion": "Pin scm_revision to the reviewed commit, or document why a branch reference is used.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "stereo_points/stereo_points.py and StereotaxiaLite/StereotaxiaLite.py were only grep-scanned, not read in full.",
+  "Binary and large files were not inspected: CTHeadFrame.nrrd, the Micromar .vtk and .h5 transforms, the .mrml scene, the .mp4, and the Leksell STL files, including whether any embed unexpected content.",
+  "The Slicer slicerMacroBuildScriptedModule install behavior was assumed from usual conventions, not checked against the macro source.",
+  "The live catalog entry, the revision 4cb5d19 and CI build results were not fetched, so the packaging findings are not confirmed by a build.",
+  "Runtime behavior, including the Slicer sys.path resolution for Recursos, was not executed."
+ ],
+ "questions_for_author": []
+}

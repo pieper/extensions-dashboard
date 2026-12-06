@@ -1,0 +1,142 @@
+{
+ "purpose": "SlicerNetstim is a collection of Slicer modules for deep brain stimulation work: Lead-OR for electrode trajectory visualisation, WarpDrive for manual correction of non-linear registration fields (with a Lead-DBS round trip), StereotacticPlan and ImportAtlas for importing plans and atlases, plus several CLI helpers. It is aimed at Netstim/Lead-DBS users and researchers, and is BSD-3 licensed.",
+ "summary": "I read the top-level and per-module CMake files, the LICENSE, README, and the key WarpDrive/LeadOR code paths. I found no malicious or concealed behaviour and no telemetry. The main issues are: EXTENSION_DEPENDS is empty while the catalog lists build_dependencies; WarpDrive's Lead-DBS handoff overwrites the user's normalization transform files in place and runs generated code through exec/Popen; and several on-demand pip installs happen without confirmation. The branch-based scm_revision and the unverified commit are limits on this review. The rating is minor-to-major, not blocking.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No exfiltration or telemetry seen. WarpDriveLib/Helpers/LeadDBSCall.py builds a Python script from paths and runs it with exec() and Popen, and overwrites Lead-DBS transform files in place. Inputs are local, so the risk is mostly data loss or fragile quoting rather than remote compromise."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Packages are installed at runtime from feature code (pandas in LeadOR/LeadORLib/util.py, pdfplumber==0.10.3 in StereotacticPlan, fury/dipy in CurveToBundle), not at import or startup. dipy's dependency tree could move Slicer's bundled numpy/scipy, which I could not verify."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "CMakeLists.txt line 13 sets EXTENSION_DEPENDS to empty, but the catalog entry lists build_dependencies SlicerRT and MarkupsToModel. Module file lists I checked (WarpDrive, LeadOR, StereotacticPlan, CurveToBundle) match the files shown. Screenshots total several MB and include a 2 MB PNG."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 3-Clause with a clear copyright line. The sample data is hosted on the project's GitHub releases; its terms are not stated."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several robustness issues: exec of a string built from subject paths, an unguarded glob()[0] in LeadDBSCall.py, and an eval() of attribute names in Tables.py. Tests are largely commented out, and the LeadOR test setUp sends a quit command to any local service on port 37497."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "READMEs exist for Lead-OR and WarpDrive, with a reference to the Lead-DBS manual and a research-use disclaimer. Automated tests are mostly commented out or hardcoded to the author's machine paths (e.g. LeadOR test_LeadORWithOpenEphys). Maintenance and sample data are otherwise reasonable."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "EXTENSION_DEPENDS is empty but the catalog declares build_dependencies (SlicerRT, MarkupsToModel)",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "set(EXTENSION_DEPENDS \"\") # Specified as a list or \"NA\" if no dependencies",
+   "explanation": "The catalog entry lists build_dependencies SlicerRT and MarkupsToModel, but the top-level CMakeLists.txt sets EXTENSION_DEPENDS to an empty string, so the extension's own metadata declares no dependencies. The index and the packaged extension metadata can then disagree about what must be installed. The task asks that EXTENSION_DEPENDS match build_dependencies. Whether the code actually uses SlicerRT or MarkupsToModel was not checked.",
+   "suggestion": "Set EXTENSION_DEPENDS to the runtime dependencies (for example \"SlicerRT MarkupsToModel\" if they are needed) or justify why they are build-only and keep the two consistent.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Lead-DBS handoff overwrites the user's normalization transform files in place, with no backup",
+   "file": "WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py",
+   "line_start": 22,
+   "line_end": 27,
+   "evidence": "\"inputTransform1File\": forwardWarpPath,\n  \"inputReferenceVolumeFile\" : templateReferencePath,\n  \"outputFileName\" : forwardWarpPath",
+   "explanation": "applyChanges sends the forward warp path as both the input and the output of CompositeToGridTransform. Clicking Save with the harden option therefore replaces the user's Lead-DBS forward_transform and inverse_transform files. If the CLI fails midway, or the user's correction is wrong, the original normalization is lost. The overwrite is the intended feature, but nothing backs up the original or warns the user before it is replaced.",
+   "suggestion": "Write to a new file (or keep a timestamped backup of the original transform) and only replace the Lead-DBS file after the CLI reports success. Show a clear confirmation dialog before overwriting.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Generated Python source is built from paths and run with exec() and Popen",
+   "file": "WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py",
+   "line_start": 102,
+   "line_end": 106,
+   "evidence": "subprocess.Popen(commands, env=slicer.util.startupEnvironment())\n  \n  else:\n    exec(python_commands)",
+   "explanation": "The non-external path builds a script string that embeds subName (from a directory name) and tmpScenePath into a string, then runs it with exec(). The external path writes the same string to tmpScript.py and launches Slicer on it. A directory name containing a quote or backslash would break the script or inject code into the running Slicer process. The input comes from the Lead-DBS JSON, so the trust boundary is local and this is not a remote vulnerability.",
+   "suggestion": "Pass the paths as arguments or environment variables rather than embedding them in code strings, and avoid exec() for the in-process branch by calling the functions directly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unguarded glob()[0] can raise IndexError when locating cli-modules",
+   "file": "WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py",
+   "line_start": 98,
+   "line_end": 100,
+   "evidence": "slicerNetstimModule = glob.glob(os.path.join(slicerInstallPath,'**','SlicerNetstim','**','cli-modules'),recursive=True)[0]",
+   "explanation": "The external-instance path searches the whole Slicer install tree recursively and takes the first match. If the directory is missing or the layout differs, the code raises IndexError and the Save flow fails partway through, after the scene has been written to disk.",
+   "suggestion": "Check the result list is non-empty and report a clear error to the user; avoid a recursive scan of the whole install tree.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Packages are installed on demand without asking the user",
+   "file": "StereotacticPlan/StereotacticPlanLib/ImportFrom/Import_From_Brainlab.py",
+   "line_start": 129,
+   "line_end": 134,
+   "evidence": "slicer.util.pip_install('pdfplumber==0.10.3')",
+   "explanation": "Feature code calls slicer.util.pip_install for pandas, pdfplumber (pinned), fury and dipy when the user uses those features. These run without a confirmation prompt, and dipy may change numpy/scipy that Slicer bundles. Nothing runs at import or startup, so the impact is limited to users who use these features.",
+   "suggestion": "Ask the user for confirmation before installing, and document the packages being installed. Check whether dipy's requirements conflict with Slicer's bundled numpy/scipy.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Tests send destructive requests to any local service on port 37497 and rely on machine-specific paths",
+   "file": "LeadOR/LeadOR.py",
+   "line_start": 673,
+   "line_end": 681,
+   "evidence": "result = sock.connect_ex(('127.0.0.1',37497))\n      if result == 0:\n        import requests\n        url = \"http://localhost:37497/api/\"\n        requests.put(url + \"window\", json={\"command\" : \"quit\"})",
+   "explanation": "LeadORTest.setUp connects to 127.0.0.1:37497 and, if something is listening, sends a quit command to it. It also clears the whole Slicer scene. Running the test suite on a machine running another application on that port would close it. The Open-Ephys test hardcodes the author's home-directory paths.",
+   "suggestion": "Guard the Open-Ephys shutdown behind an explicit opt-in or remove it from setUp, and replace the hardcoded user paths with skip conditions or sample data.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "eval() on a column-name attribute in table setup",
+   "file": "WarpDrive/WarpDriveLib/Widgets/Tables.py",
+   "line_start": 124,
+   "line_end": 125,
+   "evidence": "for key in ['idColumn', 'transformColumn', 'descriptionColumn']:\n        self.view.setColumnHidden(eval('self.view.model().'+key), True)",
+   "explanation": "eval is used on a string built from a fixed list of attribute names. The current inputs are constants, so this is not exploitable today, but it is an unnecessary eval that would become a risk if the keys ever came from data.",
+   "suggestion": "Use getattr(self.view.model(), key).",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Several megabytes of screenshots are committed to the repository",
+   "file": "WarpDrive/Screenshots/WD_aux_1_edit.png",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "WarpDrive/Screenshots/WD_aux_1_edit.png  (1512796 bytes, binary)",
+   "explanation": "Screenshots (including WarpDrive/Screenshots/WD_aux_3.png at 2 MB and LeadOR screenshots of 0.3 to 1.9 MB each) are stored in the repository. This adds clone size but does not block installation. The scan flagged WD_aux_3.png as unavailable to read, so its contents were not inspected.",
+   "suggestion": "Consider hosting large images externally or downsizing them.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source commit 4e3d55a8ce9eb999e991792269cec85e82b3ee4d was not resolved; I reviewed the repository as provided, and the catalog points at the 'master' branch.",
+  "Most module code was not read in full: LeadOR/LeadORLib/util.py beyond lines 40-90, ImportAtlas.py, CurveToBundle.py beyond the pip call, StereotacticPlan.py, NetstimPreferences.py, the WarpDrive Tools, Effects, Widgets and Helpers besides LeadDBSCall.py, and the C++ CLI sources.",
+  "The sample-data archives hosted on GitHub releases were not downloaded or inspected.",
+  "The screenshot WD_aux_3.png (2 MB) could not be read.",
+  "No build, CTest run, or Slicer launch was performed; the packaging and loading claims rest on reading CMake files only.",
+  "The license of Lead-DBS data or atlases used at runtime was not checked."
+ ],
+ "questions_for_author": [
+  "Does the extension actually use SlicerRT or MarkupsToModel at runtime? If so, should EXTENSION_DEPENDS list them?",
+  "Is there a backup or confirmation before applyChanges overwrites the Lead-DBS normalization transform files?",
+  "Which exact commit was reviewed? The catalog uses scm_revision 'master', which is a moving branch."
+ ]
+}

@@ -1,0 +1,161 @@
+{
+ "purpose": "A 3D Slicer scripted module that performs fragment-wise rigid registration of a source surface model onto a target model, iteratively finding contiguous high-accuracy zones (\"fragments\") below a deviation threshold and producing per-fragment transforms and deviation scalars. It targets researchers validating 3D-printed bone models (e.g. detecting displaced fracture fragments).",
+ "summary": "No malicious or concealed behavior: no telemetry, no uploads, no eval/pickle, no pip installs, no sys.path or global side effects; imports are only numpy/vtk/qt/slicer. The license is the Slicer BSD-style agreement, which permits distribution. The catalog entry is consistent (EXTENSION_DEPENDS \"NA\" matches empty build_dependencies; CMake installs the module script and resources). Soundness has several real but non-blocking bugs: wrong parameter written in initializeParameterNode, a \"most common region\" helper that never compares counts, a KeyError path in _dilateExtractPD, prefix-based deletion of scene nodes, and long computation on the GUI thread. Sample-data URLs point at the mutable master branch. Recommend merge with non-blocking fixes.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read the whole module script (SurfaceFragmentsRegistration.py lines 1-1091): no network servers, no upload of images or identifiers, no eval/exec/pickle, no downloads other than user-initiated SampleData URLs. The only destructive operations are removal of scene nodes/arrays matching the module's own 'sf_trf-'/'sf_deviation-' prefixes (lines 414-427)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Imports are limited to os, unittest, logging, vtk/qt/ctk/slicer and numpy (lines 1-7); no pip_install, no sys.path changes, no environment variables, no monkey-patching, no global warning/logging suppression. Sample data registration only adds a SampleData source at startupCompleted (lines 31, 37-56)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs the module script and both resources (SurfaceFragmentsRegistration/CMakeLists.txt lines 5-20) and EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies; but the sample-data URIs point at raw master-branch URLs (line 51) rather than a pinned revision, and ~5 MB of binary VTK test assets are committed while the code itself says large data belongs in releases (line 46)."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.md is the 3D Slicer BSD-style Contribution and Software License (Part B grants use, reproduction, derivative works, display and distribution), so redistribution of the extension is permitted; it also states the software is for research purposes only (line 49). Provenance/licensing of the bundled pelvis model data is not stated."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The module follows the ScriptedLoadableModule/parameter-node pattern and reports errors via errorDisplay, but contains several concrete bugs: initializeParameterNode writes PARAMETER_SOURCEMODEL where TARGETMODEL is meant and can assign a fiducial node as source model (lines 175-187), _regionMostCommonIds never compares maxIntersects (lines 841-854), _dilateExtractPD raises KeyError via locals() (lines 685-690), and the whole registration runs on the GUI thread (lines 293-306)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents the method, all parameters, a flowchart, an example and a citation, and sample data is registered; however in-module helpText is empty (line 24), the README still says the extension 'will be available ... soon' (line 65), and the only enabled test requires network downloads (lines 926-927, 1027-1028)."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "initializeParameterNode writes the source-model reference where the target model is intended",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 175,
+   "line_end": 187,
+   "evidence": "      if not self._parameterNode.GetNodeReference(PARAMETER_TARGETMODEL):\n        self._parameterNode.SetNodeReferenceID(PARAMETER_SOURCEMODEL, firstModelNode.GetID())",
+   "explanation": "Both the model and the fiducial default-selection blocks test PARAMETER_TARGETMODEL but then write PARAMETER_SOURCEMODEL, so the target model is never auto-selected and the source reference can be overwritten with a vtkMRMLMarkupsFiducialNode (lines 184-187). If that happens, process() calls GetPolyData() on a markups node (line 416) and the run fails with an AttributeError shown as 'Registration failed'.",
+   "suggestion": "Write PARAMETER_TARGETMODEL in the second branch of each block and do not assign fiducial nodes to the model references.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "_regionMostCommonIds returns the last intersecting region instead of the one with most common ids",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 841,
+   "line_end": 854,
+   "evidence": "      if len(np.intersect1d(ar,ids)) > 0 and len(ar) >= minSize:\n        maxIntersects = len(np.intersect1d(ar,ids))\n        r = p",
+   "explanation": "maxIntersects is assigned but never compared, so every region with any overlap replaces the previous choice; the fragment that is finally registered (line 506) is therefore the last overlapping region, not the one sharing the most vertices with the initialization piece. This silently degrades the fragment selection the algorithm is built around.",
+   "suggestion": "Compare the intersection size against maxIntersects before updating r.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "_dilateExtractPD can raise KeyError when the seed region is exhausted on the first pass",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 685,
+   "line_end": 690,
+   "evidence": "      if len(verticesToCheck) == 0:\n        l = locals()\n        if l['cleanFilter']:",
+   "explanation": "cleanFilter is only bound at the end of the loop body; if the seed vertex has no neighbours (isolated point, or all neighbours already added) the first iteration reaches this branch and l['cleanFilter'] raises KeyError, aborting the whole registration with a confusing message. The locals() lookup is also fragile.",
+   "suggestion": "Initialise cleanFilter = None before the loop and test it directly.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "process() deletes scene nodes by name prefix, including nodes the user may have created",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 424,
+   "line_end": 427,
+   "evidence": "    trfNodes = slicer.util.getNodesByClass(\"vtkMRMLLinearTransformNode\")\n    for node in reversed(trfNodes):\n        if node.GetName().startswith(PREFIX_TRANSFORMATION):\n          slicer.mrmlScene.RemoveNode(node)",
+   "explanation": "Every linear transform whose name starts with 'sf_trf-' is removed from the scene on each Apply, without confirmation and without checking that the module created it. A user who renamed or duplicated a transform with that prefix loses it (and any node referencing it) silently. The same pattern is used for point-data arrays on the source model (lines 414-421).",
+   "suggestion": "Track the nodes created by the module (e.g. in the parameter node or a dedicated subject hierarchy folder) and remove only those, or ask the user before deleting.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Registration runs synchronously on the GUI thread with only coarse cancellation",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 293,
+   "line_end": 306,
+   "evidence": "    self.ui.applyButton.text = 'Cancel'\n    errorMessage = None\n    qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)",
+   "explanation": "logic.process() is called directly from the button slot, so Slicer is frozen for the whole run (ICP plus repeated erosion/dilation over thousands of vertices, up to Maximal Iterations). cancelRequested is only checked once per outer iteration (line 446) and the Cancel button can only be clicked when _log() calls processEvents (line 348), so the UI appears hung and cancellation is unreliable.",
+   "suggestion": "Run the computation in a CLI or a worker thread (or at least call processEvents and check cancellation inside the inner loops) and show progress.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Sample-data URLs point at the mutable master branch and sourceModel.vtk is not in the reviewed tree",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 51,
+   "line_end": 51,
+   "evidence": "        uris=['https://raw.githubusercontent.com/sebastianandress/Slicer-SurfaceFragmentsRegistration/master/SurfaceFragmentsRegistration/Testing/Assets/sourceModel.vtk', 'https://raw.githubusercontent.com/sebastianandress/Slicer-SurfaceFragmentsRegistration/master/SurfaceFragmentsRegistration/Testing/Assets/targetModel.vtk'],",
+   "explanation": "The sample data is fetched from raw master URLs rather than a pinned revision, so the content can change without review; additionally, only targetModel.vtk exists under Testing/Assets at this commit (sourceModel.vtk is absent from the file listing), so the first URI may 404 and the sample data / test_SurfaceFragmentsRegistration2 would fail.",
+   "suggestion": "Publish both models as release assets and reference a pinned tag/commit URL.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Multi-megabyte binary VTK test assets are committed to the repository",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 45,
+   "line_end": 46,
+   "evidence": "    # To ensure that the source code repository remains small (can be downloaded and installed quickly)\n    # it is recommended to store data sets that are larger than a few MB in a Github release.",
+   "explanation": "Testing/Assets/targetModel.vtk is ~1.9 MB and the referenced sourceModel.vtk ~3 MB; the module's own comment recommends keeping such data out of the repository. This slows clones and extension packaging but does not break loading.",
+   "suggestion": "Move the models to a GitHub release and download them on demand.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Only enabled test depends on network downloads and its assertion does not match the configured threshold",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 1027,
+   "line_end": 1028,
+   "evidence": "      SampleData.downloadSamples('CTAAbdomenPanoramix')\n      nodes = SampleData.downloadSamples('Surface Fragments Registration Models')",
+   "explanation": "runTest() disables the self-contained sphere test (line 926) and runs only the pelvis test, which downloads a CT volume plus the sample models, so the registered ctest (SurfaceFragmentsRegistration/CMakeLists.txt line 27) fails without network access. It also asserts meanMinDev <= 0.5 (line 1056) while the cutoff threshold is set to 1.0 (line 1040), making the test fragile.",
+   "suggestion": "Enable the offline sphere test by default and align the assertion with the configured cutoff.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "In-module help text is empty and README still says the extension is not yet available",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 24,
+   "line_end": 24,
+   "evidence": "    self.parent.helpText = \"\"",
+   "explanation": "Users opening the module see no help in Slicer, and README.md line 65 still states the extension 'will be available in the Extension Manager ... soon', which is stale now that it is catalogued. Documentation exists in README.md, so this is cosmetic.",
+   "suggestion": "Fill helpText with a short description and link, and update the README installation section.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Provenance and license of the bundled pelvis model data are not stated",
+   "file": "README.md",
+   "line_start": 57,
+   "line_end": 57,
+   "evidence": "Two segmentations of a pelvis (e.g. one before and one after 3D printing) are compared. One shows a fracture with a displaced fragment (screenshot above, red, Source Model), the other is a correct match to the CT (screenshot above, green, Target Model).",
+   "explanation": "The extension ships and downloads patient-derived surface models (Testing/Assets/*.vtk) without stating their source, de-identification or redistribution terms. The code license covers the software, not necessarily the data.",
+   "suggestion": "State the origin and license of the sample models in the README (or confirm they are synthetic/de-identified and freely redistributable).",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The exact upstream commit a60957093b67416522b84cbde19832f657142df0 could not be resolved or diffed; the catalog entry uses scm_revision 'master', so the reviewed source is the snapshot provided, not a verified commit.",
+  "Binary assets (SurfaceFragmentsRegistration.png, Resources/*.png, exampleOutput.gif, Testing/Assets/targetModel.vtk) could not be read as text; their content was not inspected beyond file size.",
+  "sourceModel.vtk (~3 MB) was not available in the provided tree, so the sample-data download and test_SurfaceFragmentsRegistration2 could not be verified end to end.",
+  "No build, CMake configure, or test run was possible; packaging was assessed by reading CMakeLists.txt files only.",
+  "Runtime behaviour of the VTK filters (vtkThreshold/vtkSelection index handling in _openingPD, numpy_to_vtk on range objects) was not executed and is not verified."
+ ],
+ "questions_for_author": []
+}

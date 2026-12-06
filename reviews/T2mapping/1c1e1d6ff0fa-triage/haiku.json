@@ -1,0 +1,154 @@
+{
+ "purpose": "T2mapping is a Slicer scripted module that fits a mono-exponential decay to a 4D multi-echo MRI (log-linear least squares) and writes T2, PD and R^2 maps as scalar volumes. It is intended for researchers doing quantitative MRI in Slicer, and ships example multi-echo DICOM data.",
+ "summary": "I read the catalog entry, top-level and module CMake files, the full T2mapping.py, and the README. The code has no network access, subprocess calls, pip installs, eval/exec or pickle, and makes no global environment changes, so safety and environment look fine. The main blocker is distribution: the repository listing shows no LICENSE file, so there is no stated permission to distribute the code, bundled example data, or supporting PDFs. Secondary issues are a branch-name revision (master), a committed .pyc, weak error handling, and no real tests. Overall: needs fixes until a license is added.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read T2mapping.py in full and searched the repo for subprocess, pip_install, urllib/requests, socket, eval/exec and pickle with no matches. The module only reads MRML/array data and writes volumes in the scene; no data leaves the machine."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module imports only vtk, qt, ctk, slicer, logging and numpy (all bundled with Slicer). No package installs, no sys.path edits, no global logging or warning changes, no Qt/VTK bundling were seen in T2mapping.py or the CMake files."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt and T2mapping/CMakeLists.txt install T2mapping.py and the icon via slicerMacroBuildScriptedModule, and the listed files exist. However, a compiled T2mapping/T2mapping.pyc (11180 bytes) is committed, scm_revision is the branch name 'master', and the repo carries about 29 MB of example DICOM data."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The full file listing (top level and subfolders) contains no LICENSE or COPYING file, and the README, CMake and module header state no license. The bundled SupportingDocuments PDFs and Example_multi_echo_mri DICOMs also have no stated redistribution terms."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read T2mapping.py. Several fragile spots: GetAttribute('MultiVolume.FrameLabels') at line 222 is not checked for None; division by regression slope at line 253 has no zero guard beyond later NaN masking; processing runs on the GUI thread with no progress; the layout is forced to one-up at line 330; cleanup() is empty at line 151; and the color map is referenced by a file name at line 202."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md explains inputs, outputs, thresholds and the method, and includes screenshots and example data. However, Testing/Python/CMakeLists.txt has its only test line commented out, the module file has no test case despite importing unittest, and there is no clinical-use or validation disclaimer. The entry is tier 3."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file: no distribution permission for code, data, or PDFs",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 25,
+   "evidence": "set(EXTENSION_HOMEPAGE \"https://github.com/gattia/Slicer-T2mapping#readme\")\nset(EXTENSION_CATEGORY \"Quantification\")",
+   "explanation": "The repository file listing (root and subfolders) contains no LICENSE/COPYING file, and neither README.md, CMakeLists.txt nor T2mapping.py states a license. Without explicit terms, users and the index cannot rely on any permission to redistribute the extension, the bundled Example_multi_echo_mri DICOMs, or the SupportingDocuments PDFs (ila0403.pdf, lec10.pdf, which look like third-party course material).",
+   "suggestion": "Add a LICENSE file at the repo root with an OSI-style license covering the code. State the terms for the example DICOMs and the supporting PDFs, or remove the PDFs unless their redistribution is permitted.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Missing MultiVolume FrameLabels attribute crashes with an unhandled AttributeError",
+   "file": "T2mapping/T2mapping.py",
+   "line_start": 222,
+   "line_end": 223,
+   "evidence": "TE = t2Node.GetAttribute('MultiVolume.FrameLabels').split(',') # list of echoes as strings\nTE = numpy.array(list(map(float, TE))) # convert strings to float and wrap in np.array",
+   "explanation": "If the selected MultiVolume lacks the 'MultiVolume.FrameLabels' attribute (for example a multivolume loaded from a non-DICOM source), GetAttribute returns None and .split raises AttributeError inside the Apply callback. The user gets a Python traceback rather than a clear message, and no output is written. There is no check that the echo count matches the 4th dimension.",
+   "suggestion": "Check for None and for len(TE) == shape[3], and show a qt.QMessageBox or raise a clear error before computing.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Division by regression slope and log of zero/negative SI are not guarded",
+   "file": "T2mapping/T2mapping.py",
+   "line_start": 227,
+   "line_end": 260,
+   "evidence": "t2Log = numpy.log(t2Data)\n...\nt2Values = numpy.asarray(-1/regressionResult[1,:]) #these are the T2 values - still in a single dimension",
+   "explanation": "numpy.log(t2Data) at line 227 yields -inf or NaN for zero or negative intensities, and -1/slope at line 253 yields inf when slope is 0. These are masked later (lines 257-260), but numpy emits RuntimeWarnings on the GUI console, and the masking hides the cause. Large noisy inputs can therefore produce silently zeroed maps with no user feedback.",
+   "suggestion": "Suppress or handle invalid values explicitly with numpy.errstate, count the masked voxels, and report the fraction to the user in the log.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Layout and views changed as a side effect of Apply; no progress or cancellation for long fits",
+   "file": "T2mapping/T2mapping.py",
+   "line_start": 326,
+   "line_end": 338,
+   "evidence": "lm = slicer.app.layoutManager()\nlm.setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutOneUpYellowSliceView)",
+   "explanation": "run() forces a one-up yellow-slice layout and fits all slices in FitSliceToAll on every run (lines 326-338), which surprises users who did not ask for a layout change. The full least-squares fit runs synchronously on the GUI thread with no progress indicator, so large 4D volumes will freeze Slicer.",
+   "suggestion": "Make the layout change optional, and use a progress dialog or slicer.util.tryWithErrorDisplay around the computation.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Compiled .pyc committed to the source repository",
+   "file": "T2mapping/T2mapping.pyc",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "T2mapping/T2mapping.pyc  (11180 bytes, binary)",
+   "explanation": "A binary compiled file T2mapping/T2mapping.pyc (11180 bytes) sits beside the source. It is not installed by CMake, is not needed, and may not match T2mapping.py (line numbers and code differ across versions), which can confuse maintainers and reviewers.",
+   "suggestion": "Remove the .pyc and add *.pyc to .gitignore (the existing .gitignore is only 34 bytes).",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "scm_revision is a moving branch name, not a pinned commit",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"master\"",
+   "explanation": "The catalog entry points at scm_revision 'master'. The index will build whatever master points to at build time, so the code reviewed (commit 1c1e1d6) may not be the code that ships. This is not a security defect on its own, but it weakens reproducibility and review traceability.",
+   "suggestion": "Pin scm_revision to a tagged release or the reviewed commit hash (1c1e1d6ff0faa3891a7edea4a9f4779d51c2bea6).",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Test scaffolding is present but no tests run",
+   "file": "T2mapping/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The module imports unittest and CMake registers WITH_GENERIC_TESTS, but the module file defines no unittest.TestCase and the Testing/Python CMake line that would register a test is commented out. The numerical fit therefore has no regression test against the bundled example data.",
+   "suggestion": "Add a test that fits a known synthetic mono-exponential and checks T2 and R^2, and enable it in CMake.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead code and wildcard import in the widget and logic",
+   "file": "T2mapping/T2mapping.py",
+   "line_start": 160,
+   "line_end": 161,
+   "evidence": "inputVolume = self.inputSelector.currentNode()\n      T2outputVolume = self.T2outputSelector.currentNode()",
+   "explanation": "onApplyButton computes inputVolume and T2outputVolume and does nothing with them (lines 160-161). The module uses 'from slicer.ScriptedLoadableModule import *' (line 4), which hides the names it brings in. Both are maintainability issues.",
+   "suggestion": "Remove the dead assignments and import the specific base classes explicitly.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Example DICOM data: confirm it contains no patient identifiers",
+   "file": "Example_multi_echo_mri/E3778S4I001.MR.dcm",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "Example_multi_echo_mri/E3778S4I001.MR.dcm  (145558 bytes, binary)",
+   "explanation": "The repo commits 200 DICOM files (about 29 MB) under Example_multi_echo_mri. I could not parse them with the tools I have, so I could not confirm that the headers were de-identified. Publicly distributed medical DICOMs should be checked for PatientName, PatientID and dates.",
+   "suggestion": "Confirm the maintainer de-identified the DICOMs, or move them to a data release that carries its own terms.",
+   "confidence": "low"
+  }
+ ],
+ "not_checked": [
+  "Binary contents of the DICOM example files and of the PDFs and PNG screenshots (their license and PHI status were not verified).",
+  "Whether the 'master' branch resolves to commit 1c1e1d6; I did not access the upstream GitHub repository.",
+  "Whether the module runs in a live Slicer session, the numerical correctness of the fit on the example data, and the existence of the colour table 'vtkMRMLColorTableNodeFileViridis.txt'.",
+  "CI or build results for the index; none were provided.",
+  "The contents of the .gitignore file and any hidden files beyond the listing."
+ ],
+ "questions_for_author": [
+  "Which license applies to the code, the example DICOM data, and the SupportingDocuments PDFs, and can a LICENSE file be added?",
+  "Were the Example_multi_echo_mri DICOMs de-identified, and do you have permission to redistribute them?",
+  "Can scm_revision be pinned to a tagged release or to commit 1c1e1d6ff0faa3891a7edea4a9f4779d51c2bea6 instead of 'master'?",
+  "Why is T2mapping.pyc committed, and is it stale relative to T2mapping.py?"
+ ]
+}

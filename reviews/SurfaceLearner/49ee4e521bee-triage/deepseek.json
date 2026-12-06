@@ -1,0 +1,289 @@
+{
+ "purpose": "SurfaceLearner lets Slicer users flatten 3D surfaces (e.g. cortical surfaces) into 2D geometry images, train CNN classifiers (SimpleCNN, DenseNet, ResNet, EfficientNet) on those images, and run inference with the trained models. It targets neuroimaging researchers working with surface-based morphometry data.",
+ "summary": "Three-module surface deep-learning extension with real functionality, but two admission requirements fail. There is no license file anywhere in the repository, so distribution permission is not established (blocking). At module import — which happens for every user who installs the extension, whether or not they open it — `ensure_requirements()` falls back to `slicer.util.pip_install` with `torch>=2.0.0`, `pytorch_lightning`, `monai` and others, bypassing the PyTorch extension (blocking). Safety concerns: `torch.load` and `pickle.load` on user-supplied files, and a TensorBoard server started on a user-specified port. Soundness problems include a no-op parameter node, swallowed worker exceptions, and a non-existent signal connection.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "PlaneCNN/PlaneCNN.py:416,427 and PlaneCNN/InferenceLib/logic.py:5 call torch.load on user-chosen model files, and SurfacePlaneMapper/geometry_image/tools/perform_sgim_sampling.py:115 unpickles a .p file next to the user's sphere template; both are code-execution sinks for untrusted input. PlaneCNNTrainer/PlaneCNNTrainer.py:442 starts a TensorBoard HTTP server on a user-specified port. No telemetry, credential access, or obfuscation found; no text aimed at reviewers."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "PlaneCNN/PlaneCNNUtil/__init__.py:38-41 and PlaneCNNTrainer/PlaneCNNTrainerUtil/__init__.py:38-41 run `install_requirements()` -> `slicer.util.pip_install(args)` at import time, and the requirement list includes `torch>=2.0.0`, `pytorch_lightning>=2.1.0`, `monai>=0.8`, `torchmetrics`, `scikit_learn`, `tensorboard`. PlaneCNN.py:15, PlaneCNNTrainer.py:20 and SurfacePlaneMapper.py:11 call ensure_requirements() at module import, so this runs at Slicer startup for every user, without confirmation, and installs PyTorch outside the PyTorch extension."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs every Python file the modules import (checked PlaneCNN/CMakeLists.txt:5-17, PlaneCNNTrainer/CMakeLists.txt:5-24, SurfacePlaneMapper/CMakeLists.txt:5-14 against the file tree) and EXTENSION_DEPENDS \"NA\" matches build_dependencies []. However the shipped Sphere_Template .vtk/.obj data files are not in MODULE_PYTHON_RESOURCES, and SurfacePlaneMapper.py:9 imports PlaneCNNUtil from the PlaneCNN module directory, an undeclared cross-module dependency."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "No LICENSE/COPYING file exists anywhere in the repository (root listing and a case-insensitive search for license/copyright/GPL/MIT/Apache/BSD returned only unrelated matches), and neither README.md nor CMakeLists.txt states any license terms. Distribution permission for the extension and for the bundled sphere templates is therefore not established."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "PlaneCNN.py:250 makes setParameterNode a `pass`, so the parameter node is never set and exit() removes an observer from None; PlaneCNN.py:298-304 creates the Asynchrony without a finishCallback so _runFinished is never called and worker exceptions are silently lost; PlaneCNNTrainer.py:573 references self.InputDirPushButton on the logic object, which does not exist. PlaneCNN.py:127-128 connect a `currentNodeChanged(vtkMRMLNode*)` signal on a QPushButton."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md and per-module READMEs document the data layout and workflow, and testData/ ships sample inputs, but the module tests are empty stubs (PlaneCNN/Testing/Python/CMakeLists.txt:2 is commented out, tests only call delayDisplay), PlaneCNN has no README, and there is no clinical-use disclaimer or model provenance/validation information for the ASD classifier."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file or license statement anywhere in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "# SurfaceLearner",
+   "explanation": "The repository root contains no LICENSE, COPYING or NOTICE file, and neither README.md nor CMakeLists.txt declares any license. A case-insensitive search for license/copyright/GPL/MIT/Apache/BSD across all text files returned no license text. Without terms, the Extensions Index has no permission to redistribute the extension, its bundled sphere templates (SurfacePlaneMapper/geometry_image/Sphere_Template/*.vtk/.obj) or the committed pickle, so the extension cannot be offered to users.",
+   "suggestion": "Add a LICENSE file (any OSI-approved or otherwise permissive license) at the repository root and reference it from README.md and CMakeLists.txt; confirm the bundled sphere templates and testData are covered by the same terms.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch and other packages pip-installed at module import, outside the PyTorch extension",
+   "file": "PlaneCNN/PlaneCNNUtil/__init__.py",
+   "line_start": 38,
+   "line_end": 41,
+   "evidence": "try:\n    ensure_requirements()\nexcept ImportError:\n    install_requirements()",
+   "explanation": "`install_requirements()` calls `slicer.util.pip_install(args)` with the list at lines 1-10, which includes `torch>=2.0.0`, `pytorch_lightning>=2.1.0`, `monai>=0.8`, `torchmetrics>=1.2.1`, `scikit_learn`, `tensorboard`, `pandas`, `Pillow`. Because PlaneCNN.py:15 (`ensure_requirements()`), PlaneCNNTrainer.py:20 and SurfacePlaneMapper.py:11 execute this at module import, Slicer imports the module scripts at startup: every user who installs the extension, even without opening the module, gets a silent multi-hundred-MB pip install into Slicer's shared Python environment, with no confirmation dialog. Installing torch via pip instead of PyTorchUtils/the PyTorch extension is explicitly disallowed and can break other extensions and Slicer itself.",
+   "suggestion": "Remove the import-time install. Declare PyTorchUtils in EXTENSION_DEPENDS/build_dependencies and use `PyTorchUtils.PyTorchUtilsLogic().installTorch()` (with user confirmation) for torch; for the remaining packages, prompt the user once (e.g. a 'Install dependencies' button or ctk dialog) and install only on explicit consent, or ship them as declared extension dependencies.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Same import-time pip install duplicated in the trainer module",
+   "file": "PlaneCNNTrainer/PlaneCNNTrainerUtil/__init__.py",
+   "line_start": 38,
+   "line_end": 41,
+   "evidence": "try:\n    ensure_requirements()\nexcept ImportError:\n    install_requirements()",
+   "explanation": "The identical requirements list and import-time `slicer.util.pip_install` fallback exist in the trainer module (requirements at lines 1-10, `slicer.util.pip_install(args)` at line 35), triggered by PlaneCNNTrainer.py:20. Both copies must be fixed; fixing only one leaves the startup side effect in place.",
+   "suggestion": "Apply the same fix as for PlaneCNN/PlaneCNNUtil: no installation at import, torch via PyTorchUtils, other packages only after explicit user confirmation.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "torch.load on user-supplied model files allows arbitrary code execution",
+   "file": "PlaneCNN/PlaneCNN.py",
+   "line_start": 414,
+   "line_end": 418,
+   "evidence": "if os.path.isfile(model_path):\n    self.n_fold = 1\n    model = torch.load(model_path)",
+   "explanation": "The module's advertised workflow is 'Load Model' from an arbitrary .pt file or a directory of fold models (line 427 `model = torch.load(path)`; also PlaneCNN/InferenceLib/logic.py:5). torch.load deserializes a pickle, so a model file obtained from a colleague, a paper's supplement, or a download runs arbitrary Python in the user's Slicer process with the user's privileges. The trainer writes such pickles with `torch.save(model.backbone, saved_name)` (EfficientNetTrainer.py:135), so the format is expected to be shared.",
+   "suggestion": "Load with `torch.load(path, map_location='cpu', weights_only=True)` (or `torch.jit.load`/state_dict-only loading) and reconstruct the architecture explicitly; if full-object loading is unavoidable, warn the user that only trusted model files should be loaded.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "pickle.load of a .p file located next to the user's sphere template",
+   "file": "SurfacePlaneMapper/geometry_image/tools/perform_sgim_sampling.py",
+   "line_start": 113,
+   "line_end": 121,
+   "evidence": "if os.path.exists(sphere_template.split(\".\")[0] + \"_flat.p\"):\n    posw = pickle.load(open(sphere_template.split(\".\")[0] + \"_flat.p\", \"rb\"))",
+   "explanation": "The user picks a sphere template file; the module then unpickles `<template>_flat.p` from the same directory. Anyone who can place a file next to the template (shared dataset folder, downloaded template bundle) gets code execution in Slicer. Line 120 also writes that pickle into the user's template directory without asking, which fails on read-only locations and silently modifies the user's data folder.",
+   "suggestion": "Store the cached coordinates as .npy/.npz (numpy) instead of pickle, and write the cache to a temporary or user-chosen cache directory rather than beside the input template.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "TensorBoard HTTP server started on a user-specified port",
+   "file": "PlaneCNNTrainer/PlaneCNNTrainer.py",
+   "line_start": 441,
+   "line_end": 444,
+   "evidence": "tb = program.TensorBoard()\ntb.configure(argv=[None, '--logdir', tb_dirs, '--port', self.ui.tbPortLineEdit.text])",
+   "explanation": "No `--host` is passed, so the bind address is TensorBoard's default rather than the 'localhost' value in the address field (that field only builds the browser URL at line 466). Depending on the TensorBoard version this can expose training logs and metrics on all interfaces, and the port (default 6010) is opened without telling the user which interface is bound.",
+   "suggestion": "Pass `--host 127.0.0.1` explicitly and state in the UI/README that a local web server is started on that port.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Worker-thread exceptions are silently swallowed; _runFinished is never called",
+   "file": "PlaneCNN/PlaneCNN.py",
+   "line_start": 298,
+   "line_end": 305,
+   "evidence": "self._asynchrony = Asynchrony(\n    lambda: self.logic.process(\n        file_paths=file_paths,\n        model_path=self.ui.ModelDirLineEdit.text,\n        save_path=save_path)\n)\nself._asynchrony.Start()",
+   "explanation": "No finishCallback is passed, so `_runFinished` (line 315) is never invoked and `GetOutput()` is never called. Asynchrony stores the exception in `_Finish(exception=e)` (Asynchrony.py:177) and nobody reads it, so a failed inference (bad model file, missing DX_and_Dem.csv, empty selection) produces no error dialog and the progress bar simply stops. The same pattern is used in PlaneCNNTrainer.py:377-399.",
+   "suggestion": "Pass `finishCallback=self._runFinished` to Asynchrony (or call GetOutput from the callback) and surface the exception with slicer.util.errorDisplay.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Training completion path raises AttributeError on the logic object",
+   "file": "PlaneCNNTrainer/PlaneCNNTrainer.py",
+   "line_start": 570,
+   "line_end": 573,
+   "evidence": "cli_main(args)\nui.trainingProgressBar.setValue(100)\nui.StartTrain.enabled = True\nself.InputDirPushButton.enabled = True",
+   "explanation": "`self` here is DeepLearnerLogic, which has no `InputDirPushButton` attribute (it lives on the widget). After every successful training run this line raises AttributeError inside the worker thread; combined with the missing finishCallback the user sees no error and the 'Load Training Data Directory' button stays disabled.",
+   "suggestion": "Use `ui.InputDirPushButton.enabled = True` (the ui object is already passed in) and report exceptions to the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Parameter node is never set in PlaneCNN, so exit() removes an observer from None",
+   "file": "PlaneCNN/PlaneCNN.py",
+   "line_start": 245,
+   "line_end": 250,
+   "evidence": "def setParameterNode(self, inputParameterNode):\n    \"\"\"\n    Set and observe parameter node.\n    Observation is needed because when the parameter node is changed then the GUI must be updated immediately.\n    \"\"\"\n    pass",
+   "explanation": "initializeParameterNode() calls setParameterNode(self.logic.getParameterNode()), which does nothing, so `self._parameterNode` stays None. exit() then calls `self.removeObserver(self._parameterNode, vtk.vtkCommand.ModifiedEvent, ...)` with None, and no GUI state is persisted in the scene despite the docstrings claiming it is.",
+   "suggestion": "Implement setParameterNode as in the other modules (store, observe, call updateGUIFromParameterNode) or remove the parameter-node scaffolding entirely.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Non-existent signal connected on QPushButton in setup()",
+   "file": "PlaneCNN/PlaneCNN.py",
+   "line_start": 127,
+   "line_end": 130,
+   "evidence": "self.ui.predictPushButton.connect(\"currentNodeChanged(vtkMRMLNode*)\", self.updateParameterNodeFromGUI)\nself.InputDirPushButton.connect(\"currentNodeChanged(vtkMRMLNode*)\", self.updateParameterNodeFromGUI)",
+   "explanation": "`currentNodeChanged(vtkMRMLNode*)` is a qMRMLNodeComboBox signal; QPushButton has no such signal. Depending on the PythonQt version this either returns False with a warning or raises during setup(), which would prevent the PlaneCNN widget from loading at all. Either way the connection is dead code.",
+   "suggestion": "Remove these two connections (the buttons already have clicked(bool) handlers at lines 133-135).",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Inference writes predictions.csv into the user's model directory",
+   "file": "PlaneCNN/PlaneCNN.py",
+   "line_start": 429,
+   "line_end": 431,
+   "evidence": "np.savetxt(os.path.join(os.path.dirname(path),\n                        \"predictions.csv\"),\n           preds.unsqueeze(-1).cpu().numpy(), delimiter=\",\")",
+   "explanation": "In the multi-fold branch, per-fold predictions are written next to each model.pt inside the model folder the user selected, overwriting any existing predictions.csv there without asking. Users typically treat the model folder as read-only input.",
+   "suggestion": "Write all outputs under the user-chosen save_path (e.g. save_path/fold_<i>_predictions.csv).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "NameError when the input directory yields no files",
+   "file": "SurfacePlaneMapper/geometry_image/tools/run.py",
+   "line_start": 29,
+   "line_end": 34,
+   "evidence": "c += 1\nval = (c + 1) * 100 // total\nif args[\"progressBar\"] is not None:\n    Asynchrony.RunOnMainThread(lambda: args[\"progressBar\"].setValue(val))",
+   "explanation": "`val` is only assigned inside the loop; if `filenames` is empty (wrong directory layout, wrong file type selected) the trailing block at lines 33-34 raises NameError inside the worker thread, which is then swallowed. Also `total` is 0 in that case, so the division would fail first.",
+   "suggestion": "Guard for an empty file list and report 'no matching input files' to the user before starting the loop.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "TensorBoard launch is not actually asynchronous",
+   "file": "PlaneCNNTrainer/PlaneCNNTrainer.py",
+   "line_start": 457,
+   "line_end": 468,
+   "evidence": "Asynchrony(self.startTBLog())\nif not \"http\" in self.ui.tbAddressLineEdit.text:",
+   "explanation": "`self.startTBLog()` is evaluated immediately on the GUI thread (blocking while TensorBoard starts), and the resulting object is passed as the Asynchrony `func`; `Start()` is never called, so the Asynchrony is a no-op. The intent of running the server off the GUI thread is not achieved.",
+   "suggestion": "Use `Asynchrony(self.startTBLog).Start()` (pass the callable, then start it) or start the server in a plain background thread.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Developer-only anonymization script with hardcoded personal paths and PHI-like columns",
+   "file": "PlaneCNNTrainer/DeepLearnerLib/data_utils/utils.py",
+   "line_start": 73,
+   "line_end": 76,
+   "evidence": "def anonymize_dataset(FILE_PATHS):\n    import shutil\n    path = \"/Users/mturja/Desktop/sample_dataset\"\n    output_path = \"/Users/mturja/Desktop/sample_dataset_anonymous\"",
+   "explanation": "This function (also duplicated at PlaneCNN/InferenceLib/data_utils/utils.py:66-91) copies subject trees with shutil.copytree and drops columns such as ASD_DX, Gender, MRI_Age. It only runs under `__main__`, so it is not executed on import, but it ships developer-specific absolute paths and a half-finished de-identification routine in a distributed extension, which invites users to run an unvalidated anonymizer on clinical data.",
+   "suggestion": "Move this script out of the installed module (or delete it) and, if de-identification is a feature, implement it with user-chosen paths and documented guarantees.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Bundled sphere templates are not installed by CMake",
+   "file": "SurfacePlaneMapper/CMakeLists.txt",
+   "line_start": 16,
+   "line_end": 19,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png\n  Resources/UI/${MODULE_NAME}.ui\n  )",
+   "explanation": "The repository ships 12 sphere template meshes under SurfacePlaneMapper/geometry_image/Sphere_Template/ (sphere_f20_v12.vtk ... sphere_f20480_v10242.obj), but only the icon and .ui file are installed. After installation the templates are absent from the extension directory, so the documented 'Sphere Template' input cannot be taken from the extension itself and users must supply their own file.",
+   "suggestion": "Either install the templates as module resources (and point the UI at them) or remove them from the repository and document that users must supply a template.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "SurfacePlaneMapper imports a package installed by the PlaneCNN module",
+   "file": "SurfacePlaneMapper/SurfacePlaneMapper.py",
+   "line_start": 9,
+   "line_end": 11,
+   "evidence": "from PlaneCNNUtil import ensure_requirements\n\nensure_requirements()",
+   "explanation": "PlaneCNNUtil is installed by PlaneCNN/CMakeLists.txt, not by SurfacePlaneMapper/CMakeLists.txt. This works only because all three modules share one extension Python path; if PlaneCNN is ever split out or fails to install, SurfacePlaneMapper fails at import. It also means the surface-mapping module pulls in torch/pytorch_lightning/monai requirements it does not use.",
+   "suggestion": "Give SurfacePlaneMapper its own requirements helper (it only needs numpy, scipy, Pillow, vtk) or move the shared helper into a common package installed by the extension.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Pretrained ImageNet weights downloaded during training without notice",
+   "file": "PlaneCNNTrainer/DeepLearnerLib/training/EfficientNetTrainer.py",
+   "line_start": 71,
+   "line_end": 77,
+   "evidence": "if args[\"model\"] == \"eff_bn\":\n    backbone = EfficientNetBN(\n        model_name=\"efficientnet-b0\",\n        in_channels=args[\"in_channels\"],\n        pretrained=True,\n        num_classes=2\n    )",
+   "explanation": "`pretrained=True` (also for SEResNet50 at line 89) makes MONAI download ImageNet weights from a remote URL the first time training starts, with no consent prompt and no checksum verification shown to the user. Users on clinical workstations may not expect outbound network access from a Slicer module.",
+   "suggestion": "Expose a 'use pretrained weights' checkbox that is off by default, and tell the user when a download will occur.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No functioning tests",
+   "file": "PlaneCNN/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "All three modules register a unittest via slicer_add_python_unittest, but the test bodies are the untouched template stubs that only call delayDisplay('Test passed') (e.g. PlaneCNN/PlaneCNN.py:612, SurfacePlaneMapper/SurfacePlaneMapper.py:345), and the additional Testing/Python CMakeLists are commented out. CI therefore reports passing tests that exercise nothing, including none of the geometry-image projection or model-loading code.",
+   "suggestion": "Add at least one test that runs run_geom_image on SurfacePlaneMapper/testData and one that loads a small saved model, so regressions are caught.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer or model provenance for the ASD classifier",
+   "file": "PlaneCNNTrainer/README.md",
+   "line_start": 1,
+   "line_end": 4,
+   "evidence": "# PlaneCNN-Training",
+   "explanation": "The extension is aimed at brain-surface classification (the training data format requires a DX_and_Dem.csv with a diagnostic `group` column, and the code drops ASD_DX columns), but no README, help text or acknowledgement states that outputs are research-only and not for diagnosis, nor which data/models were validated. The acknowledgementText fields are literally 'dummy' (PlaneCNN.py:51, PlaneCNNTrainer.py:42, SurfacePlaneMapper.py:41).",
+   "suggestion": "Add a research-use-only disclaimer, describe the training data and validation for any published model, and replace the 'dummy' acknowledgement text.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Non-standard extension category",
+   "file": "CMakeLists.txt",
+   "line_start": 8,
+   "line_end": 8,
+   "evidence": "set(EXTENSION_CATEGORY \"SurfaceLearner\")",
+   "explanation": "The catalog entry uses category \"SurfaceLearner\", which is not one of Slicer's standard module categories, so the modules will appear under a new top-level category rather than an existing one. This is descriptive metadata only and does not affect buildability.",
+   "suggestion": "Consider a standard category (e.g. 'Surface Models' or 'Informatics') or confirm the custom category is intentional.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact commit 49ee4e521beec8d74a5d0eed0d62044932ce23b2 could not be resolved against the GitHub repository; I reviewed the file tree and contents provided for this revision only, and the catalog entry pins scm_revision to the moving branch 'main'.",
+  "The automated hint lists large binaries (sphere_f327680_v163842.obj/.vtk/_flat.p, tools/run.sh, Screenshots/SurfaceLearnerWorkflow.png) that do not appear in the file listing of this revision; I could not confirm whether they exist on 'main' or in another revision, so the 'large committed binary' qu",
+  "Binary files (PNG/JPG icons, screenshots, .vtk/.obj meshes, the committed .p pickle) were not opened or inspected for embedded content.",
+  "No build was run and no Slicer instance was available, so I could not verify that the extension configures, installs, or that the modules load; the PythonQt behaviour of connecting a non-existent signal on QPushButton (PlaneCNN.py:127) is inferred, not observed.",
+  "Whether the pip install at import actually succeeds or fails on a stock Slicer (and which torch version it would pull) was not tested.",
+  "The upstream license status of third-party code and weights referenced (MONAI EfficientNet/ResNet ImageNet weights, the SimpleITK/SlicerSimpleFilters-derived Asynchrony class) was not verified beyond noting the in-code attribution comment.",
+  "The contents of SurfacePlaneMapper/testData/*.txt feature files were not read, so I cannot confirm whether they contain any identifying information."
+ ],
+ "questions_for_author": [
+  "Which license governs this extension and the bundled sphere templates/testData? There is currently no LICENSE file.",
+  "Can the import-time pip install be replaced with PyTorchUtils (declared in EXTENSION_DEPENDS) plus an explicit user-confirmed install for the remaining packages?",
+  "Can model loading use torch.load(..., weights_only=True) or a state_dict-based loader instead of full-object unpickling?",
+  "Can the _flat.p cache be stored as .npy in a temp/cache directory instead of a pickle next to the user's template?",
+  "Is the 'SurfaceLearner' category intentional, and should the shipped sphere templates be installed as module resources?"
+ ]
+}

@@ -1,0 +1,129 @@
+{
+ "purpose": "A 3D Slicer scripted module for cardiac quantitative MRI: it fits a Look-Locker signal model to multi-volume (multi-frame) Look-Locker acquisitions to produce Native and post-contrast T1 maps, then combines them with a haematocrit value and blood T1 values to compute an Extracellular Volume (ECV) map, with ROI statistics via Segment Statistics. It targets cardiac radiologists/physicists and researchers doing myocardial tissue characterisation.",
+ "summary": "No security or environment problems: the module is pure local computation (numpy/scipy curve fitting, pydicom tag reading), no network, no pip installs, no subprocess, no file deletion, no obfuscation, and no text aimed at reviewers. Packaging is essentially fine (CMake installs the single .py plus icon/UI; EXTENSION_DEPENDS \"NA\" matches empty build_dependencies), though the committed UI file is the unused template and the test is a stub. License is stated in the README as the Slicer (BSD-style) license, which permits distribution. The main weaknesses are soundness/utility: heavy imports at module import, long fitting loops on the GUI thread with no progress or cancellation, several bare `except:` blocks that silently swallow errors, and no validation of the T1/ECV output. Non-blocking.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read all of T1_ECVMapping.py (1056 lines) and searched for network, subprocess, eval/exec, pickle, base64, file deletion and env/sys.path manipulation: no matches. The only file access is reading DICOM headers via pydicom.dcmread on the node's own storage file (lines 930-939); no data leaves the machine and no reviewer-directed text exists."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip_install, no PyTorch, no package pinning or downgrades anywhere in the source; imports are numpy, scipy, pydicom, vtk/qt/ctk and Slicer modules (lines 1-13), all bundled with Slicer. No global side effects at import beyond those imports."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "T1_ECVMapping/CMakeLists.txt installs the single script plus Resources/Icons and Resources/UI, and the root CMakeLists sets EXTENSION_DEPENDS \"NA\" consistent with the entry's empty build_dependencies. However the committed Resources/UI/T1_ECVMapping.ui is the unmodified ScriptedLoadableModule template (Apply/Thresholding widgets) that the code never uses, and Testing/Python/CMakeLists.txt has its test registration commented out."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "README.md lines 60-62 state 'This Module is in agreement with the [Slicer License]', i.e. the BSD-style Slicer license, which permits redistribution; no bundled third-party code, weights or datasets are committed (only PNG screenshots)."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Heavy imports (numpy, scipy.optimize, pydicom, DataProbeLib, SegmentStatistics) are at module import (lines 7-13); the per-voxel curve_fit loop in T1_ECVMappingLogic.run (lines 1008-1013) runs on the GUI thread with no progress reporting or cancellation; and numerous bare `except:` blocks (lines 320, 349, 472, 990-991, 1002, 1025) silently swallow errors, including fit failures that become NaN voxels."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents the workflow, links a YouTube tutorial and sample data, and cites the Messroghli 2004 method; but the automated test is a stub (lines 1046-1056) and there is no clinical-use disclaimer for a quantitative biomarker tool."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Heavy third-party imports at module import time",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 7,
+   "line_end": 13,
+   "evidence": "import numpy as np\nfrom scipy.optimize import curve_fit\nimport pydicom\nimport slicer\nimport DataProbeLib\nimport SegmentStatistics\nfrom scipy import interpolate",
+   "explanation": "scipy.optimize, pydicom, DataProbeLib and SegmentStatistics are imported when the module is loaded rather than inside the functions that use them. This slows module startup and makes the module fail to load entirely if any of these (e.g. pydicom) is unavailable, instead of failing only when the feature is used. Slicer convention is to keep heavy imports inside functions.",
+   "suggestion": "Move `from scipy.optimize import curve_fit`, `from scipy import interpolate`, `import pydicom`, `import DataProbeLib` and `import SegmentStatistics` into the methods that use them (FitSignal/run, MatchMatrixs, GetDicomFromNode, ColorBarEnabled, statistics.onApplySButton).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Per-voxel curve fitting runs on the GUI thread with no progress or cancellation",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 1008,
+   "line_end": 1013,
+   "evidence": "for k in range(MvImg.shape[0]):\n      mx = np.max(MvImg[k,:,:,:])/10\n      I,J = np.where(MvImg[k,:,:,-1]>mx)\n      for i in range (len(I)):\n          S_ij=MvImg[k,I[i],J[i],:]\n          self.T1_Mapping[k,I[i],J[i]] = self.FitSignal(TT,S_ij,DeltaT,0)",
+   "explanation": "onApplyButton (line 434) calls this loop synchronously from the Qt slot, so Slicer's UI is frozen for the whole fit (the code itself warns 'It could take a few minutes', line 440). There is no progress bar, no way to cancel, and no qSlicerApplication.processEvents, so users may think Slicer has hung and force-quit, losing their scene.",
+   "suggestion": "Run the fitting in a background thread (e.g. a ctk.ctkWorkflow/cli-style worker or slicer.util.createProgressDialog with processEvents) and report progress per slice with a cancel option.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Bare except blocks silently swallow errors, including fit failures",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 982,
+   "line_end": 991,
+   "evidence": "try:\n        [A,B,Ts,c],cov = curve_fit(self.Signal,TT,S_ij,Seed)\n      T1 = self.TsToT1(A,B*np.exp(DeltaT/Ts),Ts)\n    # dT1 = self.SigmaT1(A,B,Ts,DeltaT,cov)\n        if  Min<T1<Max:\n            return T1\n        else:\n           return self.FitSignal(TT,S_ij,DeltaT,k+1) \n    except:\n          return self.FitSignal(TT,S_ij,DeltaT,k+1)",
+   "explanation": "Any exception (bad seed, singular covariance, wrong array length) is caught and retried with the next seed; after the last seed the function returns None, which is written into the T1 map as NaN and later replaced by a neighbour median (FilterNoneValues). The user is never told that fitting failed for a region, so a poor-quality T1/ECV map looks like a valid one. Similar bare excepts at lines 320, 349, 472, 1002 and 1025 hide node-lookup and DICOM-tag failures.",
+   "suggestion": "Catch specific exceptions, count failures, and report the number of unfitted voxels to the user (e.g. via slicer.util.warningDisplay or the status bar) instead of silently substituting values.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "ECV computation divides by user-entered values without validation",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 570,
+   "line_end": 580,
+   "evidence": "Haematocrit = self.SB_Haematocrit.value\n    NT1B = self.SB_NBlodd.value\n    ET1B = self.SB_EBlodd.value\n    Factor = (100-Haematocrit)*(NT1B*ET1B/(NT1B-ET1B))\n    epsilon = 0.1",
+   "explanation": "The spin boxes default to 0 (setRange(0,...) at lines 198-200), so if the user presses 'Create ECV Map' without entering blood T1 values, NT1B-ET1B is 0 and Factor becomes inf/nan; the resulting ECV map is then silently zeroed by the clipping at line 580, producing an all-zero map with no error message. A haematocrit of 100% likewise yields a zero factor.",
+   "suggestion": "Validate that haematocrit is in a plausible range (e.g. 20-60%) and that NT1B != ET1B and both are > 0 before computing, and show an explicit error otherwise.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unused template .ui file is installed as a module resource",
+   "file": "T1_ECVMapping/Resources/UI/T1_ECVMapping.ui",
+   "line_start": 15,
+   "line_end": 25,
+   "evidence": "<widget class=\"QPushButton\" name=\"applyButton\">\n     <property name=\"enabled\">\n      <bool>false</bool>\n     </property>\n     <property name=\"toolTip\">\n      <string>Run the algorithm.</string>",
+   "explanation": "The committed UI file is the untouched ScriptedLoadableModule template (Apply button, Thresholding/Advanced collapsible buttons, parameter node selector) and is registered in T1_ECVMapping/CMakeLists.txt lines 9-12, but the widget builds its whole interface in code (setup(), lines 70-128) and never loads this .ui. It is dead weight that misleads anyone reading the module and could confuse future maintenance.",
+   "suggestion": "Either remove the .ui from MODULE_PYTHON_RESOURCES and delete the file, or actually build the panel from it.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Automated test is a stub that always passes",
+   "file": "T1_ECVMapping/T1_ECVMapping.py",
+   "line_start": 1046,
+   "line_end": 1056,
+   "evidence": "def runTest(self):\n    \"\"\"Currently no testing functionality.\n    \"\"\"\n    self.setUp()\n    self.test_SegmentEditor1()",
+   "explanation": "The registered unittest (T1_ECVMapping/CMakeLists.txt line 27) only displays 'Test passed!' and exercises no code, so the extension's CI gives no signal about whether the T1 fitting or ECV math still works. T1_ECVMapping/Testing/Python/CMakeLists.txt also has its test registration commented out.",
+   "suggestion": "Add a test that loads a small synthetic multi-volume with known T1 and checks the recovered T1 within tolerance, plus an ECV check with known inputs.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer for a quantitative biomarker tool",
+   "file": "README.md",
+   "line_start": 60,
+   "line_end": 62,
+   "evidence": "# License\n\nThis Module is in agreement with the [Slicer License](https://github.com/Slicer/Slicer/blob/master/License.txt)",
+   "explanation": "T1 and ECV values are used clinically for myocardial tissue characterisation, but the README contains no statement that the module is for research use and not a validated medical device, and no reference validation of the produced values against a reference standard.",
+   "suggestion": "Add a short research-use-only disclaimer and, if available, a validation note (phantom or comparison study) for the T1/ECV values.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins scm_revision \"master\" (a moving branch), so the code reviewed here is the snapshot provided at commit bb4113152caf953ef18ef0ce31ae38dc0cdff2f1; I could not verify that this commit is the current tip of master or that it exists in the remote repositor",
+  "No LICENSE file is present in the repository tree; the license is asserted only in README.md line 62, so I could not verify the full license text shipped with the extension.",
+  "The sample data archive (Sample1.zip) and the YouTube tutorial linked from README.md were not inspected.",
+  "I could not run the module or its tests, so runtime behaviour (fitting accuracy, ECV values, UI layout) is assessed by reading code only.",
+  "The binary PNG assets (icon and screenshots) were not inspected beyond their presence and size."
+ ],
+ "questions_for_author": [
+  "The catalog entry uses scm_revision \"master\" rather than a fixed commit; would you pin a tag or commit so that the reviewed code is what users get?",
+  "Could you add a LICENSE file to the repository root so the distribution terms are unambiguous, rather than only a README sentence?",
+  "Should the unused Resources/UI/T1_ECVMapping.ui template be removed, or is the panel intended to be built from it?"
+ ]
+}

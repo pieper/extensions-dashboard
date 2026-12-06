@@ -1,0 +1,193 @@
+{
+ "purpose": "SlicerNetstim is a collection of deep-brain-stimulation modules for 3D Slicer: Lead-OR (intra-operative micro-electrode/IGTLink monitoring), StereotacticPlan (trajectory planning plus Brainlab/ROSA report import), WarpDrive (manual correction of non-linear normalization fields, with Lead-DBS integration), ImportAtlas/ImportACPCAutodetect (Lead-DBS atlas and ACPC import), CurveToBundle, and two C++ CLI modules (FiducialRegistrationVariableRBF, CompositeToGridTransform). It targets DBS clinicians and researchers using Slicer together with Lead-DBS.",
+ "summary": "Well-structured, BSD-3-Clause extension with real documentation, sample data and published validation. Main problems are environmental and code-generation related: runtime `pip_install` of `fury`/`dipy` (fury depends on PyPI `vtk`) and an exact `pdfplumber==0.10.3` pin, plus a Lead-DBS helper that builds Python source by string concatenation from user paths and runs it via `exec`/a second Slicer instance, with `shutil.rmtree` on a user-directory path. The catalog's `build_dependencies` (SlicerRT, MarkupsToModel) do not match `EXTENSION_DEPENDS \"\"`. Tests are mostly stubs. No data exfiltration, telemetry or reviewer-directed text found.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Read LeadOR/LeadOR.py, WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py, CurveToBundle/CurveToBundle.py, ImportACPCAutodetect/ImportACPCAutodetect.py. No telemetry, uploads, credentials or obfuscation found; sample data is downloaded only on user request. Concerns are self-generated code executed via exec/subprocess with unescaped user paths, an rmtree on a user-directory path, and a test that quits a local Open-Ephys instance."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Runtime slicer.util.pip_install calls in CurveToBundle.py:788-789 (fury, dipy), Import_From_Brainlab.py:133 (pdfplumber==0.10.3), LeadORLib/util.py:47,84 (pandas), ImportACPCAutodetect.py:96 and ImportAtlas.py:379 (h5py). fury pulls PyPI vtk into Slicer's environment; the exact pdfplumber pin can pull Pillow/pdfminer.six that shadow bundled packages. Installs happen without user confirmation."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs every Python file the modules import (checked LeadOR, WarpDrive, StereotacticPlan, CurveToBundle, ImportAtlas, ImportACPCAutodetect CMakeLists against the file tree). But CMakeLists.txt:13 declares EXTENSION_DEPENDS \"\" while the catalog entry lists build_dependencies SlicerRT and MarkupsToModel, and ~8 MB of screenshots are committed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 3-Clause (Netstim Berlin, 2021), permitting redistribution; runtime-installed packages (pandas, h5py, dipy, fury, pdfplumber) are permissively licensed. Provenance/licence of the bundled sample-data scenes hosted on GitHub releases is not stated in the repo."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Modules follow ScriptedLoadableModule structure with parameter nodes, observers removed in cleanup/exit, and heavy imports inside functions. Weaknesses: tests are stubs that only call delayDisplay, hardcoded personal paths in tests, bare excepts, and WarpDrive's initializeCustomUI globally hides menu bars/toolbars and renames the main window."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents each module, links per-module pages, provides Sample Data scenes and cites two peer-reviewed papers (MedIA 2024, eLife 2022); README.md:1 carries an explicit no-regulatory-approval disclaimer. ImportAtlas requires an external Lead-DBS installation, which is documented."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Lead-DBS helper builds Python source by string concatenation from user paths and executes it (exec / second Slicer instance)",
+   "file": "WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py",
+   "line_start": 43,
+   "line_end": 106,
+   "evidence": "exec(python_commands)",
+   "explanation": "applyChanges() assembles a Python program in `python_commands` (lines 43-60) by concatenating `subName` (a directory name taken from the user's Lead-DBS subject path) into a single-quoted string literal and `tmpScenePath` into `r'...'` literals (lines 54, 59, 78-83). It then either exec()s that string in Slicer's own interpreter (line 106) or writes it to tmpScript.py and launches a second Slicer with --python-script (lines 93-103). A subject folder containing an apostrophe or backslash (e.g. \"O'Brien\") breaks the generated script: the external instance fails after the forward warp has already been written to the user's Lead-DBS normalization file, leaving forward/inverse transforms inconsistent. A crafted folder name would be executed as Python in the user's session. The code is self-generated, so this is not remote injection, but it is fragile code generation with a concrete corruption path.",
+   "suggestion": "Pass values as arguments/environment or a JSON file instead of interpolating them into source; use repr()/json.dumps for any embedded literal; validate the generated script before launching and only overwrite the Lead-DBS transform files after both directions succeed.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "shutil.rmtree on a path inside the user's subject directory",
+   "file": "WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py",
+   "line_start": 59,
+   "line_end": 66,
+   "evidence": "shutil.rmtree(r\\''+tmpScenePath+'\\') if os.path.isdir(r\\''+tmpScenePath+'\\') else None",
+   "explanation": "tmpScenePath is os.path.join(subjectWarpDrivePath, 'tmpScene') (line 42) and is unconditionally removed recursively both before use (lines 64-66) and from the generated script (line 59). If a user already has a folder named 'tmpScene' in that subject directory, its contents are deleted without confirmation.",
+   "suggestion": "Use a uniquely named temporary directory (tempfile.mkdtemp) and remove only that, or ask before deleting an existing directory.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Module test sends HTTP commands to localhost:37497 that quit a running Open-Ephys instance",
+   "file": "LeadOR/LeadOR.py",
+   "line_start": 669,
+   "line_end": 686,
+   "evidence": "requests.put(url + \"window\", json={\"command\" : \"quit\"})",
+   "explanation": "LeadORTest.setUp() probes 127.0.0.1:37497 and, if something listens there, PUTs status/processor commands and a quit command. LeadOR/CMakeLists.txt:33 registers this test with slicer_add_python_unittest, so running the module's tests (locally or in CI on a machine with Open-Ephys running) terminates the user's Open-Ephys session and its acquisition state. Only localhost is contacted, so no data leaves the machine.",
+   "suggestion": "Move the Open-Ephys interaction out of setUp into the already-disabled test_LeadORWithOpenEphys, or gate it behind an explicit opt-in environment variable.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Runtime pip_install of fury/dipy can install a second VTK into Slicer's Python environment",
+   "file": "CurveToBundle/CurveToBundle.py",
+   "line_start": 784,
+   "line_end": 792,
+   "evidence": "slicer.util.pip_install('fury')\n              slicer.util.pip_install('dipy')",
+   "explanation": "saveBundleAsTrk() installs fury and dipy into Slicer's shared Python environment on first use, without asking the user. fury declares a dependency on the PyPI `vtk` package, so pip can install a standalone VTK wheel next to Slicer's bundled VTK bindings, which is the pattern the review policy calls out (packages that bring their own VTK) and can break Slicer and other extensions for users who never open this module. dipy additionally pulls nibabel/h5py and may upgrade numpy/scipy. (Dependency metadata is from knowledge of those packages, not verified in this repository.)",
+   "suggestion": "Do not pip-install fury/dipy; implement the .trk writer with VTK/numpy, or ship it as a separate optional module with an explicit user-confirmed install that pins nothing Slicer bundles and never installs PyPI vtk.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Exact pin pdfplumber==0.10.3 installed at runtime without confirmation",
+   "file": "StereotacticPlan/StereotacticPlanLib/ImportFrom/Import_From_Brainlab.py",
+   "line_start": 129,
+   "line_end": 134,
+   "evidence": "slicer.util.pip_install('pdfplumber==0.10.3')",
+   "explanation": "Constructing StereotaxyReport installs an exactly pinned pdfplumber into Slicer's shared environment. pdfplumber depends on pdfminer.six, Pillow and pypdfium2; pip may install or shadow Pillow in Slicer's environment, and the exact pin prevents future compatibility fixes. The install happens silently the first time a Brainlab PDF is imported.",
+   "suggestion": "Ask the user before installing, avoid the exact pin, and prefer a dependency set that cannot shadow Slicer-bundled packages.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Silent pip_install of pandas and h5py in several modules",
+   "file": "LeadOR/LeadORLib/util.py",
+   "line_start": 44,
+   "line_end": 48,
+   "evidence": "slicer.util.pip_install('pandas')",
+   "explanation": "pandas is installed on demand in LeadORLib/util.py:47 and :84, and h5py in ImportACPCAutodetect/ImportACPCAutodetect.py:96 and ImportAtlas/ImportAtlas.py:379, all inside bare `except:` blocks with no user prompt. These are small installs and pandas/h5py are commonly present, but the pattern installs into the shared environment silently and can pull numpy/scipy versions that differ from Slicer's.",
+   "suggestion": "Prompt the user (or use slicer.util.pip_install only after a confirmation dialog) and catch ImportError rather than bare except.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "EXTENSION_DEPENDS is empty while the catalog entry declares build_dependencies SlicerRT and MarkupsToModel",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "set(EXTENSION_DEPENDS \"\") # Specified as a list or \"NA\" if no dependencies",
+   "explanation": "The catalog entry lists build_dependencies [\"SlicerRT\", \"MarkupsToModel\"] but the extension's CMakeLists declares no dependencies, so the two disagree. In the code I inspected I found no use of SlicerRT or MarkupsToModel (WarpDrive uses the in-extension FiducialRegistrationVariableRBF CLI and slicer.modules.antsregistrationcli; LeadOR optionally uses OpenIGTLinkIF/SlicerIGT/SlicerDMRI). Either the entry is stale or a real dependency is undeclared; both make the build configuration inconsistent with the index.",
+   "suggestion": "Reconcile the two: set EXTENSION_DEPENDS to the dependencies actually needed (and keep the catalog build_dependencies in sync), or drop SlicerRT/MarkupsToModel from the entry if unused.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Several megabytes of screenshots committed to the repository",
+   "file": "README.md",
+   "line_start": 36,
+   "line_end": 36,
+   "evidence": "![](LeadOR/Screenshots/Lead-OR_Scene.png?raw=true)",
+   "explanation": "LeadOR/Screenshots and WarpDrive/Screenshots contain ~8 MB of PNGs (Lead-OR_Scene.png 1.9 MB, WarpDrive WD_aux_*.png ~1.5 MB each). They are documentation assets, not build inputs, but they bloat every clone and the extension package.",
+   "suggestion": "Downscale the screenshots or host them outside the source tree.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Tests are stubs and contain hardcoded personal paths",
+   "file": "LeadOR/LeadOR.py",
+   "line_start": 792,
+   "line_end": 798,
+   "evidence": "test_dir = \"C:\\\\Users\\\\simon\\\\Desktop\\\\143UA53-test\"",
+   "explanation": "Most module tests only call delayDisplay (e.g. CurveToBundle.py:851-853, ImportACPCAutodetect.py:180-182), so slicer_add_python_unittest registers tests that assert nothing. WarpDrive.py:792-804 and LeadOR.py:792-816 embed the author's local paths and a hardcoded subject JSON, so the tests cannot exercise real behaviour on other machines.",
+   "suggestion": "Add at least one assertion-based test per module using generated synthetic data, and remove machine-specific paths.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "WarpDrive globally reconfigures the Slicer UI when a Lead-DBS subject is loaded",
+   "file": "WarpDrive/WarpDrive.py",
+   "line_start": 163,
+   "line_end": 199,
+   "evidence": "slicer.util.setMenuBarsVisible(False)",
+   "explanation": "initializeCustomUI() is triggered from updateGUIFromParameterNode whenever the parameter node has a non-empty 'LeadSubjects' value; it hides menu bars, toolbars and the Python console, renames the main window to 'Warp Drive' and maximizes it, and removes layout actions. These changes persist for the whole session and are not restored on exit/cleanup, which surprises users who then cannot reach the menu bar.",
+   "suggestion": "Restore the previous UI state in cleanup()/exit(), or scope the custom UI to a dedicated layout instead of mutating global window state.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "eval() used to look up column indices",
+   "file": "WarpDrive/WarpDriveLib/Widgets/Tables.py",
+   "line_start": 124,
+   "line_end": 125,
+   "evidence": "self.view.setColumnHidden(eval('self.view.model().'+key), True)",
+   "explanation": "eval is applied to a fixed literal list of keys ('idColumn', 'transformColumn', 'descriptionColumn'), so no user input reaches it; it is a style/robustness issue rather than an injection risk.",
+   "suggestion": "Use getattr(self.view.model(), key) instead of eval.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Sample-data scenes are downloaded from GitHub releases with unstated provenance",
+   "file": "LeadOR/LeadOR.py",
+   "line_start": 52,
+   "line_end": 60,
+   "evidence": "uris=\"https://github.com/netstim/SlicerNetstim/releases/download/SampleData/Lead-OR_STN.mrb\",",
+   "explanation": "LeadOR and WarpDrive register Sample Data entries that download .mrb scenes from the project's GitHub releases (LeadOR.py:56, WarpDrive.py:52). The repository does not state the licence of the atlas/model content bundled in those scenes, so redistribution terms for that material cannot be verified from the source tree.",
+   "suggestion": "Document the origin and licence of the content inside the sample scenes (e.g. in README or a data README).",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "C++ CLI sources not read: CompositeToGridTransform/CompositeToGridTransform.cxx, FiducialRegistrationVariableRBF/FiducialRegistrationVariableRBF.cxx and their .xml parameter files",
+  "UI files not read: LeadOR/Resources/UI/LeadOR.ui, WarpDrive/Resources/UI/WarpDrive.ui, StereotacticPlan/Resources/UI/StereotacticPlan.ui, NetstimPreferences/Resources/UI/NetstimPreferences.ui",
+  "Large Python files only partially read: ImportAtlas/ImportAtlas.py, StereotacticPlan/StereotacticPlan.py, CurveToBundle/CurveToBundle.py, LeadOR/LeadORLib/util.py (lines 121+), LeadOR/LeadORLib/Widgets/tables.py, WarpDriveLib Effects/Tools/Widgets modules",
+  "Whether SlicerRT and MarkupsToModel are actually used anywhere in the extension (only searched for pip/network/exec patterns)",
+  "Whether slicer.modules.antsregistrationcli is provided by Slicer core or by an extension (WarpDrive.py:656)",
+  "Contents and licences of the downloaded sample-data .mrb scenes",
+  "The exact commit 4e3d55a8ce9eb999e991792269cec85e82b3ee4d: the catalog entry selects branch 'master', so the reviewed snapshot may not equal that commit",
+  "Build/CI results and whether the extension compiles on all platforms"
+ ],
+ "questions_for_author": [
+  "Are SlicerRT and MarkupsToModel still required? The catalog entry lists them as build_dependencies but CMakeLists.txt sets EXTENSION_DEPENDS to \"\".",
+  "Can the fury/dipy install in CurveToBundle be replaced so that no PyPI vtk is pulled into Slicer's environment?",
+  "Can LeadDBSCall.applyChanges avoid generating and exec'ing Python source from user paths (e.g. pass values as arguments or a JSON file)?",
+  "What is the licence/provenance of the atlas content inside the Lead-OR_STN.mrb and WarpDrive_STN.mrb sample scenes?"
+ ]
+}

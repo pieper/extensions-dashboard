@@ -1,0 +1,215 @@
+{
+ "purpose": "TITAN is a 3D Slicer scripted module for pre-processing and analysis of Hyperion imaging mass cytometry (IMC) data: loading per-ROI TIFF channel stacks, multi-channel overlay visualisation, nucleus/cell/cytoplasm mask segmentation, and downstream analysis (histograms, heatmaps, scatter plots with gating, t-SNE/PCA, k-means/hierarchical clustering). It targets IMC researchers rather than routine clinical users.",
+ "summary": "No malicious behaviour, network access or data exfiltration found; the code is a single 2966-line scripted module plus Apache-2.0 LICENSE. Main problems are environmental and robustness: matplotlib/PIL/scikit-image are pip-installed at module import (i.e. at Slicer startup, for users who never open TITAN), matplotlib's backend is switched globally, and several runtime pip_install calls use wrong package names (\"PIL\", \"sklearn\"). Results are written with fixed filenames into the user's default scene folder, overwriting silently, and the \"open folder\" helper passes a literal string to subprocess. ~28 MB of third-party TIFF sample/validation data is committed with no stated licence. Documentation is good. 🔴 Do not merge yet.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched the whole module for network, subprocess, eval/exec, pickle and file-write calls: no network access, no telemetry, no deserialisation of untrusted data, and subprocess calls use literal strings (no injection). The only safety-relevant behaviour is writing result files with fixed names into slicer.app.defaultScenePath (lines 1857-1859, 2402-2405, 2954), which can silently overwrite an existing user file."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Lines 14-36 run slicer.util.pip_install for matplotlib, PIL and scikit-image at module import, which happens when Slicer loads scripted modules at startup, i.e. for users who never open TITAN; line 38 calls matplotlib.use(\"Agg\") process-wide. Further pip_install calls at lines 1830, 2211, 2385, 2561, 2695, 2719, 2837, 2888 install packages on demand without asking, and 'PIL'/'sklearn' are not valid installable names."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "HypModuleCode/CMakeLists.txt installs HypModuleCode.py plus Resources/Icons/HypModuleCode.png and Resources/UI/HypModuleCode.ui, so the module loads; but the code loads 'Resources/Icons/logo v2.PNG' (line 86) which is not in MODULE_PYTHON_RESOURCES, and ~28 MB of TIFF data is committed to the source repo. EXTENSION_DEPENDS \"NA\" matches build_dependencies []."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "LICENSE is the full Apache License 2.0, which permits distribution of the code. However the repository bundles third-party IMC TIFF images (Sample Data/ and Segmentation Validation Data/Lung Injury Data, including COVID patient samples) and neither README nor any other file states their provenance or licence terms."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read the widget and logic classes: heavy segmentation, t-SNE/PCA, clustering and raw-data extraction run synchronously on the GUI thread with no progress reporting, most operations have no error handling, module-level globals (globalCellMask, selectedRoi, ...) hold state, the plot 'dataSelected' signal is reconnected on every plot creation without disconnecting (lines 703-706), and line 8 imports the unstable private API pip._internal.main."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md gives a step-by-step tutorial with worked examples for every feature and ships sample data; the method is published (Cytometry Part A 2022, cited at README lines 5-9). No automated tests exist (Testing/Python/CMakeLists.txt line 2 is commented out) and there is no research-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Third-party packages pip-installed at module import (Slicer startup) without user consent",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 14,
+   "line_end": 36,
+   "evidence": "try:\n    import matplotlib\nexcept ModuleNotFoundError:\n    import pip\n\n    slicer.util.pip_install(\"matplotlib\")",
+   "explanation": "Slicer imports every installed scripted module's .py file at startup to register it, so these three try/except blocks (matplotlib, PIL, scikit-image) execute for every user who has TITAN installed, even if they never open the module. pip_install writes into Slicer's shared Python environment; matplotlib and scikit-image declare numpy/scipy requirements, so pip may upgrade or replace packages Slicer bundles, which can break Slicer and other extensions. The policy explicitly lists package installation at module import or Slicer startup as a request-changes item.",
+   "suggestion": "Move all imports and any installation into the widget/logic methods that need them, and ask the user before installing (e.g. a confirmation dialog or documented manual install). Prefer packages already bundled with Slicer.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "matplotlib backend forced to Agg process-wide at import",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 38,
+   "line_end": 40,
+   "evidence": "matplotlib.use(\"Agg\")\nimport matplotlib.pyplot as plt\nfrom pylab import savefig",
+   "explanation": "matplotlib.use(\"Agg\") at module import changes the backend for the whole Slicer process, affecting any other extension or Slicer code that uses matplotlib interactively. It is also a global side effect that happens for users who never open TITAN.",
+   "suggestion": "Use the Agg backend only locally (e.g. matplotlib.use('Agg', force=True) inside the plotting function, or save figures via a FigureCanvasAgg) instead of at import time.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "pip_install called with invalid package names ('PIL', 'sklearn')",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 27,
+   "line_end": 27,
+   "evidence": "    slicer.util.pip_install(\"PIL\")",
+   "explanation": "There is no installable distribution named 'PIL' (the package is Pillow), so the fallback path raises an error instead of providing the module. The same pattern appears at lines 2561 and 2837 with 'sklearn', which on PyPI is a deprecated stub that errors out; the real package is scikit-learn. Users hitting these fallbacks get a failed install rather than a working feature.",
+   "suggestion": "Use 'Pillow' and 'scikit-learn', and only after explicit user confirmation.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Unused import of unstable private pip API at module top level",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 7,
+   "line_end": 8,
+   "evidence": "import pip\nfrom pip._internal import main",
+   "explanation": "pip._internal.main is a private API that was moved/removed in newer pip releases (pip._internal.cli.main). If the pip bundled with the user's Slicer does not expose it, this import raises ImportError and the entire TITAN module fails to load. The imported name is never used anywhere in the file, so the risk buys nothing.",
+   "suggestion": "Delete both lines; use slicer.util.pip_install if installation is really needed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Result files written with fixed names into the default scene folder, silently overwriting",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 1857,
+   "line_end": 1859,
+   "evidence": "defaultPath = slicer.app.defaultScenePath\npathName = defaultPath + '/' + \"densityScatter.jpg\"\nsavefig(pathName)",
+   "explanation": "Figures and tables are saved to slicer.app.defaultScenePath with hard-coded names ('densityScatter.jpg', 'heatmap on channel.png' at line 2954, 'rawData_<roi>.csv' at line 2402) with no existence check or confirmation, so a pre-existing file of the same name in the user's chosen results folder is overwritten without warning. If the user has not configured a default scene path, defaultScenePath is empty and the path becomes '/densityScatter.jpg', which fails with an uncaught exception.",
+   "suggestion": "Write to a user-selected or temporary directory, check for existing files before overwriting, and report a clear error when no output directory is configured.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "'Open file location' helper passes a literal string to subprocess and fails on Windows/Linux",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 1191,
+   "line_end": 1195,
+   "evidence": "import subprocess\ntry:\n    subprocess.Popen('explorer defaultPath')\nexcept:\n    subprocess.Popen([\"open\", defaultPath])",
+   "explanation": "The string 'explorer defaultPath' is passed literally instead of the variable defaultPath, so on Windows Popen tries to execute a program with that name and raises FileNotFoundError; the bare except then runs ['open', defaultPath], which does not exist on Windows or Linux, raising an uncaught exception after the file was already saved. The same pattern repeats at lines 1949-1953, 2408-2413, 2791-2795 and 2962-2966.",
+   "suggestion": "Use qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(defaultPath)) and drop the bare except.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long-running segmentation and analysis run on the GUI thread without progress",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 380,
+   "line_end": 384,
+   "evidence": "logic = HypModuleLogic()\nnucleiMin = self.ui.nucleiMin.value\nnucleiMax = self.ui.nucleiMax.value\ncellDim = self.ui.cellDimInput.value\nnCells = logic.crtMasksRun(nucleiMin, nucleiMax, cellDim)",
+   "explanation": "Mask creation, t-SNE/PCA, clustering and raw-data extraction (README lines 190: 'can take significant amount of time to run') are invoked directly from button handlers, so Slicer's UI freezes with no progress bar or cancel option for the whole computation. Most of these calls also have no try/except, so any failure surfaces as an unhandled traceback rather than a message to the user.",
+   "suggestion": "Run the heavy work in a slicer.util.ProgressDialog / background thread (or at least wrap in slicer.util.WaitCursor and try/except with slicer.util.errorDisplay).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Plot 'dataSelected' signal reconnected on every plot creation without disconnecting",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 703,
+   "line_end": 706,
+   "evidence": "layoutManager = slicer.app.layoutManager()\nplotWidget = layoutManager.plotWidget(0)\nplotView = plotWidget.plotView()\nplotView.connect(\"dataSelected(vtkStringArray*, vtkCollection*)\", self.onDataSelected)",
+   "explanation": "Each call to onCreatePlot/onCreateTsne/onCreatePCA adds another connection of the same slot to the same plot view (also at line 464). Qt does not deduplicate connections, so after creating several plots one gating selection fires onDataSelected multiple times, producing duplicated/incorrect gating updates. No observer or connection is ever removed on widget cleanup.",
+   "suggestion": "Connect once in setup() (or disconnect before reconnecting) and disconnect in the widget's cleanup/destructor.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Module icon file referenced by the code is not installed by CMake",
+   "file": "HypModuleCode/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 12,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png\n  Resources/UI/${MODULE_NAME}.ui\n  )",
+   "explanation": "HypModuleCode.py line 86 looks for 'Resources/Icons/logo v2.PNG', but only Resources/Icons/HypModuleCode.png is installed, so the icon lookup silently fails (guarded by os.path.isfile) and the module shows the default icon in the module selector.",
+   "suggestion": "Either install 'logo v2.PNG' in MODULE_PYTHON_RESOURCES or point the code at the installed icon name.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "~28 MB of TIFF sample and validation data committed to the source repository",
+   "file": "README.md",
+   "line_start": 39,
+   "line_end": 39,
+   "evidence": "1. Download \"BaselTMA_SP41_15.475kx12.665ky_10000x8500_5_20170905_90_88_X11Y5_242_a0_v2\" folder in Sample Data and load into TITAN (refer to \"Loading Data\" section).",
+   "explanation": "The repository commits 9 TIFFs under Sample Data/ (~1.3 MB each) and 12 TIFFs under Segmentation Validation Data/Lung Injury Data/DNA + CP Masks/ (~1.2-1.6 MB each), roughly 28 MB of binary data that is not needed to build or run the extension and inflates every clone and extension package.",
+   "suggestion": "Move sample/validation data to a download-on-demand location (e.g. Slicer Sample Data or a release asset) and document the download in the README.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "Bundled sample and validation TIFF data have no stated provenance or licence",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 9,
+   "evidence": "If using TITAN, please use the following citation:\n\nhttps://onlinelibrary.wiley.com/doi/10.1002/cyto.a.24535\n\nThirumal, S., Jamzad, A., Cotechini, T., et al. TITAN: An End-to-End Data Analysis Environment for the Hyperion™ Imaging System. <i>Cytometry Part A</i>, (2022) 1-11.",
+   "explanation": "The Apache-2.0 LICENSE covers the code, but the repository also distributes third-party imaging data (a Basel TMA ROI and 'Lung Injury Data' including COVID-19 patient samples) with no licence, attribution or source statement anywhere in README, LICENSE or the data folders. Redistribution permission for that material is therefore unverified, which is a distribution-permission gap under the admission requirements.",
+   "suggestion": "State the source and licence/terms of each bundled dataset (or remove the data from the repository and link to the original source), and add the corresponding attribution to the README.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "No automated tests despite unittest registration",
+   "file": "HypModuleCode/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The only test registration is commented out and HypModuleCode.py contains no ScriptedLoadableModuleTest subclass, while HypModuleCode/CMakeLists.txt line 27 still calls slicer_add_python_unittest on the module script. There is therefore no regression coverage for the segmentation or analysis pipeline.",
+   "suggestion": "Add a minimal test that loads the bundled sample ROI, creates masks and checks the cell count, and register it in Testing/Python/CMakeLists.txt.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Hard-coded Windows path separator in generated file name",
+   "file": "HypModuleCode/HypModuleCode.py",
+   "line_start": 46,
+   "line_end": 46,
+   "evidence": "nodeName = '\\\\result_{}.png'.format(int(time.time()))",
+   "explanation": "The leading backslash is a Windows separator baked into a file name; on Linux/macOS the saved screenshot is named literally '\\result_<timestamp>.png' in the results folder, which is confusing and may fail on some filesystems.",
+   "suggestion": "Use os.path.join(defaultPath, 'result_{}.png'.format(...)) and drop the embedded separator.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Extension icon URL points to a different repository than scm_url",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "set(EXTENSION_ICONURL \"https://raw.githubusercontent.com/sindhurathiru/SlicerTITAN/master/HypModuleCode/Resources/Icons/logo%20v2.PNG\")",
+   "explanation": "The icon is fetched from sindhurathiru/SlicerTITAN rather than the catalogued SlicerMicro/Slicer-TITAN repository, so the icon breaks if that personal repository is renamed or removed. Cosmetic only.",
+   "suggestion": "Point EXTENSION_ICONURL at the SlicerMicro/Slicer-TITAN repository.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Binary TIFF contents (Sample Data/ and Segmentation Validation Data/) could not be read, so I could not confirm whether they contain patient identifiers or embedded metadata.",
+  "HypModuleCode/Resources/UI/*.ui and Resources/Icons/* were not read; widget wiring was inferred from the Python code only.",
+  "I could not verify which pip version ships with the user's Slicer, so the impact of 'from pip._internal import main' (line 8) is inferred, not confirmed.",
+  "I did not verify that the catalogued commit 629b4bb683043c771910e6ec668e8ce55afd5a60 exists or that the extension builds in CI; the catalog entry uses scm_revision 'master', so the reviewed code is the snapshot provided.",
+  "No licence or provenance statement for the bundled imaging data was found in the repository, but I could not check external sources (e.g. the original dataset publication) to determine whether redistribution is permitted.",
+  "The .gitignore, .gitattributes and the remaining ~1000 lines of HypModuleCode.py (lines 560-700, 800-1130, 1260-1780, 1900-2360, 2450-2966) were only searched, not read line by line."
+ ],
+ "questions_for_author": [
+  "Can the import-time pip_install calls (matplotlib, PIL, scikit-image) be removed or moved behind an explicit user confirmation, so that installing TITAN does not modify Slicer's Python environment at startup?",
+  "What is the source and licence of the TIFF data committed under 'Sample Data/' and 'Segmentation Validation Data/Lung Injury Data/'? Can you state it in the README or move the data out of the repository?",
+  "Why are 'PIL' and 'sklearn' used as pip package names, given that the installable distributions are Pillow and scikit-learn?",
+  "Is 'from pip._internal import main' (line 8) needed at all, and does the module still import with the pip version bundled in current Slicer releases?"
+ ]
+}

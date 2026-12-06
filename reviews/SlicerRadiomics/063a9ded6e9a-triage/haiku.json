@@ -1,0 +1,150 @@
+{
+ "purpose": "SlicerRadiomics is a Slicer scripted module (plus a command-line wrapper) that exposes the pyradiomics feature-extraction library to Slicer users, installed through the Extensions Manager. It builds pyradiomics from a pinned commit in a SuperBuild and runs extraction on image and label/segmentation nodes.",
+ "summary": "The extension is a fairly standard wrapper: pyradiomics is pinned to a commit (146e3bd) in SuperBuild/External_python-pyradiomics.cmake, the CLI is a thin pyradiomics entry point, and no network telemetry or obfuscation was seen. The main concerns are runtime pip installs in the widget constructor without user confirmation, a branch-based scm_revision (\"master\") that is not reproducible, and some soundness issues (observer removed from the wrong object, fixed-name temp file). The license (BSD-3 in LICENSE.txt) is acceptable. I did not verify the pinned pyradiomics commit or its transitive dependencies. Overall: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "unknown",
+   "rationale": ""
+  },
+  "environment": {
+   "rating": "unknown",
+   "rationale": ""
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": ""
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": ""
+  },
+  "soundness": {
+   "rating": "unknown",
+   "rationale": ""
+  },
+  "utility": {
+   "rating": "unknown",
+   "rationale": ""
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Runtime pip installation of packages in widget constructor without user confirmation",
+   "file": "SlicerRadiomics/SlicerRadiomics.py",
+   "line_start": 55,
+   "line_end": 65,
+   "evidence": "try:\n        import dateutil\n      except ModuleNotFoundError as e:\n        slicer.util.pip_install('python-dateutil')",
+   "explanation": "SlicerRadiomicsWidget.__init__ silently pip-installs python-dateutil and pywavelets (unpinned) into Slicer's shared Python environment whenever they are missing, with no user prompt. This happens when the module is first opened and affects the shared environment for all modules and extensions. Per the review policy, package installation without user confirmation should be requested to change.",
+   "suggestion": "Declare these dependencies in the extension build (e.g. via pyradiomics/PyPI installation into the extension's python-packages directory) or ask the user for confirmation before calling pip_install; pin versions compatible with Slicer's bundled packages; move the import checks out of __init__ into setup() with an error shown to the user instead of a print to stdout.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Missing dependency failure is only printed, not surfaced",
+   "file": "SlicerRadiomics/SlicerRadiomics.py",
+   "line_start": 67,
+   "line_end": 70,
+   "evidence": "try:\n        from radiomics import getFeatureClasses\n      except ModuleNotFoundError as e:\n        print(\"FATAL ERROR: Failed to load radiomics module!\")",
+   "explanation": "If pyradiomics fails to import, the widget continues and later fails at line 215 (from radiomics import getFeatureClasses) with an unhandled exception, while the user sees only a console print. Errors are not reported in the GUI.",
+   "suggestion": "Report the error via slicer.util.errorDisplay or a logger, and disable the module UI when pyradiomics is unavailable.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Source pinned to branch reference 'master' in catalog entry",
+   "file": "SlicerRadiomics/../SlicerRadiomics.py",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "The catalog entry tracks the moving master branch of the extension source, so the code users receive is not the code reviewed (commit 063a9ded...). Per policy branch references are not by themselves security findings, but the reviewed revision cannot be fixed from the entry. Note the file path in this finding is the catalog entry, not the module script.",
+   "suggestion": "Pin scm_revision to a reviewed commit or release tag for admission, and update it on each reviewed change.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Observer is added to the CLI node but removed from the scene",
+   "file": "SlicerRadiomics/SlicerRadiomics.py",
+   "line_start": 591,
+   "line_end": 630,
+   "evidence": "self._onStatusObserverTag = self.cliNode.AddObserver('ModifiedEvent', self._onStatus)",
+   "explanation": "The observer is registered on self.cliNode, but _onFinished removes it with slicer.mrmlScene.RemoveObserver(self._onStatusObserverTag). Removing an observer tag from a different object is wrong and leaves the CLI node observer attached; also cliNode is set to None before the observer is removed on the right object. Stale callbacks may fire on a later run. cleanup() (line 339-340) does nothing.",
+   "suggestion": "Store the node that owns the observer and call node.RemoveObserver(tag) before setting cliNode=None; implement cleanup() to remove any remaining observers.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Fixed-name temporary parameter file can collide and is deleted after use",
+   "file": "SlicerRadiomics/SlicerRadiomics.py",
+   "line_start": 763,
+   "line_end": 768,
+   "evidence": "parameterFile = os.path.join(tempDir, 'RadiomicsLogicParams.json')\n      self._delete_parameterFile = True  # Delete this file once we're done",
+   "explanation": "A fixed filename in the shared Slicer temporary directory is overwritten and later deleted with os.remove. Two Slicer instances or another process using the same name can have files overwritten or removed. Impact is limited to temp files, but it is a path-based write/delete of a predictable name.",
+   "suggestion": "Use tempfile.mkstemp / a unique name, and only delete files this process created.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Segmentation label-map nodes leak on error and generator cleanup depends on full consumption",
+   "file": "SlicerRadiomics/SlicerRadiomics.py",
+   "line_start": 538,
+   "line_end": 558,
+   "evidence": "segmentLabelmapNode = slicer.vtkMRMLLabelMapVolumeNode()\n      slicer.mrmlScene.AddNode(segmentLabelmapNode)",
+   "explanation": "Temporary labelmap nodes are added to the scene and only removed after the generator is fully exhausted. If extraction is aborted or an exception is raised, the temporary nodes remain in the user's scene. The same generator is also lazily driven by the CLI loop, so cleanup depends on _startCLI reaching StopIteration.",
+   "suggestion": "Use try/finally around the generator body and remove the temporary nodes in all paths.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Documentation references missing screenshot and contains placeholder text",
+   "file": "USAGE.md",
+   "line_start": 3,
+   "line_end": 27,
+   "evidence": "`Radiomics` should be available as an extension in the nightly version of 3D Slicer, starting <date to be inserted>.",
+   "explanation": "USAGE.md has an unfilled placeholder and references screenshots/verify_installation.png, which is not in the repository. The user instructions are otherwise incomplete (line 43: 'More extensive instructions on the usage will be added soon'). Documentation gaps are non-blocking.",
+   "suggestion": "Fill in the placeholder, add the missing screenshot or remove the reference, and document the feature set and expected outputs.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Test suite depends on network download of unpinned test data without checksum",
+   "file": "SlicerRadiomics/SlicerRadiomics.py",
+   "line_start": 860,
+   "line_end": 868,
+   "evidence": "self.assertTrue(urlretrieve(url, filePath), 'Failed to download from ' + url)",
+   "explanation": "The only test downloads data from GitHub releases at test time without integrity checks. The Testing/Python CMake registration of the unittest is commented out (SlicerRadiomics/Testing/Python/CMakeLists.txt line 2). Tests are therefore not run in the build by default. Non-blocking.",
+   "suggestion": "Add checksums for test data and enable the test registration.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Hard-coded CLI settings and fragile filename slicing",
+   "file": "SlicerRadiomicsCLI/SlicerRadiomicsCLI.py",
+   "line_start": 11,
+   "line_end": 28,
+   "evidence": "with open(__file__[:-6] + '.xml', 'r') as xmlFP:  # Cut off \"Script\" from filename",
+   "explanation": "The CLI forces correctMask:True and format=csv and derives the XML path by slicing 6 characters from the filename. This works for the shipped name but is brittle; the forced correctMask setting silently changes results relative to the pyradiomics default. Non-blocking.",
+   "suggestion": "Use os.path.splitext and document the forced settings in the XML and USAGE.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Pinned pyradiomics commit 146e3bd0971336913f9c9f49ce535bc4663ca5c2 in Radiomics/pyradiomics was not fetched; its transitive dependencies (numpy, SimpleITK, pywavelets etc.) and whether pip --prefix installs shadow Slicer-bundled packages were not verified.",
+  "The SuperBuild source repository at scm_url and revision 'master' was not fetched; I only reviewed the files listed in the prompt.",
+  "The ScriptedLoadableModule test data at GitHub releases (TestData-v1.0.0) was not downloaded or inspected.",
+  "The Testing/Python directory contents and Icons directory were listed only, not read.",
+  "No CI or build results were available; no build or Slicer run was performed.",
+  "Binary resources (PNG, JPEG) were not inspected for content."
+ ],
+ "questions_for_author": []
+}

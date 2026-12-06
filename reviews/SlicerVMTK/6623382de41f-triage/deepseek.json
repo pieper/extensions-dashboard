@@ -1,0 +1,167 @@
+{
+ "purpose": "SlicerVMTK bundles the Vascular Modeling Toolkit (VMTK) into 3D Slicer and provides ~18 modules for vascular image analysis: vesselness filtering, level-set and guided segmentation, centerline extraction/editing/disassembly, cross-section and stenosis measurement, branch clipping, and CFD mesh generation. It targets researchers and clinicians working with CT/MR angiography of vessel trees.",
+ "summary": "Mature, well-documented extension (tier 5) with real tests for the newer modules and no telemetry or data exfiltration; network use is limited to PyPI installs that are gated behind explicit confirmation dialogs. Two issues should be fixed: installing `pytetwild` into Slicer's Python pulls `pyvista` (and therefore a pip `vtk` wheel) into the shared environment, and the default build bundles TetGen, whose license restricts commercial distribution. Several ordinary bugs in EditCenterline (missing `return` after an error log, a `GetNumberOfPoints == 0` check that never fires, an O(n²) loop on the GUI thread) are non-blocking but worth fixing.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for pip_install/urllib/requests/subprocess/eval/exec/pickle/torch. No telemetry, no upload of images or identifiers; the only network use is PyPI installs (CfdMeshGenerator.py:800, 821, 848) and SampleData downloads in tests, and the installs are preceded by confirmOkCancelDisplay dialogs that describe what will be installed (CfdMeshGenerator.py:647-667)."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "CfdMeshGenerator.py:800 runs slicer.util.pip_install(\"pytetwild==0.4.2\") into Slicer's own Python; FTetWild.py:66-71 states pytetwild imports pyvista at package import, so pip will also install pyvista and its pip `vtk` dependency into the shared environment. Also MeshingRunner.py:86 pip_ensures psutil at run start and CenterlineJunctionAngles.py:1618 reassigns slicer.util.infoDisplay globally."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Every Python file the modules import is listed in CMake (e.g. CfdMeshGenerator/CMakeLists.txt:5-13 lists all six CfdMeshGeneratorLib files); EXTENSION_DEPENDS \"ExtraMarkups\" (CMakeLists.txt:14) matches the catalog build_dependencies, and EXTENSION_BUILD_SUBDIRECTORY inner-build (CMakeLists.txt:17) matches build_subdirectory. scm_revision is the branch \"master\", which the policy allows."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "The extension itself is Apache-2.0 (LICENSE.txt:2-4), but CMakeLists.txt:43-44 defaults SlicerVMTK_USE_TetGen to ON, so the distributed binaries include TetGen, whose license (quoted at CfdMeshGenerator.py:84-88) permits commercial distribution only by arrangement with the author. The restriction is documented in the module acknowledgement and in the CMake comment, and can be turned off at build time."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read EditCenterline.py, CfdMeshGenerator.py, MeshingRunner.py, MeshingWorker.py, FTetWild.py, Netgen.py. The CFD pipeline is carefully structured (work in a separate process, cancel via process tree, errors surfaced to the user), but EditCenterline has several real defects: a missing return after an error log (line 310), a never-true point-count check (line 580), and an O(n²) farthest-point search run on the GUI thread (lines 375-399)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Extensive per-module documentation under Docs/, real pytest-style suites for ClipVessel, CfdMeshGenerator and ExtractCenterline registered in CMake, and clear provenance/license statements for TetGen, fTetWild and Netgen in the module acknowledgement text. EditCenterline's registered test is an empty stub."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "pip_install of pytetwild pulls pyvista and a pip VTK wheel into Slicer's Python",
+   "file": "CfdMeshGenerator/CfdMeshGenerator.py",
+   "line_start": 799,
+   "line_end": 800,
+   "evidence": "        if self.fTetWildPython is None:\n            slicer.util.pip_install(FTETWILD_REQUIREMENT)",
+   "explanation": "FTetWild.REQUIREMENT is \"pytetwild==0.4.2\" (FTetWild.py:27). The module's own comment at FTetWild.py:66-71 says pytetwild \"imports pyvista at the top of its package ... without guarding it\", i.e. pyvista is a declared dependency, so pip resolves and installs pyvista and its `vtk` dependency into Slicer's shared Python. That puts a second VTK (and a large dependency tree) into the environment of every user who ever presses Apply with fTetWild selected, which can shadow or conflict with Slicer's own VTK for all modules, not just this one. The code works around the import at runtime (stubbing sys.modules['pyvista']) but not the installation.",
+   "suggestion": "Install with the dependency excluded (e.g. pip_install(..., no_deps=True) plus an explicit minimal dependency list, or a --no-deps install of pytetwild), or install pytetwild into a separate environment in all cases rather than into Slicer's Python.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "Default build bundles TetGen, whose license restricts commercial distribution",
+   "file": "CMakeLists.txt",
+   "line_start": 43,
+   "line_end": 44,
+   "evidence": "option(SlicerVMTK_USE_TetGen\n  \"Build VMTK's TetGen wrapper. Check TetGen's own license first.\" ON)",
+   "explanation": "With the option defaulting to ON, the extension binaries published through the catalog contain TetGen. The module acknowledgement quotes the terms (CfdMeshGenerator.py:84-88): \"distribution of it for any commercial purpose is permissible only by direct arrangement with the copyright owner\". Users who install the extension get a component they may not redistribute commercially, and the restriction is only visible in the module's acknowledgement text and the CMake comment, not in the packaged license file (CMakeLists.txt:15 sets EXTENSION_LICENSE_FILE to Slicer's license).",
+   "suggestion": "Either default SlicerVMTK_USE_TetGen to OFF for catalog builds, or make the restriction prominent in the extension README/Docs and in the packaged license material so users are informed before installing.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "psutil is installed into Slicer's Python at the start of every meshing run",
+   "file": "CfdMeshGenerator/CfdMeshGeneratorLib/MeshingRunner.py",
+   "line_start": 84,
+   "line_end": 86,
+   "evidence": "        # What stops the run (see cancel); asked for now, so that a press of Cancel does not have\n        # to wait for an installation.\n        slicer.packaging.pip_ensure(\"psutil\", requester=\"CfdMeshGenerator\")",
+   "explanation": "ProcessRunner.start() installs psutil into the shared Slicer Python as a side effect of pressing Apply, before any user-facing dialog about installing software. It is a small package, but it is still an unannounced modification of the shared environment triggered by an ordinary action.",
+   "suggestion": "Ask once (or reuse the existing confirm dialog pattern used for fTetWild/Netgen) before installing psutil, or fall back to os.kill/process-group termination when psutil is absent.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global monkey-patch of slicer.util.infoDisplay",
+   "file": "CenterlineJunctionAngles/CenterlineJunctionAngles.py",
+   "line_start": 1618,
+   "line_end": 1618,
+   "evidence": "slicer.util.infoDisplay = lambda text, *args, **keywordArguments: requests.append(text)",
+   "explanation": "This replaces a Slicer-wide utility function with a module-local lambda. If it is not restored, every other module and the application itself that calls slicer.util.infoDisplay afterwards silently loses its message box. I did not read the surrounding function to confirm whether it is restored in a finally block, so this may be confined to a test helper.",
+   "suggestion": "Capture the original function and restore it in a finally block, or patch only the module's own call site.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Missing return after logging an error leads to AttributeError on a None parameter node",
+   "file": "EditCenterline/EditCenterline.py",
+   "line_start": 308,
+   "line_end": 312,
+   "evidence": "    def onUpdateRadiusScaleFactor(self, sign):\n        if (not self._parameterNode):\n            logging.error(\"Parameter node is None.\")\n        scaleFactor = 1.0\n        offset = float(self._parameterNode.GetParameter(ROLE_RADIUS_SCALE_FACTOR_OFFSET))",
+   "explanation": "When the parameter node is None the function logs and then dereferences it anyway, raising AttributeError instead of returning. The sibling handlers (lines 289-291, 301-303) do return, so this is an oversight; the user sees an unhandled exception rather than a clean no-op.",
+   "suggestion": "Add `return` after the logging.error call.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Empty-section check compares a bound method instead of calling it",
+   "file": "EditCenterline/EditCenterline.py",
+   "line_start": 580,
+   "line_end": 582,
+   "evidence": "            if (not planePoints) or (planePoints.GetNumberOfPoints == 0):\n                logging.info(_(\"Skipping empty section.\"))\n                continue",
+   "explanation": "`planePoints.GetNumberOfPoints` is a method object, so the comparison is always False and the guard never fires. An empty cut then flows into the connectivity filter and getFarthestPoints, which will fail or produce garbage control points instead of skipping the section.",
+   "suggestion": "Call the method: `planePoints.GetNumberOfPoints() == 0`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "O(n²) farthest-point search runs on the GUI thread without progress or cancel",
+   "file": "EditCenterline/EditCenterline.py",
+   "line_start": 375,
+   "line_end": 393,
+   "evidence": "    # 56.56s for 10⁴ points.\n    def getFarthestPoints(self, points : vtk.vtkPoints):\n        numberOfPoints = points.GetNumberOfPoints()\n        distances = vtk.vtkFloatArray()\n        distances.SetNumberOfComponents(7)",
+   "explanation": "The comment itself records 56 s for 10^4 points, and the function is called once per control point from _processArbitraryCurve inside onApplyButton (line 224), which runs synchronously with only a wait cursor. On a real contour the UI freezes for minutes with no progress bar and no way to cancel, and the distances array grows as n²/2 tuples of 7 floats.",
+   "suggestion": "Use vtkMath / a KD-tree or vtkStaticPointLocator to find the two farthest points in O(n log n), and run the whole arbitrary-curve path off the GUI thread with progress reporting.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Integer step can be zero and point index can run past the end in _processCenterlinePolyData",
+   "file": "EditCenterline/EditCenterline.py",
+   "line_start": 471,
+   "line_end": 475,
+   "evidence": "        totalNumberOfTubeControlPairs = int(self._parameterNode.GetParameter(ROLE_NUMBER_OF_PAIRS))\n        numberOfTubeControlPairs = totalNumberOfTubeControlPairs - 1\n        for i in range(0, numberOfCenterlinePoints, int(numberOfCenterlinePoints / numberOfTubeControlPairs)):\n            centerline.GetPoint(i, p1)\n            centerline.GetPoint(i + 1, p2)",
+   "explanation": "If the centerline has fewer points than the requested number of pairs, int(numberOfCenterlinePoints / numberOfTubeControlPairs) is 0 and range() raises ValueError; if it is 1, `i + 1` reaches numberOfCenterlinePoints and GetPoint returns an uninitialised point. The user sees a raw exception from Apply rather than a message about the input.",
+   "suggestion": "Clamp the step to at least 1, validate that the centerline has enough points for the requested number of pairs, and raise a translated, user-facing error otherwise.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "EditCenterline's registered test asserts nothing",
+   "file": "EditCenterline/EditCenterline.py",
+   "line_start": 709,
+   "line_end": 723,
+   "evidence": "    def test_EditCenterline1(self):\n        \"\"\"Ideally you should have several levels of tests.  At the lowest level\n        tests should exercise the functionality of the logic with different inputs\n        (both valid and invalid).  At higher levels your tests should emulate the\n        way the user would interact with your code and confirm that it still works\n        the way you intended.",
+   "explanation": "EditCenterline/CMakeLists.txt:27 registers this as a ctest, so CI reports a passing test that only calls delayDisplay twice. The module's real logic (getFarthestPoints, _processCenterlinePolyData, createEditedCenterlinePolyData) is untested, unlike ClipVessel and CfdMeshGenerator which have substantial suites.",
+   "suggestion": "Add tests in the style of ClipVessel/Testing/Python, or drop the stub so the module is not reported as tested.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Extension declares Slicer's license and README rather than its own",
+   "file": "CMakeLists.txt",
+   "line_start": 15,
+   "line_end": 16,
+   "evidence": "set(EXTENSION_LICENSE_FILE ${Slicer_LICENSE_FILE})\nset(EXTENSION_README_FILE ${Slicer_README_FILE})",
+   "explanation": "The repository ships its own Apache-2.0 LICENSE.txt, but the packaged extension metadata points at Slicer's license and README, so the installed extension does not carry its own terms or the TetGen/fTetWild/Netgen notices that the module acknowledgement describes.",
+   "suggestion": "Point EXTENSION_LICENSE_FILE at ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE.txt and add a third-party notice file covering TetGen, fTetWild and Netgen.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins scm_revision \"master\", so the commit 6623382de41ff3b04025c5764995c594298259f7 named in the task could not be verified against the files I read.",
+  "The contents of the large Python modules I did not open: ClipVessel.py (224 KB), CenterlineJunctionAngles.py (134 KB), CrossSectionAnalysis.py, CenterlineComputation.py, CenterlineDisassembly.py, StenosisMeasurement1D/2D.py, VesselnessFiltering.py, LevelSetSegmentation.py, GuidedArterySegmentation.p",
+  "The C++ modules (BranchClipper, StenosisMeasurement3D, CrossSectionAnalysis/Logic) beyond their CMakeLists and headers.",
+  "The dependency metadata of pytetwild 0.4.2 and netgen-mesher 6.2.2606 (no network access), so the exact set of packages pip would install into Slicer's Python is inferred from the code comments rather than verified.",
+  "Whether slicer.packaging.pip_ensure prompts the user before installing psutil in the Slicer version targeted by this extension.",
+  "The context of the slicer.util.infoDisplay monkey-patch in CenterlineJunctionAngles.py (whether it is restored).",
+  "Whether the extension currently builds on all supported platforms; no CI reports were available."
+ ],
+ "questions_for_author": [
+  "Does pip_install(\"pytetwild==0.4.2\") install pyvista and a pip `vtk` wheel into Slicer's Python? If so, can the install be done with --no-deps or into a separate environment?",
+  "Should SlicerVMTK_USE_TetGen default to OFF for catalog builds, given TetGen's restriction on commercial distribution?",
+  "Is the slicer.util.infoDisplay reassignment in CenterlineJunctionAngles.py:1618 restored after use?"
+ ]
+}

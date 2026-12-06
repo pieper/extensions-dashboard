@@ -1,0 +1,8 @@
+> *This review was done by AI models (Claude Haiku 5.5, Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=SlicerLiver&dir=8d2ffdb4d01e-triage*
+
+Thanks for SlicerLiver!
+
+Suggestions for a later update:
+
+- [`LiverSegmentation/LiverSegmentationLib/ToolWrappers/TotalSegmentator.py:318`](https://github.com/ALive-research/Slicer-Liver/blob/8d2ffdb4d01e19f40d9f4d1c47b0374d5f8a7a66/LiverSegmentation/LiverSegmentationLib/ToolWrappers/TotalSegmentator.py#L318): runInference reads the child's merged stdout with a blocking read1 loop and then process.wait(). If any caller invokes it from the Qt main thread (the docstring advertises it as the per-structure entry point), the Slicer UI freezes for the whole minutes-long inference. The job queue described in ADR-0034 uses QProcess instead, so this may be dead/legacy code, but nothing in the function prevents misuse. Either remove runInference in favour of the QProcess job queue, or assert/document that it must only be called off the GUI thread.
+- [`README.md:19-25`](https://github.com/ALive-research/Slicer-Liver/blob/8d2ffdb4d01e19f40d9f4d1c47b0374d5f8a7a66/README.md#L19-L25): The README describes resection planning, volumetry, and AI segmentation for hepatic surgery but has no statement that the outputs are not validated for clinical decisions. Users could take volumetry or resection results as clinical. Add a clear research-use-only disclaimer and a note on AI-model validation to the README and the Slicer module help.

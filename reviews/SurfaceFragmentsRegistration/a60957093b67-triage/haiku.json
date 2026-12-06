@@ -1,0 +1,113 @@
+{
+ "purpose": "Provides a Slicer scripted module that registers a source surface model to a target model by iteratively finding high-accuracy surface fragments, each registered separately with ICP, and maps per-fragment deviations onto the source model. It is aimed at researchers validating 3D-printed bone models (for example, detecting displaced fracture fragments).",
+ "summary": "I read the catalog entry, the top-level and module CMake files, the full Python module, the README and the license. I found no malicious code, no network or subprocess use beyond user-triggered sample-data download, and no package installs. The main issues are soundness bugs in the parameter defaults (the target model is set to the source model), a sample-data entry that may point to a missing file, and in-place mutation of the user's source model and scene transform nodes. The license is the Slicer BSD-style license, which permits distribution and states the software is not for clinical use. I rate the entry as needs fixes for the soundness items, not blocking.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read all of SurfaceFragmentsRegistration.py. No subprocess, eval/exec, pickle, or pip install. The only network access is the sample-data download registered at lines 48-56, which the user triggers. Scene nodes removed at lines 423-427 are limited to names starting with the module's own prefix sf_trf-."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module-level imports are only vtk, qt, ctk, slicer, and numpy, all bundled with Slicer. There is no package installation, no sys.path change, and no global logging or warning changes. The only startup side effect is the startupCompleted connection at line 31, which registers sample data."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt at lines 5-12 lists the module .py, icon and .ui, which exist in the tree. EXTENSION_DEPENDS \"NA\" (CMakeLists.txt line 13) is consistent with build_dependencies []. The catalog entry uses scm_revision \"master\" (a branch, not a pinned commit), which is acceptable under the policy but was not resolved here."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.md is the 3D Slicer contribution and software license (BSD-style, Part B) with a 2019 copyright line, and README.md states a 2021 copyright. Part B permits redistribution, and paragraph 4 says the software is for research use only and not for clinical application, which should be communicated to users."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Lines 180 and 187 set PARAMETER_SOURCEMODEL instead of PARAMETER_TARGETMODEL (and the fiducial defaults at 185 and 187 do the same for the source landmarks). The target model is therefore never auto-filled. The module also edits the user's source model in place (lines 416-421, 520, 536) and has an unchecked locals() lookup at line 687. The landmark-default bug also makes the pre-registration default wrong."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents parameters and the algorithm and includes example images. The test at lines 929-1014 is disabled (line 926 is commented out and Testing/Python/CMakeLists.txt is commented out), and test 2 depends on downloading external sample data. The sample-data URI for sourceModel.vtk may be broken, as noted below."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Default target model is assigned to the source model parameter",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 179,
+   "line_end": 187,
+   "evidence": "if not self._parameterNode.GetNodeReference(PARAMETER_TARGETMODEL):\n          self._parameterNode.SetNodeReferenceID(PARAMETER_SOURCEMODEL, firstModelNode.GetID())",
+   "explanation": "In initializeParameterNode, the second branch for the target model writes PARAMETER_SOURCEMODEL instead of PARAMETER_TARGETMODEL. When no target is set, the source model is written into both slots, so the target can be silently wrong and the Apply button is enabled with source==target. The same copy/paste error happens for landmarks: lines 184-187 write the first fiducial node into PARAMETER_SOURCEMODEL for both sides, so the pre-registration default is wrong too.",
+   "suggestion": "Use PARAMETER_TARGETMODEL, PARAMETER_TARGETLANDMARKS and the matching source/target constants on the second branch of each pair.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Processing mutates the user's source model and deletes scene nodes",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 414,
+   "line_end": 427,
+   "evidence": "for a in reversed(ar_names):\n        if a == None: continue\n        elif a.startswith(PREFIX_DEVIATION) or a.startswith(PREFIX_FRAGMENT) or a in [LET_INTERMEDIATEDISTANCES, LET_INTERMEDIATEIDS, LET_INTERMEDIATEREGISTERED]:\n          parameterNode.GetNodeReference(PARAMETER_SOURCEMODEL).GetPolyData().GetPointData().RemoveArray(a)",
+   "explanation": "process() removes existing point arrays from the user's source model in place and then writes many new arrays to it. It also removes every linear transform node whose name starts with 'sf_trf-' from the scene, with no confirmation. Running the algorithm again overwrites earlier results, and the data is not preserved elsewhere, so earlier results are lost. Nothing is destroyed outside the module's own namespace, but it is an unannounced side effect.",
+   "suggestion": "Document the in-place behaviour in the README, or work on a copy and write results to a new model node. Tell users that rerunning replaces earlier results.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Fragile locals() lookup can raise KeyError",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 685,
+   "line_end": 690,
+   "evidence": "if len(verticesToCheck) == 0:\n          l = locals()\n          if l['cleanFilter']:",
+   "explanation": "_dilateExtractPD tests l['cleanFilter'] through locals(). On the first pass through the loop the local cleanFilter is never assigned, so if the vertex set is exhausted before any cleanFilter is created, the lookup raises KeyError instead of returning an empty polydata.",
+   "suggestion": "Initialise cleanFilter = None before the loop and test `if cleanFilter is not None`.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Sample-data entry may reference a file not present in the repository",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 48,
+   "line_end": 56,
+   "evidence": "uris=['https://raw.githubusercontent.com/sebastianandress/Slicer-SurfaceFragmentsRegistration/master/SurfaceFragmentsRegistration/Testing/Assets/sourceModel.vtk', ...",
+   "explanation": "The sample-data URI points to Testing/Assets/sourceModel.vtk. In the tree listing I checked, Testing/Assets contains only targetModel.vtk. The automated scan reports a sourceModel.vtk of about 3 MB. The two sources disagree, so I could not confirm whether the sample download works. If the file is missing, the registered sample-data entry fails and the test that depends on it cannot run.",
+   "suggestion": "Confirm the sourceModel.vtk file is committed and downloadable. Sample data over about 3 MB is better served from a GitHub release, as the template comment at lines 45-46 says.",
+   "confidence": "low"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Tests are disabled and the test code is inconsistent",
+   "file": "SurfaceFragmentsRegistration/SurfaceFragmentsRegistration.py",
+   "line_start": 922,
+   "line_end": 927,
+   "evidence": "#self.test_SurfaceFragmentsRegistration1()\n      self.test_SurfaceFragmentsRegistration2()",
+   "explanation": "The only standalone test (test_SurfaceFragmentsRegistration1) is commented out at line 926. Testing/Python/CMakeLists.txt has its registration commented out (line 2). test_SurfaceFragmentsRegistration2 downloads an unrelated CT dataset ('CTAAbdomenPanoramix') and depends on the network. Neither test runs in CI, so the algorithm's regression behaviour is not checked.",
+   "suggestion": "Enable a small offline test with synthetic spheres and register it in Testing/Python/CMakeLists.txt.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Copyright year and clinical-use disclaimer should be made explicit",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "**Copyright &copy; 2021, Sebastian Andreß**\\",
+   "explanation": "LICENSE.md says Copyright (c) 2019 and README.md says 2021. The Slicer license (Part B, para 4) states the software is for research only and not for clinical use. README.md does not mention that restriction, so users may treat the tool as clinically validated.",
+   "suggestion": "Align the copyright year and add a research-use-only notice to the README.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Did not resolve scm_url or scm_revision 'master' to a commit; the exact reviewed revision is unknown.",
+  "Did not run the module, CMake build, or tests; no Slicer install was available.",
+  "Did not read the .ui file, the icon, the .gitignore, or the binary images and the large Testing/Assets/targetModel.vtk.",
+  "Could not confirm whether Testing/Assets/sourceModel.vtk (about 3 MB, per the scan hint) exists in the repository.",
+  "Did not check the upstream paper or its reported validation of the algorithm."
+ ],
+ "questions_for_author": []
+}
