@@ -1,0 +1,167 @@
+{
+ "purpose": "SlicerBiomech bundles four research modules for comparative-biomechanics work on 3D specimen data: SegmentGeometry (second moment of area / cross-sectional properties), DentalDynamics (lever-mechanics tooth stress and bite force), FractalDimension (3D box-counting fractal dimension of a segment) and SaveImageStack (export a volume as an image stack). Its users are morphologists and paleontologists, not clinicians.",
+ "summary": "Well-documented research extension (docs, tutorials, sample data, a published citation for SegmentGeometry) with a permissive Slicer-style license and a catalog entry that matches the CMake dependency. Two things should be fixed before merge: `eval()` of a parameter-node string in DentalDynamics (a scene file can carry arbitrary Python that runs when the module is opened), and an unconfirmed `pip_install(\"imageio\")` into Slicer's shared Python environment. Several ordinary bugs (unbound `toContinue` in SaveImageStack, tests calling a nonexistent `registerSampleData`, heavy work on the GUI thread in FractalDimension) are non-blocking but worth fixing. 🔴 Do not merge yet: fix the `eval()` deserialization path.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "DentalDynamics.py:374 and :402 call eval() on a string read from the module's parameter node, which is persisted in the .mrml scene; a shared scene file can therefore carry executable Python. No network transmission, telemetry, credential access or obfuscation found in the four modules I read."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "SaveImageStack.py:309 runs slicer.util.pip_install(\"imageio\") into Slicer's shared Python environment on first Apply, without asking the user and without a version pin; imageio pulls numpy/pillow, so pip may touch packages Slicer bundles. Nothing is installed at import or startup, and no PyTorch/Qt/VTK packages are involved."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Top-level CMakeLists.txt adds all four module subdirectories, each module CMakeLists.txt lists its .py and Resources, and EXTENSION_DEPENDS \"SlicerMorph\" matches the catalog build_dependencies [\"SlicerMorph\"]. Committed binaries are only icons/screenshots/tutorial images (~5 MB total)."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.md is the 3D Slicer BSD-style contribution/download agreement with \"Copyright (c) 2021, Jonathan M. Huie\", which permits redistribution and includes the research-only, not-FDA-reviewed disclaimer. Third-party provenance for the MorphoSource specimen scans could not be verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "SaveImageStack.process() raises UnboundLocalError when called without a progressCallback (line 372), its test calls a registerSampleData() that does not exist in the file, and FractalDimension runs its whole box-counting loop on the GUI thread from a button click with no progress or cancellation. Structure otherwise follows ScriptedLoadableModule conventions with parameter nodes and observers removed in cleanup()."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README, Docs/ and Tutorials/ give step-by-step instructions with sample data registered in Sample Data, and SegmentGeometry has a peer-reviewed citation; FractalDimension and SaveImageStack are undocumented in the README and their tests are non-functional."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "eval() of a scene-persisted parameter string allows code execution from a shared .mrml file",
+   "file": "DentalDynamics/DentalDynamics.py",
+   "line_start": 374,
+   "line_end": 402,
+   "evidence": "self.ui.SegmentSelectorWidget.setSelectedSegmentIDs(eval(self._parameterNode.GetParameter(\"Segments\")))",
+   "explanation": "The \"Segments\" and \"FlipSegments\" parameters are written as str() of a tuple (lines 552 and 581) and stored in the module's vtkMRMLScriptedModuleNode, which is saved inside the .mrml scene. When a user opens a scene received from a colleague or downloaded from a data repository and then opens the DentalDynamics module, updateGUIFromParameterNode() eval()s whatever string that node contains, so a crafted scene can execute arbitrary Python in the user's Slicer process. This is an unsafe-deserialization path from untrusted data, not just a style issue.",
+   "suggestion": "Store the segment IDs as a JSON list (json.dumps/json.loads) or as a comma-separated string and parse it, and wrap the parse in try/except so a malformed value cannot break the GUI.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "imageio installed into Slicer's shared Python environment without user confirmation",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 306,
+   "line_end": 310,
+   "evidence": "try:\n    import imageio\nexcept ModuleNotFoundError:\n  slicer.util.pip_install(\"imageio\")\n  import imageio",
+   "explanation": "Clicking Apply in SaveImageStack silently pip-installs imageio into the Slicer Python environment shared by all extensions. imageio declares numpy and pillow dependencies, so pip may upgrade or otherwise modify packages Slicer bundles, affecting users who never open this module. There is no confirmation dialog and no version pin.",
+   "suggestion": "Ask the user before installing (e.g. slicer.util.confirmOkCancelDisplay) or avoid the dependency entirely by writing slices with vtkMRMLVolumeNode save / slicer.util.saveNode or Slicer's own image writers.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SaveImageStack.process() fails with UnboundLocalError when no progressCallback is given",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 369,
+   "line_end": 373,
+   "evidence": "for i in range(nslice):\n  if progressCallback:\n    toContinue = progressCallback(i/nslice)\n  if not toContinue:\n    raise ValueError(\"User requested cancel\")",
+   "explanation": "toContinue is only assigned inside the `if progressCallback:` branch, so any call without a callback (batch/scripted use, which the logic class is explicitly meant to support) raises UnboundLocalError on the first slice instead of exporting. The GUI path happens to pass a callback, so this only bites scripted users.",
+   "suggestion": "Initialise `toContinue = True` before the loop or guard the check with `if progressCallback and not toContinue:`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module tests call a registerSampleData() that does not exist and download samples that are not registered",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 423,
+   "line_end": 426,
+   "evidence": "import SampleData\n\nregisterSampleData()\ninputVolume = SampleData.downloadSample(\"SaveImageStack1\")",
+   "explanation": "SaveImageStack.py has no registerSampleData function (the startupCompleted connection is commented out at line 48) and no \"SaveImageStack1\" sample is registered anywhere, so the built-in unittest raises NameError. FractalDimension.py:623 has the same call with its registerSampleData body commented out, and its test then calls logic.process(inputVolume, outputVolume, threshold, True) with a signature that does not match. The ctest entries therefore cannot pass, so CI gives no signal about these modules.",
+   "suggestion": "Either register real sample data and write a test that exercises the actual process() signature, or remove the placeholder test bodies so the registered unittest is meaningful.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "FractalDimension runs a long box-counting loop on the GUI thread with no progress or cancellation",
+   "file": "FractalDimension/FractalDimension.py",
+   "line_start": 141,
+   "line_end": 141,
+   "evidence": "self.ui.Volume.connect(\"clicked(bool)\", self.onFD)",
+   "explanation": "onFD() (lines 279-515) exports a labelmap, then loops 20 subdivisions over the full volume with nested np.dsplit/hsplit/vsplit and np.any per cube, twice, all inside the button-click slot. For a large CT segment this blocks the Slicer UI for a long time with no progress bar and no way to cancel, and the user may think Slicer has hung. It also assumes a segmentation node is selected (line 303-307 dereferences currentNode() without a None check) and that the segment name equals the segmentation node name.",
+   "suggestion": "Move the computation into the logic class, run it with a progress dialog (or a CLI/worker), add a None check on the segmentation selector, and use the selected segment ID instead of matching by name.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SaveImageStack crashes when the volume selector is cleared",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 188,
+   "line_end": 190,
+   "evidence": "inputVolume = self.ui.inputSelector.currentNode()\nVolumeArray = slicer.util.arrayFromVolume(inputVolume)",
+   "explanation": "BitChanger is connected to currentNodeChanged, which also fires when the user clears the selector; currentNode() is then None and arrayFromVolume(None) raises, producing a traceback in the console. Also, nslice is only assigned for the three recognised axis strings, so an unexpected axis value would raise UnboundLocalError later in process().",
+   "suggestion": "Return early when inputVolume is None, and initialise nslice (or raise a clear ValueError) for unknown axis values.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Sample data downloaded from GitHub releases without checksums",
+   "file": "DentalDynamics/DentalDynamics.py",
+   "line_start": 87,
+   "line_end": 91,
+   "evidence": "uris=\"https://github.com/jmhuie/SlicerBiomech/releases/download/SampleData/USNM279384_Aneides_lugubris_skull.nrrd\",\nfileNames=\"USNM279384_Aneides_lugubris_skull.nrrd\",\n# Checksum to ensure file integrity. Can be computed by this command:\n#  import hashlib; print(hashlib.sha256(open(filename, \"rb\").read()).hexdigest())\n#checksums=\"SHA256:998cb522173839c78657f4bc0ea907cea09fd04e44601f17c82ea27927937b95\",",
+   "explanation": "All five registered sample datasets (DentalDynamics.py:87,104,119 and SegmentGeometry.py:107,116) are fetched from the author's GitHub releases with the checksum lines commented out, so a replaced or corrupted release asset would be loaded silently. The data is not executable, so the risk is limited to wrong/corrupted input, but checksums are cheap to add.",
+   "suggestion": "Fill in the SHA256 checksums for each sample dataset.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "README claims SegmentEditorExtraEffects is installed automatically but it is not a dependency",
+   "file": "README.md",
+   "line_start": 42,
+   "line_end": 44,
+   "evidence": "The following extensions are automatically installed with SlicerBiomech. Although SlicerBiomech does not directly rely on these extensions, they provide a suite a of tools for importing, visualizing, and segmenting 3D specimen data that are useful for users of SlicerBiomech.\n* [**SlicerMorph:**](https://github.com/SlicerMorph/SlicerMorph) Streamlines digital morphology research by enabling effortless data import, visualization, measurement, annotation, and geometric morphometric analysis on 3D data\n* [**SegmentEditorExtraEffects:**](https://github.com/lassoan/SlicerSegmentEditorExtraEffects) Provides additional segmentation effects and utilities.",
+   "explanation": "CMakeLists.txt:13 declares only `set(EXTENSION_DEPENDS \"SlicerMorph\")`, matching the catalog entry, so SegmentEditorExtraEffects is not installed automatically as the README states. Users following the tutorial may look for effects that are absent.",
+   "suggestion": "Either add SegmentEditorExtraEffects to EXTENSION_DEPENDS and the catalog build_dependencies, or correct the README to list it under recommended manual installs.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Hard-coded layout IDs 166 and 666 registered at startup",
+   "file": "SegmentGeometry/SegmentGeometry.py",
+   "line_start": 86,
+   "line_end": 86,
+   "evidence": "layoutManager.layoutLogic().GetLayoutNode().AddLayoutDescription(666, customLayout)",
+   "explanation": "SegmentGeometry registers layout 666 and DentalDynamics registers layout 166 (DentalDynamics.py:60) from startupCompleted handlers. Fixed numeric IDs can collide with other extensions that pick the same number, silently replacing their layout. Slicer's convention is to allocate IDs from the extension's own range or use the layout manager's next free ID.",
+   "suggestion": "Use a documented free ID range for the extension or query the layout node for an unused ID before adding.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "FractalDimension and SaveImageStack are undocumented and unlisted in the README",
+   "file": "README.md",
+   "line_start": 22,
+   "line_end": 23,
+   "evidence": "* [**SegmentGeometry:**](https://github.com/jmhuie/SlicerBiomech/tree/main/Docs/SegmentGeometry) Iterates slice-by-slice through a segment to calculate the second moment of area and other cross-sectional properties. Results are exported to a table and plotted for quick visualizations. Inputs are a segmentation node and volume node, but the module can be used to analyze 3D models imported from outside 3D Slicer. Formerly included in the SegmentGeometry extension.\n* [**Dental Dynamics:**](https://github.com/jmhuie/SlicerBiomech/tree/main/Docs/DentalDynamics) Uses simple lever mechanics to automate tooth stress calculations for modeling tooth function. Results can be exported and analyzed with the functional homodonty framework.",
+   "explanation": "The extension ships four modules but the README, Docs/ and Tutorials/ only describe SegmentGeometry and DentalDynamics. FractalDimension (category \"SlicerBiomech.Alpha\") and SaveImageStack have no documentation, no tutorial and no sample data, so users cannot tell what they do or how to use them.",
+   "suggestion": "Add short README/Docs entries for FractalDimension and SaveImageStack, or mark them clearly as experimental.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins scm_revision \"main\" (a moving branch), so the code I read is the current tip of main, not a fixed commit; I could not resolve commit 8a05f8da0543685658ba626a44e58b833b3b0621.",
+  "Contents of the .ui files and the exact resource file names referenced by the module CMakeLists.txt (I only saw folder listings, not the file names inside Resources/UI and Resources/Icons).",
+  "Whether the extension actually builds and loads in Slicer; no build or CI result was available to me.",
+  "The sample-data release assets on GitHub (existence, size, integrity) and the licensing/usage terms of the MorphoSource specimen scans used as demo data.",
+  "The full bodies of SegmentGeometry.py (2736 lines) and DentalDynamics.py (2169 lines): I read the module/widget setup, sample-data registration, parameter-node handling and the Apply paths, and searched both files for eval/exec/pickle/subprocess/os.system/file writes, but did not review every numeri",
+  "Whether the numerical results (second moment of area, tooth stress, fractal dimension) are correct; I did not validate the algorithms against reference values."
+ ],
+ "questions_for_author": [
+  "Can the \"Segments\"/\"FlipSegments\" parameter-node values be stored as JSON instead of a Python tuple literal so eval() can be removed?",
+  "Is imageio strictly needed in SaveImageStack, or can the slices be written with Slicer's own volume writers to avoid installing into the shared Python environment?",
+  "Should SegmentEditorExtraEffects be added to EXTENSION_DEPENDS, or should the README be corrected?",
+  "Are FractalDimension and SaveImageStack intended for release, and can they get at least a short documentation page and a working test?"
+ ]
+}

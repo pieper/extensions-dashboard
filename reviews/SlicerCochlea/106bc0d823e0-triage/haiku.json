@@ -1,0 +1,156 @@
+{
+ "purpose": "SlicerCochlea provides two ScriptedLoadableModules for cochlea image registration (ACIR, via elastix) and atlas-based cochlea segmentation with length and volume measurements, for researchers using 3D Slicer. A shared helper module (VisSimCommon) handles cropping, elastix/transformix calls, and a first-run download of atlas models.",
+ "summary": "No malicious or concealed behavior found, and no pip installs, telemetry, or open ports. However, the first-run model download is unconfirmed and runs on GUI load, with a non-standard integrity check that does not cover the zip itself. On Linux/macOS, elastix failures are masked by a check that can never fire. The resampling subprocess call uses shell=True with file-name-derived paths. Global scene side effects and licensing of the downloaded models also need attention. The code is Apache-2.0, and CMake installs the Python modules. Overall: needs fixes (major issues, none blocking).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected VisSimCommon/VisSimCommon.py (download, subprocess, file deletion) and both module files. No telemetry or credential handling found, but an unconfirmed network download with extraction into the home folder and a shell=True call with file-name-derived paths are present."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No pip installs or Slicer-wide package changes were found (searched for pip/install/torch). The module adds a default model storage node to the shared scene (VisSimCommon.py line 110-112, CochleaSeg.py line 490-492), which changes the default model save format for the whole session."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt lists CochleaReg, CochleaSeg and VisSimCommon via add_subdirectory, and each module's CMakeLists installs its own .py file. EXTENSION_DEPENDS SlicerElastix matches build_dependencies in the catalog entry. Icon files were listed but their contents were not verified."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE-2.0.txt contains the full Apache 2.0 text, and README.md states the same license. The atlas models and sample data downloaded from the VisSimData GitHub repository (VisSimCommon.py line 115, CochleaSeg.py lines 585-613) carry no stated license in the files reviewed."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected the elastix/transformix runners (VisSimCommon.py lines 536-543), the checksum helper (lines 222-245), and the cropping/resampling code. The Linux/macOS error check is always 0, and the stdout pipe is waited on before being read. The checksum hashes per-chunk digests over an unsorted os.walk."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Documentation (docs/index.html, README), video tutorials, and sample-data unit tests (CochleaReg.py, CochleaSeg.py test classes) are present. The description says the extension downloads elastix binaries, but the code only requires SlicerElastix. Tier 3 is declared; the README says tested on Slicer 5.6, while the code header says 5.4.0."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Elastix/transformix failures are never detected on Linux and macOS",
+   "file": "VisSimCommon/VisSimCommon.py",
+   "line_start": 539,
+   "line_end": 543,
+   "evidence": "cTI=  subprocess.Popen(CmdList, env=self.elastixEnv,  stdout=subprocess.PIPE, universal_newlines=True)\n            cTI.wait()\n            out, err = cTI.communicate()\n            cTI=int(not err==None)",
+   "explanation": "On Linux and macOS, elastix and transformix are launched with Popen(stdout=PIPE) only, so stderr is not captured and communicate() returns err=None. The expression int(not err==None) therefore evaluates to 0 whatever the exit status. The return code is never checked, so a failed registration or segmentation is reported as success. Downstream code then fails with an unrelated exception, for example os.rename on a missing deformationField file in CochleaReg.py line 315 or CochleaSeg.py line 364.",
+   "suggestion": "Use cTI.returncode after communicate(), capture stdout and stderr, and report the stderr text to the user. Do not call wait() before reading the pipes, which can deadlock when the child fills the pipe buffer.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Unconfirmed network download and extraction into the home folder on module load",
+   "file": "VisSimCommon/VisSimCommon.py",
+   "line_start": 203,
+   "line_end": 215,
+   "evidence": "uFile = urlretrieve(othersWebLink, vissimZip)\nprint (\"     Extracting to user home \")\nzip_ref = zipfile.ZipFile(vissimZip, 'r')\nzip_ref.extractall(os.path.expanduser(\"~\"))",
+   "explanation": "setGlobalVariables is called from the widget setup of both modules (CochleaReg.py line 82, CochleaSeg.py line 90). If the model folder hash does not match, checkVisSimTools downloads a zip from GitHub and extracts it into the user's home directory. This happens with no user prompt and no size disclosure, on the GUI thread, and the zip itself is not verified against a hash; only TLS protects it. The extraction can overwrite existing files under ~/VisSimTools.",
+   "suggestion": "Ask for explicit user confirmation before downloading, show the size, run the download in a progress-reporting or background context, verify the SHA256 of the zip before extraction, and extract into a dedicated subfolder rather than the home directory root.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Model integrity check hashes chunk digests with an unsorted directory walk",
+   "file": "VisSimCommon/VisSimCommon.py",
+   "line_start": 222,
+   "line_end": 245,
+   "evidence": "for root, dirs, files in os.walk(folderPath):\n...\n                 sha256_hash.update(hashlib.sha256(buf).digest())",
+   "explanation": "chkSHA256Sum does not compute the SHA256 of the file contents. It feeds the digest of each 4 KiB chunk into a running hash, and it walks the directory with os.walk, whose order is filesystem-dependent. The result is not a standard SHA256 of the files. It can differ across platforms or filesystems, which would trigger a re-download on every module load, or it can fail to detect modified files in a way a reader would expect from a checksum.",
+   "suggestion": "Compute a manifest of per-file SHA256 values over sorted relative paths, or hash the downloaded zip before extraction. Document the procedure so the constants can be regenerated.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "shell=True command built from file-name-derived paths",
+   "file": "VisSimCommon/VisSimCommon.py",
+   "line_start": 486,
+   "line_end": 501,
+   "evidence": "cmdPars = \" -i linear -s \"+ resampleSpacing + inputCropPath +\" \"+inputCropIsoPath\n            Cmd = resamplingCommand  + cmdPars\n...\n                cRs = subprocess.call(Cmd , shell = (sys.platform == currentOS) , startupinfo=si )",
+   "explanation": "The resampling command is built by string concatenation. The paths include the volume name, taken from the user's loaded file name, and the command runs with shell=True on every platform. On Linux or macOS, a file name containing shell metacharacters (for example ';' or '$(...)') injected into the crop-path string would run as a shell command with the user's privileges. Exploiting this requires the user to load a file with a crafted name, so the risk is conditional.",
+   "suggestion": "Pass an argument list with shell=False, as the elastix path already does on Linux. Alternatively, sanitize the volume name before building paths.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Global side effect: default model storage format forced to STL in the shared scene",
+   "file": "CochleaSeg/CochleaSeg.py",
+   "line_start": 490,
+   "line_end": 492,
+   "evidence": "msn=slicer.vtkMRMLModelStorageNode()\n          msn.SetDefaultWriteFileExtension('stl')\n          slicer.mrmlScene.AddDefaultNode(msn)",
+   "explanation": "Each widget setup and each segmentation run adds a default vtkMRMLModelStorageNode with the STL write extension to the scene. This changes the default save format for all models in the user's session, including models created by other extensions, and the nodes accumulate on every call.",
+   "suggestion": "Set the write format on the specific storage node used for the output, instead of adding a scene-wide default node. The same pattern appears in VisSimCommon.py lines 110-112.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Broad file deletion by regex inside the user's VisSimTools folder",
+   "file": "VisSimCommon/VisSimCommon.py",
+   "line_start": 711,
+   "line_end": 717,
+   "evidence": "cropfiles = os.listdir(vissimPath)\n        try:\n           for fnm in cropfiles:\n               if \"Crop\" in fnm:\n                   os.remove(os.path.join(vissimPath, fnm))\n               if re.search('[C][1-7]', fnm):\n                   os.remove(os.path.join(vissimPath, fnm))",
+   "explanation": "removeTmpsFiles deletes any file in ~/VisSimTools whose name contains 'Crop' or any substring matching C1-C7. These files are not necessarily tool-generated. A user's own file in that folder whose name contains, for example, 'C3' would be deleted on each run. Deletion is limited to the VisSimTools folder.",
+   "suggestion": "Limit deletion to files the module created, for example by tracking their names in a list, or by matching a strict pattern such as the module's own suffixes.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Blocking GUI-thread work during widget setup",
+   "file": "CochleaReg/CochleaReg.py",
+   "line_start": 81,
+   "line_end": 82,
+   "evidence": "self.vsc   = VisSimCommon.VisSimCommonLogic()\n      self.vsc.setGlobalVariables(0)",
+   "explanation": "The first-run download, the checksum over the model folder (which can be large), and the elastix runs all run synchronously in the Qt GUI thread. Slicer appears to hang for the whole download or registration, with no progress indicator or cancel option.",
+   "suggestion": "Move the model check and download out of widget setup into an explicit, user-triggered action with progress reporting.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "No license stated for downloaded atlas models and sample data",
+   "file": "VisSimCommon/VisSimCommon.py",
+   "line_start": 115,
+   "line_end": 115,
+   "evidence": "self.vtVars['othersWebLink']       = (\"https://github.com/MedicalImageAnalysisTutorials/VisSimData/raw/master/VisSimToolsCochlea.zip\")",
+   "explanation": "The extension downloads the atlas model zip (VisSimToolsCochlea.zip) and sample datasets from the VisSimData repository. The Apache-2.0 license in this repository covers only the code. The redistribution and use terms of the downloaded models are not stated in the files reviewed, so users and the index cannot confirm they may use or redistribute them.",
+   "suggestion": "Add a license or terms statement for the VisSimData models and sample data, either in that repository or in this extension's README.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Description overstates what the extension installs",
+   "file": "CMakeLists.txt",
+   "line_start": 22,
+   "line_end": 22,
+   "evidence": "The extension will download elastix binaries and other necessary files so it will take some minutes when use first time.",
+   "explanation": "The extension description says it 'will download elastix binaries and other necessary files'. The code does not download elastix; it requires the SlicerElastix extension and only reports an error when the binary is missing (VisSimCommon.py lines 178-183). The user-visible description therefore misstates the first-run behavior.",
+   "suggestion": "Correct the description to say the extension requires SlicerElastix and downloads the atlas models on first use, with the size stated.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Resource icon files under CochleaReg/Resources/Icons, CochleaSeg/Resources/Icons and VisSimCommon/Resources/Icons were listed but not opened, so the CMake RESOURCES references were not verified.",
+  "The remainder of CochleaSeg.py and CochleaReg.py was read; VisSimCommon.py lines 1-80 (imports, VisSimCommonLogic class setup) and the tail of the file were partly read; the ElastixLogic environment helpers (getElastixEnv, getStartupInfo) were not inspected.",
+  "The contents of the VisSimToolsCochlea.zip model archive and the sample NRRD datasets were not accessible, so model provenance and the SHA256 values were not verified.",
+  "The pinned source revision is the branch 'master'; the exact commit at the catalog entry was not resolved, and no network checks or builds were run.",
+  "No CI reports or build logs were available to confirm that the extension builds and that the tests pass.",
+  "The docs/index.html content was not read."
+ ],
+ "questions_for_author": [
+  "Why is elastix's return code not used on Linux and macOS (VisSimCommon.py lines 539-543), and can the check be switched to returncode with stderr captured?",
+  "Can the first-run model download ask the user for consent, state its size, and verify the zip's SHA256 before extraction?",
+  "Is the checksum in chkSHA256Sum intended to be a standard SHA256 over the files? If so, which procedure generated the constants?",
+  "What license covers the VisSimToolsCochlea.zip models and the sample datasets?",
+  "Why does the model zip extract into the home directory root rather than a dedicated folder?"
+ ]
+}

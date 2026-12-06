@@ -1,0 +1,173 @@
+{
+ "purpose": "SlicerFab provides a \"BitmapGenerator\" module that slices a Slicer volume rendering (through its ROI) into a stack of PNG images for bitmap-based multimaterial 3D printing. It is aimed at researchers with compatible printers who want to print volume renderings without segmentation.",
+ "summary": "The active module (BitmapGenerator) is a small, readable scripted module with no network access, no package installs, and no import-time side effects. The main blockers are the absence of any license file in the repository, which leaves distribution permission unestablished, and a committed workflow folder that includes DICOM files I could not inspect for patient data. Soundness issues: the module mutates the user's volume-rendering/ROI state without try/finally, an error handler uses the Python 2-only `e.message`, and an empty output folder writes to the filesystem root. The Constructor module is not built and is dead code. Tracked at tier 3 against an unpinned `master` branch.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected BitmapGenerator/BitmapGenerator.py and Constructor/Constructor.py: no network calls, downloads, or code execution outside the test (SampleData download in test only). Concerns are the committed DICOM files in workflow/dcm (not inspectable for PHI) and writes to a possibly empty user folder path."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path changes, no global logging or monkey-patching at import in the inspected files; imports of vtk/qt/ctk/slicer are from __main__ as is usual for scripted modules."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "Root CMakeLists.txt only adds BitmapGenerator; Constructor is commented out. BitmapGenerator/CMakeLists.txt lists MODULE_PYTHON_SCRIPTS and an icon in Resources/Icons. Binary sample data (dcm, output bmps, pdf) is committed to the source repo, and build_dependencies is empty with scm_revision 'master' (unpinned branch)."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The full file listing in the submission contains no LICENSE/COPYING file and a search for LICENSE/COPYING returned nothing. Distribution terms for the code and for the bundled DICOM sample data are therefore not established."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "BitmapGenerator.py lines 148-167 (exception path logs via e.message, which does not exist in Python 3), lines 285-299 (shading and ROI state modified with no try/finally), and line 358 (dead c:/tmp path) show robustness problems. Constructor.py run() takes no args while the widget calls it with args, and it is not built."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README gives basic usage steps and caveats, and a notebook workflow is included. However, the module has no real tests (Testing/Python CMake lines commented out), no sample data description, and the README says '/tmp by default' while the code sets no default path."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file in the repository; distribution permission not established",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The extension and the bundled DICOM sample data (workflow/dcm/*.dcm) and printed outputs have no license file or license header in the repository. Without explicit terms, redistribution through the Extensions Index is not clearly permitted. The admission policy requires licensing terms that allow the intended distribution.",
+   "suggestion": "Add a LICENSE file (any permissive or equivalent license) at the repository root, and state the license and source/permission for the included DICOM data in the README or a data README.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Possible patient data committed in workflow/dcm",
+   "file": "workflow/dcm/00371_2.16.840.1.113669.632.21.1942305818.2958364502.25743615642045781.dcm",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "The repository includes eleven DICOM files (about 530 KB each) under workflow/dcm. Clinical DICOM files often carry PatientName, PatientID, and dates in the header. I could not read the binary headers, so I cannot confirm whether they are de-identified. If they are not, distributing them through the index exposes personal health information.",
+   "suggestion": "Verify the DICOM headers are de-identified (or remove them), and document the data source and consent. Keep large sample data out of the source repo or host it as downloadable sample data.",
+   "confidence": "low"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Volume rendering and ROI state is not restored on error",
+   "file": "BitmapGenerator/BitmapGenerator.py",
+   "line_start": 285,
+   "line_end": 299,
+   "evidence": "originalShade = volumeRenderingNode.GetVolumePropertyNode().GetVolumeProperty().GetShade()\n    volumeRenderingNode.GetVolumePropertyNode().GetVolumeProperty().SetShade(False)",
+   "explanation": "generate() changes the user's volume property shading and the ROI (cropping, radius, visibility, XYZ) before the slice loop. Restoration happens only at the end of the function, with no try/finally. If windowToImage, the QImage conversion, or the file save raises mid-loop, the user's volume rendering stays with shading disabled and the ROI moved to a slab position. This is user-visible state corruption, not data loss.",
+   "suggestion": "Wrap the slice loop and the state changes in try/finally so ROI, shade, camera transform, and alpha/gradient settings are always restored.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Exception handler uses Python 2 attribute e.message",
+   "file": "BitmapGenerator/BitmapGenerator.py",
+   "line_start": 159,
+   "line_end": 162,
+   "evidence": "except Exception as e:\n        logging.error(\"Error: {0}\".format(e.message))",
+   "explanation": "Slicer uses Python 3, where exceptions have no .message attribute. Any failure during generation therefore raises AttributeError inside the except block, hiding the original error from the user and the log. The handler is the only error report path for the Generate button.",
+   "suggestion": "Use str(e) (or repr(e)) and report the error to the user, for example with slicer.util.errorDisplay, instead of only logging it.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Empty output folder writes slices to filesystem root",
+   "file": "BitmapGenerator/BitmapGenerator.py",
+   "line_start": 156,
+   "line_end": 156,
+   "evidence": "filePattern = self.dirPath.currentPath + '/slice_%04d.png' # underscore not dash - will need 2 serial names for both materials",
+   "explanation": "The default output path is not set (the line is commented out), and the README says '/tmp by default'. If the user clicks Generate without choosing a folder, filePattern becomes '/slice_%04d.png', which writes to the root of the filesystem (or fails on Windows). Files with the same names are silently overwritten.",
+   "suggestion": "Validate that the output folder is set and exists before generating, show an error otherwise, and set a sensible default such as slicer.app.temporaryPath. Update the README to match.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead hard-coded Windows path and unused variable",
+   "file": "BitmapGenerator/BitmapGenerator.py",
+   "line_start": 358,
+   "line_end": 358,
+   "evidence": "filename = \"c:/tmp/test.png\"",
+   "explanation": "A hard-coded 'c:/tmp/test.png' is assigned but never used. The actual write uses filePath. This is harmless but confusing, and it indicates leftover debugging code.",
+   "suggestion": "Remove the unused variable.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead, broken Constructor module tracked in the repository",
+   "file": "Constructor/Constructor.py",
+   "line_start": 147,
+   "line_end": 147,
+   "evidence": "    def run(self):\n      \"\"\"\n      Run the actual algorithm\n      \"\"\"",
+   "explanation": "Constructor is commented out in the root CMake file, so it is not built. Its code is still broken: run() takes no arguments while the widget calls logic.run(a, b, c, d), and onApplyButton is never reached through a real build. Leaving it in the tree confuses users and reviewers.",
+   "suggestion": "Remove Constructor from the repository, or keep it in a separate development branch.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Source pinned to unpinned branch 'master'",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "scm_revision is 'master', so the index builds whatever commit is on the branch at build time. The reviewed source is not reproducible, and a later change could alter what gets distributed without review. The policy allows branch references but notes the approval covers only the source actually reviewed.",
+   "suggestion": "Pin scm_revision to a reviewed commit hash.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Notebook workflow is Python 2 code with missing imports and hard-coded paths",
+   "file": "workflow/150209_bmpWorkflow.ipynb",
+   "line_start": 170,
+   "line_end": 170,
+   "evidence": "myArrayResized = scipy.ndimage.zoom(myArray, (myYRatio,myXRatio), order=3) # 0 for nearest, 1 for bilinear, 2 for cubic",
+   "explanation": "workflow/150209_bmpWorkflow.ipynb uses a Python 2 print statement, calls scipy.ndimage.zoom with only 'import scipy as sp' present, and uses 'D:/Dropbox/...' paths. It cannot be run as-is, and it exposes a personal machine path (also in workflow/output/textFile.txt). The module does not implement this workflow, so users may be confused.",
+   "suggestion": "Port the workflow to Python 3 with explicit imports and relative paths, or document it as an archived experiment. Remove personal paths.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No real tests; test code is not built",
+   "file": "BitmapGenerator/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The Testing/Python CMake files contain only commented-out lines, so no test runs in CI. The in-module test downloads MRHead from the network via SampleData, which is not offline-safe.",
+   "suggestion": "Enable a unit test that exercises the slicing logic on a small synthetic volume without network access.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Binary sample outputs committed to the source repository",
+   "file": "workflow/output/textFile.txt",
+   "line_start": 6,
+   "line_end": 7,
+   "evidence": "Material1 = D:/Dropbox/WYSS/5_bmp-software/09_FullWorkflow/output/Material1/Material1_xxxx.bmp",
+   "explanation": "The repository contains generated BMP outputs (workflow/output/Material1 and Material2) and PDF/DICOM binaries. These add to clone size and are not needed by the extension.",
+   "suggestion": "Move large sample data out of the repository or provide a download link.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Binary files (DICOM, PNG, PDF, BMP) were not decoded; PHI in the DICOM headers could not be verified.",
+  "The live repository at scm_url and the revision 'master' were not fetched; the review is based only on the submitted file listing and contents.",
+  "No Slicer build, load, or test was run; the Slicer API usage (e.g., slicer.qMRMLThreeDWidget, vtkMRMLViewNode) was assessed from code reading only.",
+  "No license file was found in the listing; a LICENSE in an unlisted location could not be ruled out, though the full file list shows none.",
+  "The module's behavior on the targeted Slicer version was not verified against Slicer documentation."
+ ],
+ "questions_for_author": []
+}

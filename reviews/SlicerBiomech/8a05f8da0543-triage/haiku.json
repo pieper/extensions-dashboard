@@ -1,0 +1,125 @@
+{
+ "purpose": "SlicerBiomech is a Slicer extension bundling four scripted modules (SegmentGeometry, DentalDynamics, FractalDimension, SaveImageStack) for biomechanical and morphometric measurements on 3D specimen segmentations and volumes. It is intended for morphologists and biomechanics researchers who install it through the Extensions Manager.",
+ "summary": "I reviewed the catalog entry, CMake files, the s4ext, LICENSE, README/docs, and the SaveImageStack and FractalDimension modules in full, plus targeted searches of DentalDynamics.py and SegmentGeometry.py. I found no malicious or network-exfiltrating code and no import-time installs. The main concern is an eval() of scene-stored parameter strings in DentalDynamics, plus several soundness bugs (a broken attribute reference in FractalDimension.enter, a broken SaveImageStack test). The license is the 3D Slicer BSD-style agreement, which permits distribution. I could not run the modules or read the two large DentalDynamics/SegmentGeometry files in full, so the verdict is provisional.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No network, telemetry, or credential access found. eval() is applied to parameter-node strings that can come from a loaded scene file (DentalDynamics.py lines 374 and 402), which is code execution from untrusted scene input. The only runtime pip install is on-demand in SaveImageStack and is not confirmed with the user."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Nothing is installed at import or startup; the only pip_install is in SaveImageStack.py line 309 during processing. No torch, Qt, VTK or pinned bundled packages were seen. SegmentGeometry/DentalDynamics bodies were only searched, not fully read."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "EXTENSION_DEPENDS 'SlicerMorph' matches build_dependencies. CMake lists scripts and resources for each module and the module directories exist per the file list. A 2 MB screenshot PNG is committed, which is minor. The source revision is a branch ('main'), not a pinned commit."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.md is the 3D Slicer Contribution and Software License (BSD-style) covering redistribution. It carries a research-only/no-clinical-use clause (Part B, para. 4) that users should know about."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "FractalDimension.py enter() references self.segmentationSelector, which is not defined (should be self.ui.segmentationSelector), so entering the module raises. SaveImageStack tests call process with the wrong signature, and BitChanger calls arrayFromVolume on a possibly None node. FractalDimension has leftover unfinished code (run method) and prints entire arrays."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Docs and tutorials exist for SegmentGeometry and DentalDynamics, with a citation. Unit tests are effectively disabled (commented-out Python test CMake) and the generated test classes are broken. FractalDimension and SaveImageStack have template help text and no docs or disclaimers."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "eval() on scene-stored parameter strings allows code execution from a loaded scene",
+   "file": "DentalDynamics/DentalDynamics.py",
+   "line_start": 374,
+   "line_end": 374,
+   "evidence": "self.ui.SegmentSelectorWidget.setSelectedSegmentIDs(eval(self._parameterNode.GetParameter(\"Segments\")))",
+   "explanation": "DentalDynamics reads the 'Segments' and 'FlipSegments' parameter strings from the parameter node and passes them to eval(). Parameter nodes are restored from saved .mrb scene files, which users share. A crafted scene with a malicious parameter value would execute arbitrary Python when the module GUI updates. The value is only written by the module as str() of a list, so ast.literal_eval or parsing would be sufficient.",
+   "suggestion": "Replace eval with ast.literal_eval (or store the list as JSON) for both 'Segments' and 'FlipSegments' (lines 374 and 402).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "FractalDimension.enter() references an undefined attribute and raises",
+   "file": "FractalDimension/FractalDimension.py",
+   "line_start": 165,
+   "line_end": 167,
+   "evidence": "if self.segmentationSelector.currentNode() is None:",
+   "explanation": "enter() is called every time the module is opened. It accesses self.segmentationSelector, which is never defined on the widget; the selector is stored as self.ui.segmentationSelector. This raises AttributeError on every module entry, so the default segmentation selection never works.",
+   "suggestion": "Use self.ui.segmentationSelector in enter() and guard for a missing widget.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SaveImageStack test calls process() with a wrong signature",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 441,
+   "line_end": 441,
+   "evidence": "logic.process(inputVolume, outputVolume, threshold, True)",
+   "explanation": "The test calls logic.process(inputVolume, outputVolume, threshold, True), but process() takes (inputVolume, axisIndex, exportPath, filename, fileformat, progressCallback). The test also references a SampleData dataset and threshold assertions copied from another module, so it would fail if run.",
+   "suggestion": "Rewrite the test for the real SaveImageStack API, or remove it and enable a working test.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Log file silently overwritten and output directory not validated",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 336,
+   "line_end": 336,
+   "evidence": "with open(meta_path, \"w\") as file:",
+   "explanation": "process() opens '<exportPath>/<filename>_log.txt' in write mode without checking for an existing file, so any prior log with that name is overwritten. The image stack is written to a directory that may already contain files with the same prefix, with no confirmation.",
+   "suggestion": "Warn or refuse when the log or stack directory already exists, or append a timestamp.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "imageio installed at runtime via pip without user confirmation",
+   "file": "SaveImageStack/SaveImageStack.py",
+   "line_start": 306,
+   "line_end": 310,
+   "evidence": "try:\n  import imageio\nexcept ModuleNotFoundError:\n  slicer.util.pip_install(\"imageio\")",
+   "explanation": "SaveImageStack installs the imageio package into Slicer's Python environment when Save is pressed and the import fails. The install is not confirmed with the user and imageio is not declared as a dependency. This is not at import or startup, so the impact is limited.",
+   "suggestion": "Ask the user for consent (or use a Slicer-provided dependency) before pip install.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unfinished and leftover code in FractalDimension",
+   "file": "FractalDimension/FractalDimension.py",
+   "line_start": 579,
+   "line_end": 582,
+   "evidence": "def run(self,tableNode):",
+   "explanation": "The module has an empty run() method that references tableNode and an undefined registerSampleData in tests. onFD() prints full label arrays and includes duplicated padArray and fractal-dimension calculations, which are debug artifacts that slow down large volumes and clutter the console.",
+   "suggestion": "Remove dead code and debug prints, and make the test functional or disable it explicitly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Research-only, not-for-clinical-use terms are not stated to users",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 8,
+   "evidence": "This is the repository for the SlicerBiomech extension for <a href=\"https://slicer.org/\" target =\"_blank\">3D Slicer</a>.",
+   "explanation": "The license states the software is for research purposes only and clinical applications are not recommended. The README and module help text do not include this disclaimer, which matters for the DentalDynamics bite-force and tooth-stress outputs that some users may interpret clinically.",
+   "suggestion": "Add a short research-use disclaimer to README and the module helpText.",
+   "confidence": "low"
+  }
+ ],
+ "not_checked": [
+  "DentalDynamics/DentalDynamics.py (about 2,169 lines) and SegmentGeometry/SegmentGeometry.py (about 2,700 lines) were only searched for risky patterns, not read in full.",
+  "The large binary PNGs and the referenced screenshot URLs were not inspected.",
+  "The SlicerMorph dependency and the SurfaceWrapSolidify recommendation were not verified against upstream.",
+  "No modules were run; the eval() exploit path and the FractalDimension enter() failure are inferred from code reading, not reproduced.",
+  "The pinned scm_revision is 'main'; the exact commit reviewed was not confirmed as the catalog revision."
+ ],
+ "questions_for_author": []
+}

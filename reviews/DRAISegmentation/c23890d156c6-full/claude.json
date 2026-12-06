@@ -1,0 +1,104 @@
+{
+ "purpose": "Slicer module that exports the selected CT/CTA volume as NIfTI and uploads it to a DRAI-hosted cloud server for spine/pelvis or aorta-iliac-femoral segmentation. It then downloads the labelmap and loads it as a Segmentation node with 3D surface models.",
+ "summary": "I read the whole module, both CMake files, the README and the LICENSE. I found no obfuscation, code execution, package installs or reviewer-directed text. The main concern is data transport. Medical images, and a persistent device UUID, go to a hard-coded raw-IP server over plain HTTP. A device registration request is sent as soon as the module widget opens, before any consent. The upload itself does have a consent dialog. Smaller problems: uploads and downloads run on the GUI thread, Cancel does not cancel the server job, and there is no clinical-use disclaimer. Licensing (BSD-3) and packaging look fine. The catalog entry uses scm_revision \"main\", which is allowed.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Patient images are uploaded over unencrypted HTTP to a hard-coded IP (DEFAULT_SERVER_URL). A persistent device ID is registered with the server on module open, before consent. The upload does have an explicit consent dialog. Nothing is downloaded and executed, and there is no eval, pickle or archive extraction."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path or environment changes, and no monkey-patching. Only the optional `requests` already bundled in Slicer is imported, with a urllib fallback."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMake installs DRAISegmentation.py and the icon, which exists as a .jpg. EXTENSION_DEPENDS is NA and build_dependencies is empty, which is consistent. The revision is the branch 'main', which is allowed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "BSD 3-Clause LICENSE is present. The inference service and its models are remote and their terms are not stated. Using the cloud service may be subject to separate terms of service, which are not documented."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Export, upload (300 s timeout) and download run synchronously on the GUI thread. Cancel only stops polling and leaves the server job running. The timeout counts poll ticks rather than wall-clock time. Result NIfTI is loaded without validation. Tests only check that a device ID exists."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "It fills a real need, with a README, screenshots and a clear UI. It depends entirely on a proprietary hosted service. There is no sample data, no model provenance or validation information, no clinical-use or research-only disclaimer, and no stated terms of service or availability guarantee."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Medical images and device ID sent over plaintext HTTP to a hard-coded IP address",
+   "file": "DRAISegmentation/DRAISegmentation.py",
+   "line_start": 33,
+   "line_end": 33,
+   "evidence": "DEFAULT_SERVER_URL = \"http://209.20.158.219:8000\"",
+   "explanation": "The default server is an unencrypted http:// endpoint on a raw IP. CT volumes (potentially PHI) and the device identifier travel without TLS, so anyone on the network path can read or tamper with the upload and the returned segmentation. The returned result is loaded directly into the scene. The claims 'securely processed' and 'deleted immediately' cannot be verified from the client.",
+   "suggestion": "Serve the API over HTTPS with a proper hostname and certificate, and use that as the default. Refuse or warn loudly on non-HTTPS URLs. Document the server operator, its location and its retention policy.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Device registration sent when the module opens, before any consent",
+   "file": "DRAISegmentation/DRAISegmentation.py",
+   "line_start": 89,
+   "line_end": 90,
+   "evidence": "self.logic = DRAISegmentationLogic()\n        self.logic.ensureDeviceRegistered()",
+   "explanation": "setup() calls ensureDeviceRegistered(), which POSTs a persistent UUID to the server as soon as the module panel is opened. This is the first time the module widget is created, and it happens before the user sees the consent dialog or clicks anything. The UUID is a persistent identifier that is also sent as a header on every request. The privacy text covers only image upload.",
+   "suggestion": "Register lazily, only after the user accepts the consent dialog. Disclose the device ID in the privacy notice.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Consent text names the DRAI server even when the user changes the server URL",
+   "file": "DRAISegmentation/DRAISegmentation.py",
+   "line_start": 270,
+   "line_end": 274,
+   "evidence": "\"Your medical image will be uploaded to the DRAI server for \"\n            \"AI segmentation processing.\\n\\n\"",
+   "explanation": "The consent dialog says the image goes to 'the DRAI server' and gives retention guarantees. The editable URL can point elsewhere, and the dialog does not show the actual destination host.",
+   "suggestion": "Show the actual destination URL in the consent dialog.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Blocking network I/O on the GUI thread; Cancel does not cancel the server job",
+   "file": "DRAISegmentation/DRAISegmentation.py",
+   "line_start": 257,
+   "line_end": 261,
+   "evidence": "def _onCancelClicked(self, _checked):\n        self._stopPolling()\n        self._currentJobId = None",
+   "explanation": "Volume upload (timeout 300 s), result download and the polling HTTP calls run in the main thread, so Slicer freezes during large uploads. Cancel only stops the local timer, so the image stays on the server until its own processing finishes. The 10-minute timeout is counted in 5 s ticks rather than elapsed time, so it can be exceeded when calls are slow.",
+   "suggestion": "Run transfers in a worker thread with progress reporting. Call a server cancel/delete endpoint on Cancel, and use wall-clock timeouts.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer or model validation information",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 16,
+   "evidence": "We will keep adding new models.",
+   "explanation": "The module segments patient anatomy with proprietary models but states no intended-use limits, model provenance or validation, and no terms of service for the hosted API.",
+   "suggestion": "Add a research-use/not-for-diagnosis disclaimer, link to model validation details, and state the service terms and availability.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The server-side implementation, its retention behavior and its security",
+  "Whether the remote server is currently reachable",
+  "Contents of the icon and screenshot images",
+  "Runtime behavior inside Slicer"
+ ],
+ "questions_for_author": [
+  "Can the server be served over HTTPS with a domain name? Who operates it, and where is it hosted?",
+  "How is the 'deleted immediately' claim enforced and audited, and is any metadata or the device ID logged?",
+  "What is the long-term availability and cost model of the hosted service?"
+ ]
+}

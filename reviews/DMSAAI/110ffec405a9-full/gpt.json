@@ -1,0 +1,80 @@
+{
+ "purpose": "DMSAAI analyzes planar Tc-99m DMSA kidney scintigraphy using automated segmentation, split renal function calculations, and AI-assisted evaluation. It is intended for researchers and nuclear medicine users working in 3D Slicer.",
+ "summary": "The extension has useful documentation, tests, and an MIT license for its own code. However, its legacy PyTorch fallback can deserialize attacker-controlled model files with unrestricted pickle. Automatic view selection can also combine studies from different patients, producing invalid results; this is non-blocking correctness feedback under the index policy. The model weights and their distribution terms, remote revision resolution, and actual builds could not be verified. 🔴 Do not merge yet: remove the unsafe deserialization fallback and verify the external model payload and its distribution permission.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected the weight download and loading paths in networks.py and the UI in DMSAAI.py. On older PyTorch versions the code falls back to unrestricted torch.load on downloaded or user-supplied weights, allowing arbitrary code execution if a weight file is malicious."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "DMSAAI.py checks for PyTorch and directs users to PyTorch Utils; MONAI and einops are installed on explicit user action or confirmation. I could not inspect the resolved MONAI package metadata to verify whether pip could replace the existing PyTorch or bundled packages."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "The two CMake files list the inspected Python modules and resources, and EXTENSION_DEPENDS matches the supplied PyTorch catalog dependency. Remote source access, branch resolution, catalog validation, and a Slicer build could not be verified."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "LICENSE.txt grants MIT distribution rights for the extension, but the separately hosted and downloaded model files and their license were not available for inspection."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Reviewed view selection, preprocessing, quantification, and inference. Automatic selection can pair views from unrelated patients or studies, and anterior masks are mirrored without registration; the tests inspected do not cover these situations."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md provides installation, usage, a research-only disclaimer, and test instructions; Testing/test_pipeline.py includes synthetic and optional sample tests. The inspected material does not establish independent validation or model performance."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Legacy PyTorch fallback deserializes model files with unrestricted pickle",
+   "file": "DMSAAI/DMSAAILib/networks.py",
+   "line_start": 94,
+   "line_end": 99,
+   "evidence": "def _load(model, path, device):\n    import torch\n    try:\n        state = torch.load(path, map_location=device, weights_only=True)\n    except TypeError:  # torch < 1.13\n        state = torch.load(path, map_location=device)",
+   "explanation": "When a user's installed PyTorch does not support weights_only, inference loads downloaded or user-selected .pth files using unrestricted pickle. A malicious or substituted model file can execute arbitrary code in the Slicer process; downloaded files are taken from a moving branch without a verified digest.",
+   "suggestion": "Require a PyTorch version supporting safe weights-only loading and fail closed instead of falling back; pin and verify model file hashes or use a non-executable weights format.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Automatic selection can combine anterior and posterior views from different studies",
+   "file": "DMSAAI/DMSAAI.py",
+   "line_start": 738,
+   "line_end": 746,
+   "evidence": "    def findViews(self, nodes):\n        \"\"\"First volume of each view (ANT, POST, obliques) among the nodes. Analysis nodes are skipped.\"\"\"\n        found = {}\n        for node in nodes:\n            if node is None or not node.IsA(\"vtkMRMLScalarVolumeNode\") or node.GetAttribute(volumes.ATTR_ROLE):\n                continue\n            view = volumes.guess_view_of_node(node)\n            if view in dicomviews.VIEW_KEYS and view not in found:\n                found[view] = node",
+   "explanation": "Scene detection selects the first node per view without matching patient or study identifiers; prepare then uses the selected anterior and posterior together for geometric-mean SRF. With multiple patients or studies loaded, the displayed patient is based on the posterior node and the calculated result can silently use an unrelated anterior image. This correctness issue is non-blocking under the index admission policy.",
+   "suggestion": "Match patient and StudyInstanceUID before automatically pairing views, and warn or require explicit confirmation if matching metadata is unavailable.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Geometric-mean ROI assumes anterior and posterior images are perfectly aligned",
+   "file": "DMSAAI/DMSAAILib/processing.py",
+   "line_start": 112,
+   "line_end": 114,
+   "evidence": "def anterior_mask(posterior_mask):\n    \"\"\"The anterior view is the mirror image of the posterior view.\"\"\"\n    return np.fliplr(posterior_mask)",
+   "explanation": "The anterior ROI is the mirrored posterior ROI without registration or any alignment check. If acquisition positioning or field of view differs, anterior counts can be taken from the wrong pixels and geometric-mean SRF becomes inaccurate despite apparently valid output. This is non-blocking correctness feedback.",
+   "suggestion": "Provide registration or an editable anterior ROI and warn users to verify its placement before interpreting geometric-mean results.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Remote GitHub repository and catalog branch could not be independently accessed or resolved to the supplied commit 110ffec405a958b8cbcbbf0c5bb3c11b63f5c0c0; exact revision of the provided checkout is not independently verified.",
+  "External model files, their integrity, availability, provenance, and applicable distribution terms were unavailable.",
+  "Resolved MONAI and einops dependency metadata and effects on the shared Python environment were not verified.",
+  "No Slicer build, runtime inference, network access, tests, or CI results were run or inspected.",
+  "Binary images and color-map data were not audited for content; repository history and submission checklist were unavailable."
+ ],
+ "questions_for_author": [
+  "Where are the license and redistribution terms for all downloaded model weights, and can an immutable release and checksums be provided?",
+  "Can safe weight loading be required for every supported PyTorch version?"
+ ]
+}
