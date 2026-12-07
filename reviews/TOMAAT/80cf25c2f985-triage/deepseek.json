@@ -1,0 +1,215 @@
+{
+ "purpose": "TOMAAT lets a Slicer user send a selected volume, fiducials or transform to a remote deep-learning inference service (either a user-entered URL or one listed by a public discovery server) and loads the returned label map, mesh, fiducials or transform back into the scene. It is aimed at researchers experimenting with cloud-based segmentation, not clinical use.",
+ "summary": "Data transmission is disclosed and gated by an explicit Submit/Stop dialog, and GPL-3.0 is present, so distribution permission is clear. However, `utils/dependencies.py` is imported at module import and silently runs `slicer.util.pip_install` for requests_toolbelt and pyOpenSSL, changing Slicer's shared Python environment for every user at startup. The server response field `data['label']` is used unsanitised in a file path, allowing a malicious service to write files outside the temp directory. TLS trust is trust-on-first-use with verification disabled while fetching fingerprints, and the fingerprint store is written into the extension install directory. Several Slicer-5 incompatibilities (loadMarkupsFiducialList) and no tests.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Sending images off-machine is disclosed in helpText/README and gated by an explicit confirmation dialog (TOMAAT.py:330-342), which is acceptable opt-in. But receive_label_volume builds a path from the server-supplied data['label'] (TOMAAT.py:491) and tls.py disables certificate and hostname verification when fetching fingerprints (tls.py:111-112), so a malicious or spoofed service can write files outside the temp folder."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "TOMAAT.py:1 imports utils.dependencies, which at import time runs slicer.util.pip_install('requests_toolbelt') and pip_install('pyOpenSSL') (dependencies.py:15-37) with no user confirmation; Slicer imports scripted modules at startup, so this modifies the shared Python environment for users who never open the module."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "TOMAAT/CMakeLists.txt installs all four Python files listed in MODULE_PYTHON_SCRIPTS and both icons, and EXTENSION_DEPENDS \"NA\" matches build_dependencies []. However slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py) is registered while TOMAAT.py defines no test class, so the ctest entry cannot run."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "A full GPL-3.0 LICENSE is present at the repository root, permitting redistribution of the extension source. The README adds a use restriction ('Any use of this software for finalities other than \"having fun with it\" is prohibited', README.md:6) that is inconsistent with GPL-3.0 but does not restrict distribution."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several concrete defects: receive_fiducials calls slicer.util.loadMarkupsFiducialList (TOMAAT.py:554), removed in Slicer 5, and never deletes its temp file; the class-level message dict (TOMAAT.py:399) is never reset so stale fields are re-sent; upload runs on the GUI thread with a non-cancellable progress dialog that is never closed on error (TOMAAT.py:352-359)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README explains the GUI, discovery and response types, and the module help text carries a clear research-only/no-privacy disclaimer. There are no tests, no sample data or tutorial, the README's protocol sections are marked OUTDATED, and the default discovery host (tomaat.cloud) is a third-party service whose availability and terms I could not verify."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "pip installs run at module import, modifying Slicer's shared Python environment",
+   "file": "TOMAAT/utils/dependencies.py",
+   "line_start": 15,
+   "line_end": 37,
+   "evidence": "# install requests\ntry:\n  import requests\nexcept:\n  pip_install('requests')",
+   "explanation": "TOMAAT.py line 1 does `from utils import dependencies as tomaatdependencies`, so this file executes whenever Slicer imports the scripted module (i.e. at startup for every user who installed the extension). If requests_toolbelt or pyOpenSSL are missing it silently runs slicer.util.pip_install('requests_toolbelt') / pip_install('pyOpenSSL') into Slicer's bundled Python, with no user confirmation and even for users who never open the module. pyOpenSSL pulls cryptography, which can conflict with the version Slicer bundles, breaking other extensions.",
+   "suggestion": "Remove the import-time installs; import requests_toolbelt/pyOpenSSL lazily inside the functions that need them and, if missing, ask the user before installing (or declare the dependency in the extension metadata).",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Server-controlled label used unsanitised in a file path (write outside temp dir)",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 490,
+   "line_end": 493,
+   "evidence": "tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')\n        with open(tmp_segmentation_mha, 'wb') as f:\n            f.write(__base64_decode__( data['content'] ))",
+   "explanation": "`data['label']` comes from the remote server's JSON response. A malicious or compromised service (reachable via the public discovery list, or a MITM on the plain-HTTP discovery channel) can return a label such as '../../../../home/user/.config/...' so the base64 payload is written to an arbitrary directory outside the temp folder, with an attacker-chosen name suffix. The file is then loaded as a label volume, so the write is not even visible to the user.",
+   "suggestion": "Generate the filename locally (e.g. uuid4) and never incorporate server-supplied strings into paths; validate that the resolved path stays inside savepath.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Trust-on-first-use pinning with certificate and hostname verification disabled",
+   "file": "TOMAAT/utils/tls.py",
+   "line_start": 108,
+   "line_end": 123,
+   "evidence": "ctx = ssl.create_default_context()\n        ctx.check_hostname = False\n        ctx.verify_mode = ssl.CERT_NONE",
+   "explanation": "Fingerprints are fetched over an unauthenticated connection and then pinned (TOMAAT.py:367-375 asks the user to trust them 'in the future'). A MITM present at first contact gets its certificate pinned permanently, after which SSLUtil.get/post use `s.verify = False` with the FingerprintAdapter (tls.py:39-40, 70-71) and all subsequent medical-image uploads go to the attacker. The user is shown only a hash, which they cannot meaningfully check.",
+   "suggestion": "Prefer the system CA store; if self-signed certificates must be supported, require the user to supply/verify the fingerprint out of band and never disable hostname checking silently.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Fingerprint store written into the extension installation directory",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 402,
+   "line_end": 404,
+   "evidence": "fingerprint_file = os.path.join(os.path.dirname(__file__), \"known_hosts.json\")\n    if os.path.exists(fingerprint_file):\n        SSLUtil.loadFingerprintsFromFile(fingerprint_file)",
+   "explanation": "Trusted-host fingerprints are persisted next to the module source (writeFingerprintFile, TOMAAT.py:710-716). On system-wide or read-only installs (Program Files, root-owned extension folders) the write raises an uncaught exception after the user has already approved the host, and it modifies files owned by the installation rather than user settings.",
+   "suggestion": "Store the fingerprint file in a per-user Slicer settings directory (e.g. slicer.app.userSettings() or QStandardPaths) and handle write failures gracefully.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Fiducial responses use an API removed in Slicer 5 and leak the temp file",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 548,
+   "line_end": 554,
+   "evidence": "with open(tmp_fiducials_fcsv, 'wb') as f:\n            f.write(prefix.encode(\"utf-8\"))\n            for i,row in enumerate(data['content'].split(\";\")):\n                x,y,z = row.split(\",\")\n                f.write(\"\\n{},{},{},{},0,0,0,1,1,1,0,{},{},\".format(\"Fid-ID\"+str(i),x,y,z,\"Fid-\"+str(i+1)).encode(\"utf-8\"))\n\n        slicer.util.loadMarkupsFiducialList(tmp_fiducials_fcsv)",
+   "explanation": "`slicer.util.loadMarkupsFiducialList` no longer exists in Slicer 5 (replaced by loadMarkups), so any server returning a 'Fiducials' response raises AttributeError and the result is lost; the exception is swallowed by the generic handler in onApplyButton. The temp .fcsv is also never removed, unlike the other receive_* methods.",
+   "suggestion": "Use slicer.util.loadMarkups (with a version check) and delete the temporary file in a finally block.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Class-level message dict is never reset, so stale data is re-sent",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 398,
+   "line_end": 406,
+   "evidence": "class TOMAATLogic(ScriptedLoadableModuleLogic):\n    message = {}\n    savepath = tempfile.gettempdir()\n    node_name = None",
+   "explanation": "`message` and `list_files_cleanup` are class attributes shared by every TOMAATLogic instance and are never cleared between runs. Fields from a previous request (e.g. a volume sent to a different destination key) remain in the multipart body of later requests, so data the user did not select in the current session can be uploaded to a different server.",
+   "suggestion": "Initialise self.message = {} and self.list_files_cleanup = [] in __init__ (or at the start of run()).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Upload runs on the GUI thread with a non-cancellable progress dialog that is never closed on error",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 352,
+   "line_end": 359,
+   "evidence": "progress_bar = slicer.util.createProgressDialog(labelText=\"Uploading to remote server\",\n                                                      windowTitle=\"Uploading...\")\n          progress_bar.setCancelButton(0)\n\n          try:\n              logic.run(self.widgets, self.predictionUrl, progress_bar)\n          except Exception as e:\n              slicer.util.messageBox(\"Error during remote processing\")",
+   "explanation": "The whole base64 encoding and HTTP POST (potentially hundreds of MB) executes synchronously in the GUI thread, freezing Slicer, and the progress dialog has no cancel button. If the request fails, the dialog is never closed and the exception text is discarded, so the user cannot tell what went wrong.",
+   "suggestion": "Run the transfer in a slicer.util.ProgressDialog/cliNode or a worker thread, keep the cancel button, close the dialog in a finally block, and show the exception message.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "KeyError when the selected transform is a generic vtkMRMLTransformNode",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 456,
+   "line_end": 464,
+   "evidence": "transformType = \"\"\n        if isinstance(selected_node, slicer.vtkMRMLGridTransformNode):\n            transformType = \"grid\"\n        elif isinstance(selected_node, slicer.vtkMRMLBSplineTransformNode):\n            transformType = \"bspline\"\n        elif isinstance(selected_node, slicer.vtkMRMLLinearTransformNode):\n            transformType = \"linear\"\n\n        tmp_transform = os.path.join(self.savepath, str(id) + dtype[transformType])",
+   "explanation": "TransformWidget accepts 'vtkMRMLTransformNode' (utils/ui.py:114), but only the three subclasses set transformType; for any other transform node transformType stays '' and dtype[''] raises KeyError, aborting the whole request with the generic 'Error during remote processing' message.",
+   "suggestion": "Reject unsupported transform types with a clear message before saving, or derive the type from the node class name.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Received transform filename depends on self.node_name, which may be None",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 565,
+   "line_end": 567,
+   "evidence": "tmp_transform = os.path.join(self.savepath, self.node_name + '_result' + dtype[transformType])\n        with open(tmp_transform, 'wb') as f:\n            f.write(__base64_decode__( data['content'] ))",
+   "explanation": "node_name is only set when a volume or transform was uploaded (TOMAAT.py:414, 467). If a server returns a Transform* response for a request that contained only fiducials/sliders, node_name is None and the concatenation raises TypeError; the user's node name is also used verbatim in a path, so names containing '/' write into subdirectories.",
+   "suggestion": "Use a uuid-based temporary filename and rename/annotate the loaded node afterwards.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Unit test registered in CMake but no test class exists",
+   "file": "TOMAAT/CMakeLists.txt",
+   "line_start": 27,
+   "line_end": 34,
+   "evidence": "if(BUILD_TESTING)\n\n    # Register the unittest subclass in the main script as a ctest.\n    # Note that the test will also be available at runtime.\n    slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "TOMAAT.py defines no TOMAATTest class (only TOMAAT, TOMAATWidget, TOMAATLogic, ServiceDiscoveryLogic, InterfaceDiscoveryLogic), so the registered ctest has nothing to run and will fail or be empty; the extension ships with no automated verification at all.",
+   "suggestion": "Add a TOMAATTest(ScriptedLoadableModuleTest) class with at least a smoke test, or remove the registration.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Service discovery over plain HTTP can inject arbitrary service endpoints",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 123,
+   "line_end": 123,
+   "evidence": "self.urlBoxManagedConnection = add_textbox(\"http://tomaat.cloud:8001/discover\")",
+   "explanation": "The discovery request (ServiceDiscoveryLogic.run, TOMAAT.py:725) uses unauthenticated HTTP, so anyone on the network path can return a list of services with attacker-controlled prediction_url/interface_url and descriptions. The subsequent HTTPS check plus fingerprint prompt limits the damage, but the user is choosing a service based on unauthenticated metadata.",
+   "suggestion": "Use HTTPS for discovery and/or sign the discovery response; at minimum warn that the service list is unauthenticated.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Delayed responses are polled only once",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 585,
+   "line_end": 591,
+   "evidence": "def check_response():\n            print('TRYING TO OBTAIN DELAYED RESPONSE')\n            reply = SSLUtil.post(delayed_url, data={'request_id': data['request_id']}, timeout=5.0)\n            responses_json = reply.json()\n            self.process_responses(responses_json, server_url)\n\n        timer.singleShot(1000, check_response)",
+   "explanation": "A 'DelayedResponse' is polled exactly once, one second later. If the remote job is not finished, the user silently gets no result and no indication that processing is still pending; exceptions inside the timer callback are also unhandled.",
+   "suggestion": "Poll with a bounded retry/backoff loop, show progress, and report timeout to the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Generic top-level package name 'utils' added to Slicer's sys.path",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "from utils import dependencies as tomaatdependencies",
+   "explanation": "Slicer adds each scripted module's directory to sys.path, so this creates a top-level package named `utils` that can shadow, or be shadowed by, another extension's `utils` package, causing import errors or executing the wrong module's code.",
+   "suggestion": "Rename the package to something unique (e.g. TOMAATUtils) or use relative imports within a uniquely named package.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "README adds a use restriction inconsistent with GPL-3.0",
+   "file": "README.md",
+   "line_start": 6,
+   "line_end": 6,
+   "evidence": "Any use of this software for finalities other than \"having fun with it\" is prohibited.",
+   "explanation": "The repository is GPL-3.0 (LICENSE), which grants unrestricted use, so this README sentence is a conflicting additional term. It does not restrict distribution, so it is not a distribution-permission blocker, but it should be reconciled with the license text.",
+   "suggestion": "Reword the disclaimer as a research-use warning rather than a prohibition, or state it as an additional term under GPL-3.0 section 7.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not verify the remote services (tomaat.cloud discovery/prediction endpoints) or the TOMAAT backend's data-retention and privacy behaviour; only the client-side disclosure text was reviewed.",
+  "Could not verify whether Slicer bundles requests_toolbelt/pyOpenSSL in the targeted Slicer version, so the exact set of packages actually installed at import is unconfirmed.",
+  "Could not run the extension build, ctest, or Slicer to confirm the Slicer-5 API incompatibilities (loadMarkupsFiducialList, loadMarkupsFiducialList removal) empirically.",
+  "Could not inspect the binary icon files (TOMAAT.png, TOMAAT_INFO.png) beyond their presence and size.",
+  "Could not verify the exact source revision 80cf25c2f985c38c81ad6c7aaa5b252954604d12 against the repository; review is based on the files provided, and the catalog entry pins scm_revision 'master' rather than a fixed commit.",
+  "Could not check the repository's CI status, issue tracker, or maintenance activity."
+ ],
+ "questions_for_author": [
+  "Why are requests_toolbelt and pyOpenSSL installed at module import instead of being declared as dependencies or installed after user confirmation?",
+  "Is the server-supplied 'label' field intended to be used as a filename, and can it be replaced by a locally generated name?",
+  "Is the TOMAAT backend service still running, and what are its data-retention and privacy terms?",
+  "Is the README statement prohibiting use other than 'having fun' intended as a license restriction on top of GPL-3.0?"
+ ]
+}

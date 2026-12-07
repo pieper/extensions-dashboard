@@ -1,0 +1,112 @@
+{
+ "purpose": "DiffusionQC provides automated quality control and interactive visual review for diffusion-weighted MRI (DWI) volumes in 3D Slicer. It computes Kullback-Leibler (KL) divergence between consecutive slices across diffusion gradients to flag signal dropouts and allows researchers to inspect, keep, or discard gradients before saving a cleaned DWI volume.",
+ "summary": "DiffusionQC is a legitimate diffusion MRI gradient quality-control extension from Brigham and Women's Hospital with a clear BSD/Slicer-style license, good documentation, and no safety or security issues. However, it has several compatibility and environment issues on modern Slicer 5: its SuperBuild runs `pip install ... --upgrade` into a prefix added to Slicer's `PYTHONPATH` (risking conflicting `numpy` versions across Slicer), `gradient_process.py` saves and loads a ragged list with `np.save`/`np.load` (which fails in NumPy >= 1.19), and `slicerUserInteraction.py` calls `exit(0)` on empty table selection (which can terminate the Slicer GUI).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected all Python, CMake, and XML files in the repository. No network requests, telemetry, malicious code, or unsafe command execution were found; `subprocess.check_output` is only used with a list of arguments to invoke SlicerDMRI's `DiffusionWeightedVolumeMasking` CLI, and `eval` in `Test/run_test.py` only evaluates hardcoded variable names."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Inspected `SuperBuild/External_python-diffusionqclib.cmake`, `CMakeLists.txt`, and all Python modules. The SuperBuild runs `pip install plumbum nibabel pynrrd --prefix ... --upgrade` and adds that prefix to `PYTHONPATH_LAUNCHER_BUILD`, which installs and upgrades transitive dependencies such as `numpy` into the shared Slicer Python environment. `nhdr_write.py` and `bval_bvec_io.py` also mutate `np.set_printoptions` globally and temporarily redirect `sys.stdout`."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Inspected `CMakeLists.txt`, `SuperBuild.cmake`, `SuperBuild/External_python-diffusionqclib.cmake`, `SlicerDiffusionQC/CMakeLists.txt`, and `diffusionQC/CMakeLists.txt`. `EXTENSION_DEPENDS` (\"SlicerDMRI\") matches `build_dependencies` in the catalog entry, and all scripted and CLI module files are installed by CMake."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Inspected `LICENSE` and `Test/Baseline/SiemensTrio-Syngo2004A-1.nrrd.license.txt`. The repository is licensed under a 3D Slicer-style BSD-compatible license from Brigham and Women's Hospital that explicitly permits use, modification, and distribution, and the test dataset is licensed under Apache 2.0."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected `SlicerDiffusionQC/GradQC.py`, `SlicerDiffusionQC/gradqclib/slicerUserInteraction.py`, and `diffusionqclib/diffusionqclib/*.py`. Written for Slicer 4.10 / Python 2.7, the code uses `np.save` on a ragged Python list and `np.load` without `allow_pickle=True` (which raises `ValueError` in Slicer 5's NumPy), calls `exit(0)` inside a GUI signal handler when table selection is cleared, and has a broken `minorVersion > 10` check and an unguarded loop in `nextReview()`."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Inspected `README.md`, `SlicerDiffusionQC/GradQC.py`, `diffusionQC/diffusionQC.py`, and `Test/run_test.py`. The extension provides a clear workflow for both automated CLI batch QC and interactive visual review of DWI gradients, with comprehensive user documentation, citation info, and a baseline test suite."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Build-time pip install with --upgrade bundles upgraded transitive dependencies (e.g. numpy) into Slicer's PYTHONPATH",
+   "file": "SuperBuild/External_python-diffusionqclib.cmake",
+   "line_start": 15,
+   "line_end": 20,
+   "evidence": "set(_install_deps COMMAND ${CMAKE_COMMAND}\n    -E env\n    PYTHONNOUSERSITE=1\n    ${PYTHON_EXECUTABLE} -m pip install plumbum nibabel pynrrd\n                                --prefix \"${python_packages_DIR_NATIVE_DIR}\" --upgrade\n    )",
+   "explanation": "Running `pip install plumbum nibabel pynrrd --prefix ... --upgrade` at build time without `--no-deps` or constraints downloads and upgrades transitive dependencies (including `numpy` and `packaging` required by `nibabel` and `pynrrd`) into the extension's bundled Python package directory, which is prepended to `PYTHONPATH` for the entire Slicer session. Bundling a separate, newer copy of `numpy` in the extension's site-packages can conflict with Slicer's built-in `numpy` and compiled C/C++/VTK/ITK extensions across all of Slicer, even for users who never open `GradQC`.",
+   "suggestion": "Avoid `--upgrade` or avoid pulling already-bundled Slicer packages such as `numpy` into the extension prefix, or install required packages on demand via `slicer.util.pip_install` when the module is actually used.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Saving and loading a ragged list with np.save/np.load fails in NumPy >= 1.19 (Slicer 5)",
+   "file": "diffusionqclib/diffusionqclib/gradient_process.py",
+   "line_start": 234,
+   "line_end": 234,
+   "evidence": "    np.save(dqc_temp_file, [mri, M, grad_axis, slice_axis, totalGradients, visualMode])",
+   "explanation": "`np.save` is called with a heterogeneous Python list `[mri, M, grad_axis, slice_axis, totalGradients, visualMode]` where `mri` (4D), `M` (3D), and scalar elements have different shapes. In NumPy >= 1.19 (bundled in Slicer 5.x), converting ragged sequences to an object array without `dtype=object` raises `ValueError: setting an array element with a sequence`. Furthermore, `np.load(dqc_temp_file)` at line 131 is called without `allow_pickle=True`, which fails in NumPy >= 1.16.3 when loading object arrays. As a result, the CLI processing fails at runtime in modern Slicer.",
+   "suggestion": "Use `np.savez` with named arrays/scalars or pass `allow_pickle=True` with an explicit object array / pickle / shared memory instead of saving a ragged list with `np.save`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Calling exit(0) on empty table selection terminates the Slicer application",
+   "file": "SlicerDiffusionQC/gradqclib/slicerUserInteraction.py",
+   "line_start": 250,
+   "line_end": 254,
+   "evidence": "      # Hack for omitting error when 'File-->Close Scene'\n      try:\n        index = self.tableHandle.selectedIndexes()[0]\n      except:\n        exit(0)",
+   "explanation": "`gradientUpdate` is connected to `qMRMLTableView.selectionChanged()`. When the selection is cleared (for instance, when the user closes the scene or deselects rows in the table), `selectedIndexes()` is empty, raising `IndexError`, and the `except:` block calls `exit(0)`. Calling `exit(0)` inside the Slicer GUI process raises `SystemExit` or terminates the entire Slicer application, causing the user to lose any unsaved work in Slicer.",
+   "suggestion": "Replace `exit(0)` with `return` so that an empty table selection simply does nothing instead of terminating Slicer.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Broken Slicer version check and invalid slicer.cli.run call signature",
+   "file": "SlicerDiffusionQC/GradQC.py",
+   "line_start": 365,
+   "line_end": 370,
+   "evidence": "    if slicer.app.minorVersion>10:\n      # Slicer 4.11\n      cliNode= slicer.cli.run(diffusionQCcli, parameters)\n    else:\n      # Slicer 4.9, 4.10\n      cliNode= slicer.cli.run(diffusionQCcli, None, parameters)",
+   "explanation": "In Slicer 5.x, `slicer.app.majorVersion` is 5 and `slicer.app.minorVersion` is 0, 2, 4, 6, 8, etc. Because `slicer.app.minorVersion > 10` is `False` for Slicer 5.0–5.10, this check takes the legacy Slicer 4.10 branch instead of the intended modern branch (though `slicer.cli.run(module, None, parameters)` happens to still work, whereas `slicer.cli.run(module, parameters)` passes `parameters` as the `node` argument!). In fact, `slicer.cli.run(diffusionQCcli, None, parameters)` is the valid signature in both Slicer 4 and 5, while `slicer.cli.run(diffusionQCcli, parameters)` fails when `minorVersion > 10`.",
+   "suggestion": "Always call `slicer.cli.run(diffusionQCcli, None, parameters)`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "IndexError in nextReview() when wrapping around the end of the gradient list",
+   "file": "SlicerDiffusionQC/gradqclib/slicerUserInteraction.py",
+   "line_start": 323,
+   "line_end": 327,
+   "evidence": "      while self.confidence[i]: # While sure, continue looping for the next unsure\n        i+=1\n\n       # if i== len(self.confidence):\n       #   i= 0 # force to start from beginning",
+   "explanation": "In `nextReview()`, if the current gradient index is after the last unsure gradient in the array, `i` is incremented in the `while self.confidence[i]:` loop until it reaches `len(self.confidence)` without wrapping around (because the wrap-around check is commented out), raising an `IndexError`.",
+   "suggestion": "Uncomment the wrap-around logic `if i == len(self.confidence): i = 0` inside the `while` loop.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global NumPy printoptions mutation and unsafe sys.stdout redirection in nhdr_write.py",
+   "file": "diffusionqclib/diffusionqclib/nhdr_write.py",
+   "line_start": 12,
+   "line_end": 14,
+   "evidence": "PRECISION= 17\n# np.set_printoptions(precision= PRECISION, suppress= True, floatmode= 'maxprec')\nnp.set_printoptions(precision= PRECISION, suppress= True)",
+   "explanation": "Importing `diffusionqclib.nhdr_write` or `diffusionqclib.bval_bvec_io` mutates global NumPy print options (`np.set_printoptions(precision=17, suppress=True)`) for the entire Slicer Python process. In addition, `nhdr_write` temporarily redirects `sys.stdout = f` (lines 73-74, 143) without a `try...finally` block, which leaves `sys.stdout` pointing to a file if an exception occurs while writing the header.",
+   "suggestion": "Use local formatting or `np.printoptions` context manager, and write to the file handle directly with `f.write(...)` or `print(..., file=f)` instead of reassigning `sys.stdout`.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Runtime execution of the CMake SuperBuild and Slicer GUI interaction could not be tested in this static review environment.",
+  "Git LFS binary payloads in Test/Baseline/*.nrrd (pointer files in the git checkout)."
+ ],
+ "questions_for_author": [
+  "Can `SuperBuild/External_python-diffusionqclib.cmake` be updated to avoid upgrading Slicer's bundled packages (like `numpy`) in the shared PYTHONPATH, and can `gradient_process.py` be updated for NumPy >= 1.19 compatibility in Slicer 5?"
+ ]
+}

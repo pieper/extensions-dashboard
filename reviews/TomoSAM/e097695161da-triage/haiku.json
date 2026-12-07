@@ -1,0 +1,114 @@
+{
+ "purpose": "TomoSAM is a 3D Slicer scripted module that uses Meta's Segment Anything Model to help segment tomography volumes, using precomputed image embeddings stored as .pkl files. It is for researchers doing segmentation in Slicer and depends on the PyTorch extension.",
+ "summary": "The module is a plausible, legitimately scoped segmentation tool with a clean CMake layout and correct PyTorch dependency declaration. The main concern is that the .pkl embeddings file is unpickled automatically when a same-named file sits next to an opened volume, so a malicious or swapped .pkl executes code on load. Secondary concerns are unconfirmed runtime pip installs and a 2.5 GB weights download with no user consent step. Licensing is NOSA 1.3, which permits distribution. I reviewed only the main module, logic, CMake files, and README; the UI file, notebook, and environment YAMLs were not inspected.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Embeddings .pkl files are passed to pickle.load (tomosamLogic.py line 141) and are auto-selected when a same-named .pkl sits beside an opened image (tomosam.py lines 566-568), so opening a crafted dataset can execute code. No malicious behavior was found in the code read. The weights download is a fixed HTTPS URL with an MD5 check."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "create_sam() runs on module enter and calls slicer.util.pip_install on a GitHub zip URL (tomosamLogic.py line 66) without a confirmation prompt. PyTorch is handled via PyTorchUtils with confirmation, which is correct. No global monkey-patching or sys.path changes were seen."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "The TomoSAM/CMakeLists.txt lists tomosam.py, tomosamLib/tomosamLogic.py, and the icon and UI files, and these exist in the file listing. EXTENSION_DEPENDS 'PyTorch' matches build_dependencies. Large PNGs are in Resources/Media and are not needed by the build."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the NASA Open Source Agreement v1.3, which permits use, modification, and redistribution with notice and source-availability conditions. The README copyright lines (2017, 2020, 2021) do not match the LICENSE text, which cites OceanWATERS 2020; this is a minor provenance question."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The logic is reasonable, but the MD5 check reads the whole 2.5 GB file into memory (tomosam.py line 446). The embeddings-folder path in onPushEmbeddingsCreate uses os.path.join with a possibly absolute path, and it writes beside the source file rather than in the download folder. Embedding creation runs on the GUI thread with no cancel option, as the dialog itself admits."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The README and in-module help describe installation, workflow, shortcuts, and embedding creation, and a Colab notebook is linked. Tests are limited to WITH_GENERIC_TESTS. The paper citation and tutorial video are provided."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Automatic unpickling of .pkl embeddings found next to an opened image",
+   "file": "TomoSAM/tomosamLib/tomosamLogic.py",
+   "line_start": 140,
+   "line_end": 141,
+   "evidence": "with open(embeddings_filepath, 'rb') as f:\n    self.embeddings = pickle.load(f)",
+   "explanation": "importPKL sets the sibling .pkl path into the embeddings path widget whenever a volume is loaded (tomosam.py 566-568). That widget's currentPathChanged handler calls read_img_embeddings, which runs pickle.load on the file (tomosamLogic.py 140-141) with no integrity check. A user who opens a downloaded dataset with a tampered same-named .pkl runs arbitrary code in Slicer, and the user is not asked to confirm. The tool's own sample data is distributed as a .pkl, so users are likely to trust these files.",
+   "suggestion": "Replace pickle with a safe format (e.g. numpy .npz with allow_pickle=False, or safetensors), or at minimum warn the user before loading a .pkl and document the trust requirement. Do not auto-select a .pkl on volume load without confirmation.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "segment-anything installed via pip at runtime from a GitHub URL without confirmation",
+   "file": "TomoSAM/tomosamLib/tomosamLogic.py",
+   "line_start": 63,
+   "line_end": 67,
+   "evidence": "slicer.util.pip_install(\"https://github.com/facebookresearch/segment-anything/archive/6fdee8f2727f4506cfbbe553e23b895e27956588.zip\")",
+   "explanation": "When segment_anything is not importable, create_sam (called on module enter from initializeParameterNode) runs slicer.util.pip_install on a GitHub archive. The user is not asked first, and the install changes the shared Slicer Python environment. The URL is pinned to a commit, which limits the risk, but this still happens silently.",
+   "suggestion": "Ask the user for confirmation before installing, or declare the package in the extension's install flow with explicit consent. Confirm that the package's install_requires does not pull packages Slicer bundles (not verified here).",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "2.5 GB SAM weights download starts on button press with only a delay notice",
+   "file": "TomoSAM/tomosam.py",
+   "line_start": 434,
+   "line_end": 446,
+   "evidence": "urllib.request.urlretrieve(url, self.sam_weights_path)",
+   "explanation": "onPushSAMweights downloads from a fixed HTTPS URL to the Downloads folder with urlretrieve. The hash is checked only after the full download, and there is no cancel, progress, or disk-space check. This is an explicit user action, so it is not a safety defect, but the file is large and the integrity check is weak.",
+   "suggestion": "Verify the hash on the downloaded file in a streaming manner, handle errors, and show progress. Consider SHA-256 instead of MD5.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Whole-file read for MD5 check",
+   "file": "TomoSAM/tomosam.py",
+   "line_start": 444,
+   "line_end": 446,
+   "evidence": "hashlib.md5(open(self.sam_weights_path, 'rb').read()).hexdigest() != \"4b8939a88964f0f4ff5f5b2642c598a6\"",
+   "explanation": "checkSAMdownload reads the full ~2.5 GB weights file into memory to compute MD5, and does this on each check, including before every embeddings or point action. This can cause large memory spikes and UI stalls.",
+   "suggestion": "Stream the file in chunks, cache the verified result, and close the file handle (the current open() is not closed explicitly).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output path built with os.path.join from a possibly absolute image path",
+   "file": "TomoSAM/tomosam.py",
+   "line_start": 494,
+   "line_end": 494,
+   "evidence": "output_filepath = os.path.join(self.download_location, os.path.splitext(filepath)[0] + \".pkl\")",
+   "explanation": "If filepath is absolute, os.path.join discards self.download_location, so the .pkl is written next to the source image rather than in the download folder. The existence check then returns early if a file is already present, so this does not overwrite existing files, but it writes output into the input data folder unexpectedly.",
+   "suggestion": "Use os.path.basename or a clearly chosen output folder, and let the user choose the output location.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Copyright and license text provenance mismatch",
+   "file": "LICENSE.txt",
+   "line_start": 13,
+   "line_end": 17,
+   "evidence": "Government Agency Original Software Title: Ocean Worlds Autonomy Testbed for",
+   "explanation": "LICENSE.txt names Ocean Worlds Autonomy Testbed (OceanWATERS) as the Original Software and cites 2020, while README.md cites 2017, 2020, and 2021 under PuMA. The grant itself is permissive for distribution, so this is a clarity issue for the catalog, not a blocker.",
+   "suggestion": "Clarify in the README which NASA software the NOSA text covers and add the correct copyright notice.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "TomoSAM/Resources/UI/tomosam.ui (131 KB) and the icon, so widget wiring and the UI file's contents were not verified.",
+  "Embeddings/create_embeddings.ipynb and the environment YAMLs were not read in full; the notebook's pickle.dump was seen only through search.",
+  "The live repository at commit e097695161da163f06d529192179bf6b63262c1e was not fetched; the review is based on the file contents in the prompt. scm_revision is 'main', so the reviewed commit is unknown.",
+  "The segment-anything zip's install_requires, the PyTorchUtils behavior, and the weights URL were not checked against upstream.",
+  "Large PNGs (diagram, workflow) were not inspected; they are not code.",
+  "No tests were executed, and no Slicer runtime check was run."
+ ],
+ "questions_for_author": []
+}

@@ -1,0 +1,114 @@
+{
+ "purpose": "DiffusionQC analyzes diffusion-weighted MRI gradients for potential signal defects and produces filtered images and QC reports. It is intended for researchers who want automatic processing or interactive review in 3D Slicer.",
+ "summary": "The reviewed source has two concrete data-loss paths: different input filenames can share output names, and review callbacks from earlier runs remain connected. It also writes full image data to a predictable home-directory temporary file without guaranteed cleanup. The current NumPy serialization path is incompatible with modern NumPy. 🔴 Do not merge yet: prevent unintended overwrites and protect temporary image data; also verify the catalog revision and external build dependencies.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "I traced input naming, result writes, review signal connections, and temporary image storage in gradient_process.py, saveResults.py, and slicerUserInteraction.py. Different cases can overwrite each other's results, stale callbacks can write earlier cases, and full image data can persist in a predictable home-directory file."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "SuperBuild/External_python-diffusionqclib.cmake installs unpinned packages and dependencies with pip into an extension prefix at build time; current resolved dependencies were not accessible. nhdr_write.py and bval_bvec_io.py change NumPy print settings in the shared process when imported."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "CMakeLists.txt declares SlicerDMRI, matching the supplied catalog entry, and the scripted module lists its Python helpers. The branch revision, external package resolution, installed layout, and actual catalog build could not be verified."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "LICENSE grants redistribution subject to inclusion of Part B and describes the software as designed for research, with clinical applications not recommended. The licenses of dynamically resolved pip dependencies and inclusion of required license terms in the built package could not be verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "I inspected the processing pipeline, mask handling, and review UI. The heterogeneous NumPy temporary array is incompatible with current NumPy, and review controls and observers are not cleaned up."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md describes use, examples, and sample data, and Test/run_test.py supplies a baseline comparison; the test has unreliable pass/fail logic. LICENSE cautions against clinical applications, but validation and current platform compatibility were not verified."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Different input cases silently overwrite the same output files",
+   "file": "diffusionqclib/diffusionqclib/gradient_process.py",
+   "line_start": 204,
+   "line_end": 210,
+   "evidence": "    # Determine outPrefix\n    if outDir is None:\n        outDir = dwiPath.dirname\n    local.path(outDir).mkdir()\n    \n    inPrefix= os.path.splitext(os.path.splitext(dwiPath)[0])[0]\n    outPrefix= os.path.join(outDir, os.path.basename(inPrefix))",
+   "explanation": "For example, subject.v1.nrrd and subject.v2.nrrd both yield the prefix subject. Processing the second case in the same output directory silently replaces the first case's QC arrays and, in automatic mode or on Save, its reports and modified image; mask creation also uses the shared prefix. This can destroy results from a different case without a collision warning.",
+   "suggestion": "Strip only the actual recognized image extension, check every destination for collisions, and require explicit confirmation or use unique output paths before overwriting.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Prior review sessions remain connected and save stale case results",
+   "file": "SlicerDiffusionQC/gradqclib/slicerUserInteraction.py",
+   "line_start": 137,
+   "line_end": 143,
+   "evidence": "    discardButton.connect('clicked(bool)', self.discardGradient)\n    keepButton.connect('clicked(bool)', self.keepGradient)\n    nextButton.connect('clicked(bool)', self.nextReview)\n    sureButton.connect('clicked(bool)', self.makeSure)\n    unsureButton.connect('clicked(bool)', self.makeUnsure)\n    saveButton.connect('clicked(bool)', self.finishInteraction)\n    resetButton.connect('clicked(bool)', self.resetResults)",
+   "explanation": "Each completed visual run creates another review instance and connects it to the same buttons; the disconnect logic at lines 145–165 is commented out. After processing a second case, pressing Save invokes both the current and prior instances, and finishInteraction writes each instance's case and output prefix. Thus saving the new case can silently overwrite the earlier case's outputs with stale review decisions.",
+   "suggestion": "Disconnect all prior session signals and observers before starting another review and during cleanup; make Save operate only on the active case.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Full image data can remain in a predictable home-directory file",
+   "file": "diffusionqclib/diffusionqclib/gradient_process.py",
+   "line_start": 232,
+   "line_end": 237,
+   "evidence": "    print(\"\\n\\nCalculating KL divergences ...\\n\\n\")\n\n    np.save(dqc_temp_file, [mri, M, grad_axis, slice_axis, totalGradients, visualMode])\n    pool = multiprocessing.Pool()  # Use all available cores, otherwise specify the number you want as an argument\n\n    res = pool.map_async(grad_process, range(mri.shape[grad_axis]))",
+   "explanation": "The filename is HOME/tmp_dqc_<pid>.npy (lines 23–26), and it contains the complete MRI and mask. Removal occurs only after successful worker completion at line 246; failures or interruptions leave the data behind. Default file permissions may allow other local users to read the image where the home directory is traversable, and users are not offered a choice of temporary location.",
+   "suggestion": "Use a private temporary directory and restrictive permissions, ensure removal in a finally block, and avoid copying sensitive data to persistent home storage where possible.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Heterogeneous NumPy temporary serialization fails on current NumPy",
+   "file": "diffusionqclib/diffusionqclib/gradient_process.py",
+   "line_start": 232,
+   "line_end": 235,
+   "evidence": "    print(\"\\n\\nCalculating KL divergences ...\\n\\n\")\n\n    np.save(dqc_temp_file, [mri, M, grad_axis, slice_axis, totalGradients, visualMode])\n    pool = multiprocessing.Pool()  # Use all available cores, otherwise specify the number you want as an argument",
+   "explanation": "The list mixes differently shaped image arrays and scalar values. Modern NumPy rejects implicit construction of such a ragged array; older versions that save it as an object array still encounter np.load's default allow_pickle=False in grad_process at line 131. Consequently normal processing cannot reach the QC calculation in these environments. This is a non-blocking correctness issue under the index admission policy.",
+   "suggestion": "Store numeric arrays and scalar metadata separately in a safe format and test against the NumPy version bundled with supported Slicer releases.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Build-time pip resolution can bundle conflicting shared dependencies",
+   "file": "SuperBuild/External_python-diffusionqclib.cmake",
+   "line_start": 15,
+   "line_end": 19,
+   "evidence": "set(_install_deps COMMAND ${CMAKE_COMMAND}\n    -E env\n    PYTHONNOUSERSITE=1\n    ${PYTHON_EXECUTABLE} -m pip install plumbum nibabel pynrrd\n                                --prefix \"${python_packages_DIR_NATIVE_DIR}\" --upgrade",
+   "explanation": "The unpinned build-time pip install resolves current packages and their dependencies, which can include a separate NumPy under the extension prefix. Depending on pip resolution and Slicer's launcher path ordering, this may conflict with Slicer's bundled packages; the exact resolved package set was not available. This is not an install at Slicer startup.",
+   "suggestion": "Review and constrain the dependency strategy against supported Slicer versions, avoid bundling conflicting Slicer-provided packages, and record or inspect resolved artifacts.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Baseline test can report success despite incorrect results",
+   "file": "Test/run_test.py",
+   "line_start": 54,
+   "line_end": 61,
+   "evidence": "        failed= 0\n        for attr in 'csv qc kl con dwi'.split(' '):\n\n            if (eval(attr) - eval(attr+'_test')).sum()>eps:\n                failed+=1\n                print('{} : {} test failed'.format(case, attr))\n            else:\n                print(attr, ' test passed')",
+   "explanation": "Positive and negative differences can cancel, negative-only errors pass, and failures are only printed rather than causing a nonzero exit. CI can therefore pass with incorrect QC outputs.",
+   "suggestion": "Use appropriate absolute-tolerance array assertions and exit nonzero for any mismatch.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "No code, build, tests, or Slicer session were run; there was no shell or network access.",
+  "The supplied source snapshot was reviewed as provided; the commit SHA and the catalog's moving master revision could not be independently resolved or compared.",
+  "Resolved pip package versions, downloaded artifacts and their licenses, SlicerDMRI's implementation, and final package license inclusion were not inspected.",
+  "Git LFS test images and binary sample assets were not inspected; no clinical validation or maintenance history was independently verified."
+ ],
+ "questions_for_author": [
+  "How is the active catalog branch tied to the supplied commit, and can the final package and dependency licenses be verified?"
+ ]
+}

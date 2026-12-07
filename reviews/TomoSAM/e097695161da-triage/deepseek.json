@@ -1,0 +1,144 @@
+{
+ "purpose": "TomoSAM is a 3D Slicer scripted module that lets a user segment 3D tomography (or other volumetric) images slice-by-slice using Meta's Segment Anything Model (SAM), with include/exclude point prompts, mask interpolation between slices, and a helper to precompute SAM image embeddings (.pkl) either locally or on Colab. It targets researchers segmenting porous/tomographic materials and other volumetric data.",
+ "summary": "TomoSAM is a well-documented, published extension with a valid catalog entry (EXTENSION_DEPENDS \"PyTorch\" matches build_dependencies, all Python files installed by CMake, NOSA license present). Two issues should be fixed before offering it: (1) embeddings are loaded with `pickle.load` and the .pkl is auto-loaded from the same folder as any newly added volume, so opening a shared dataset executes arbitrary code with no confirmation; (2) opening the module triggers `slicer.util.pip_install` of segment-anything into Slicer's shared Python environment without asking, which per its declared requirements can pull opencv-python (bundles Qt) and a newer numpy. No telemetry, servers, or reviewer-manipulating text found.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No exfiltration, servers, or obfuscation; the only network use is a user-initiated SAM weight download from dl.fbaipublicfiles.com with a pinned MD5 check (tomosam.py:434-446). However tomosamLogic.py:141 unpickles a user-supplied .pkl, and tomosam.py:562-568 auto-selects that .pkl whenever a volume with a matching name is added, giving a concrete code-execution path from a shared dataset."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "PyTorch is correctly installed through PyTorchUtils with askConfirmation=True (tomosamLogic.py:46-60), but tomosamLogic.py:66 runs slicer.util.pip_install of a segment-anything zip into Slicer's shared environment with no confirmation, and this path is reached simply by opening the module (tomosam.py:152-153). segment-anything's declared requirements include opencv-python (bundles its own Qt) and numpy>=1.24, which can disturb Slicer's bundled packages."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "TomoSAM/CMakeLists.txt installs tomosam.py and tomosamLib/tomosamLogic.py plus the icon and .ui resource; CMakeLists.txt:13 sets EXTENSION_DEPENDS \"PyTorch\", matching the catalog build_dependencies; scm_url/scm_revision (main) resolve to the reviewed source. Only media PNGs (up to 5 MB) are committed as binaries."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE.txt contains the NASA Open Source Agreement 1.3, which grants use, distribution, modification and redistribution (LICENSE.txt:72-108), and README.md:92-100 states the extension is released under NOSA; the downloaded SAM weights come from Meta's Apache-2.0 segment-anything project. The LICENSE text still names a different original work (\"OceanWATERS\", LICENSE.txt:15-16), a copy-paste mismatch rather than a permission gap."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Standard ScriptedLoadableModule structure with parameter node and observers, but heavy work runs on the GUI thread (2.5 GB download at tomosam.py:439, embedding generation at tomosamLogic.py:105-126, which the code itself warns cannot be interrupted), checkSAMdownload reads the whole 2.5 GB file into memory for MD5 (tomosam.py:445-446), and several unguarded node/mask accesses can raise (tomosam.py:250, 404-406)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents installation, embedding preparation, a step-by-step workflow, a tutorial video, downloadable sample data and a SoftwareX paper citation; the module help text lists shortcuts and tips. No automated tests beyond WITH_GENERIC_TESTS, and no clinical-use disclaimer, but the tool is presented as a research segmentation aid."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Embeddings .pkl is unpickled and auto-loaded from the image's folder without confirmation",
+   "file": "TomoSAM/tomosamLib/tomosamLogic.py",
+   "line_start": 140,
+   "line_end": 141,
+   "evidence": "        with open(embeddings_filepath, 'rb') as f:\n            self.embeddings = pickle.load(f)",
+   "explanation": "pickle.load executes arbitrary code from the file. The path is not only chosen manually: tomosam.py:562-568 (importPKL) builds `<image basename>.pkl` next to any newly added volume and, if it exists, calls setCurrentPath on the path widget, whose currentPathChanged signal is wired to pathEmbeddings -> read_img_embeddings (tomosam.py:101, 469-480). A user who drags in a shared dataset (e.g. the sample data linked in README.md:16-17) that ships a companion .pkl therefore runs attacker-controlled code inside Slicer with no prompt. The pickle format is inherent to storing torch tensors, but the silent auto-load is not.",
+   "suggestion": "Do not auto-load a .pkl found next to a volume; require an explicit user action, and warn before unpickling an untrusted file (or store embeddings in a non-executable format such as .npz/.pt with weights_only loading).",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Opening the module pip-installs segment-anything into Slicer's shared Python environment without asking",
+   "file": "TomoSAM/tomosamLib/tomosamLogic.py",
+   "line_start": 62,
+   "line_end": 67,
+   "evidence": "        try:\n            from segment_anything import sam_model_registry, SamPredictor\n        except ModuleNotFoundError:\n            slicer.util.pip_install(\"https://github.com/facebookresearch/segment-anything/archive/6fdee8f2727f4506cfbbe553e23b895e27956588.zip\")",
+   "explanation": "setupPythonRequirements() is reached from create_sam(), which tomosam.py:152-153 calls from initializeParameterNode() on every module enter, so merely opening TomoSAM installs a package into the Slicer environment with no confirmation dialog. segment-anything's declared install requirements (torch, torchvision, opencv-python, pycocotools, numpy) mean pip may pull opencv-python, which bundles its own Qt and is known to break Slicer, and may upgrade/downgrade the numpy Slicer bundles. I could not inspect the pinned commit's setup.py in this environment, so the exact dependency set is unverified.",
+   "suggestion": "Ask the user before installing, and install with constraints that avoid touching Slicer-bundled packages (e.g. `--no-deps` plus explicit, headless-only dependencies, or vendor the small SAM inference code), or document a manual install step.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "2.5 GB weight download and MD5 verification run on the GUI thread and read the whole file into memory",
+   "file": "TomoSAM/tomosam.py",
+   "line_start": 434,
+   "line_end": 446,
+   "evidence": "            urllib.request.urlretrieve(url, self.sam_weights_path)\n...\n        return not os.path.exists(self.sam_weights_path) or not os.path.isfile(self.sam_weights_path) or \\\n            hashlib.md5(open(self.sam_weights_path, 'rb').read()).hexdigest() != \"4b8939a88964f0f4ff5f5b2642c598a6\"",
+   "explanation": "urlretrieve blocks the Qt event loop for the whole multi-minute download with no progress bar or cancel, and checkSAMdownload reads the entire 2.5 GB checkpoint into RAM to hash it (called on every checkSAM, i.e. on each point placement). On low-memory machines this can freeze or exhaust memory. MD5 also gives weak tamper detection compared with SHA-256.",
+   "suggestion": "Download in a background thread/CLI node with progress and cancellation, hash the file in chunks, and prefer SHA-256.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Embedding output path ignores the chosen download folder and can write next to a read-only source",
+   "file": "TomoSAM/tomosam.py",
+   "line_start": 494,
+   "line_end": 494,
+   "evidence": "        output_filepath = os.path.join(self.download_location, os.path.splitext(filepath)[0] + \".pkl\")",
+   "explanation": "os.path.splitext(filepath)[0] is an absolute path, so os.path.join discards self.download_location and the .pkl is written next to the source image — for DICOM-loaded volumes that is the DICOM database cache directory (filepath comes from slicer.dicomDatabase.fileForInstance at line 492), which may be read-only or later cleaned, and it silently pollutes the database folder.",
+   "suggestion": "Use os.path.join(self.download_location, os.path.splitext(os.path.basename(filepath))[0] + \".pkl\") or let the user pick the output file.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unguarded node and mask accesses can raise exceptions during normal use",
+   "file": "TomoSAM/tomosam.py",
+   "line_start": 404,
+   "line_end": 406,
+   "evidence": "        if ((self.logic.slice_direction == 'Red' and self.logic.mask[self.logic.ind].max() != 0) or\n                (self.logic.slice_direction == 'Green' and self.logic.mask[:, self.logic.ind].max() != 0) or\n                (self.logic.slice_direction == 'Yellow' and self.logic.mask[:, :, self.logic.ind].max() != 0)):",
+   "explanation": "logic.mask starts as np.zeros((1,1,1)) (tomosamLogic.py:19) and is only replaced by backup_mask() once a point is placed, so pressing Accept Mask before any mask exists, or on a slice index beyond the array, raises IndexError. Similarly tomosam.py:250 calls self.ui.markupsInclude.currentNode().GetID() without a None check, and tomosam.py:542 uses the private self.effect.self().onPreview() API, which is fragile across Slicer versions.",
+   "suggestion": "Guard mask indexing against the current mask shape and None node selections, and use the public segment-editor effect API instead of effect.self().",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "LICENSE.txt is the NOSA text for a different NASA project (OceanWATERS)",
+   "file": "LICENSE.txt",
+   "line_start": 15,
+   "line_end": 16,
+   "evidence": "Government Agency Original Software Title: Ocean Worlds Autonomy Testbed for\nExploration Research and Simulation (OceanWATERS)",
+   "explanation": "The bundled agreement grants the needed rights (LICENSE.txt:72-108) and README.md:92-100 states TomoSAM is released under NOSA, so distribution permission is not in doubt; but the agreement's 'Original Software' designation and the 2020 NASA copyright notice (LICENSE.txt:131-133) refer to OceanWATERS, not TomoSAM, which is confusing for downstream redistributors who must reproduce this notice.",
+   "suggestion": "Ship the NOSA text with the correct software title/designation for TomoSAM, or add a short header explaining the derivation from PuMA/OceanWATERS.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Multi-megabyte media PNGs are committed to the source repository",
+   "file": "TomoSAM/Resources/Media/tomosam_workflow.png",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "tomosam_workflow.png (~5 MB) and tomosam_diagram.png (~1.9 MB) are documentation images only and are not installed by TomoSAM/CMakeLists.txt, so they do not affect loading; they only bloat the checkout. Not a defect for admission.",
+   "suggestion": "Optionally move large documentation images to a release asset or downscale them.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No automated tests and no clinical-use disclaimer",
+   "file": "TomoSAM/CMakeLists.txt",
+   "line_start": 16,
+   "line_end": 21,
+   "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS ${MODULE_PYTHON_SCRIPTS}\n  RESOURCES ${MODULE_PYTHON_RESOURCES}\n  WITH_GENERIC_TESTS\n  )",
+   "explanation": "Only Slicer's generic tests are enabled; there are no tests of the SAM inference, embedding round-trip, or interpolation logic. The README documents a research workflow and cites a peer-reviewed SoftwareX paper, but does not state that output must not be used for clinical decisions.",
+   "suggestion": "Add a small test that loads a tiny synthetic volume plus embeddings and checks mask round-tripping, and add a one-line research-use disclaimer.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog pins scm_revision \"main\" (a moving branch), so the reviewed code is the snapshot provided here, not a fixed commit; the stated commit e097695161da163f06d529192179bf6b63262c1e could not be resolved or diffed.",
+  "The dependency metadata of the pinned segment-anything zip (https://github.com/facebookresearch/segment-anything/archive/6fdee8f2727f4506cfbbe553e23b895e27956588.zip) — no network access, so the claim that pip pulls opencv-python/numpy is inferred from the upstream project, not verified.",
+  "The SAM checkpoint at dl.fbaipublicfiles.com and its MD5 4b8939a88964f0f4ff5f5b2642c598a6 could not be downloaded or verified.",
+  "Binary resources (TomoSAM/Resources/Icons/tomosam.png, Resources/Media/*.png) were not inspected as images; only their sizes and CMake references were checked.",
+  "The full 3438-line tomosam.ui was only spot-checked (widget names, custom widgets, absence of embedded scripts); no exhaustive review of every widget property.",
+  "No build or runtime test was possible: the extension was not configured, built, or loaded in Slicer, so load-time behavior is assessed from source only.",
+  "The Colab notebook and the linked Box sample-data download were not executed or inspected beyond their source text."
+ ],
+ "questions_for_author": [
+  "Can the automatic .pkl loading next to a dropped volume be removed or gated behind an explicit confirmation, given that the file is unpickled?",
+  "Would you accept installing segment-anything with --no-deps (or vendoring the inference code) so that opencv-python and numpy are not pulled into Slicer's environment, and asking the user before any pip install?",
+  "Could the SAM weight download and MD5 check be moved off the GUI thread and hashed in chunks (ideally SHA-256)?",
+  "Is the NOSA text in LICENSE.txt intended to name OceanWATERS, or can it be updated to reference TomoSAM/PuMA?"
+ ]
+}

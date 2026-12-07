@@ -1,0 +1,161 @@
+{
+ "purpose": "TOMAAT is a Slicer scripted module that uploads a user-selected volume, fiducials, transforms and parameters to a remote TOMAAT inference server and loads the returned label maps, meshes, fiducials and transforms back into the scene. It targets researchers who want cloud deep-learning segmentation inside Slicer.",
+ "summary": "The module shows a consent popup before any upload (TOMAAT.py lines 330-342) and uses HTTPS with certificate-fingerprint pinning. The main problems are: a server-controlled label name in receive_label_volume that can write files outside the temp folder, unversioned pip installs at import time into Slicer's shared environment, a README use restriction that conflicts with GPL-3.0, README statements that contradict the code, and a test registration that runs no tests. Needs fixes before wide distribution.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Read TOMAAT.py, utils/tls.py, utils/ui.py and utils/dependencies.py. Uploads are gated by an explicit Submit/Stop popup and HTTPS is verified or fingerprint-pinned. Server-controlled response fields reach local file paths (TOMAAT.py line 491), which is a path traversal risk."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "utils/dependencies.py installs requests, requests_toolbelt and pyOpenSSL with pip at import time, unpinned and without confirmation. TOMAAT.py line 1 imports it at module load, so this can run when Slicer loads the module."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "TOMAAT/CMakeLists.txt lists every imported Python file (lines 5-11) and the icon resources. EXTENSION_DEPENDS 'NA' matches build_dependencies []. scm_revision is the branch 'master', so the exact revision was not resolved."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "LICENSE is the full GPL-3.0 text. README.md line 6 adds a use prohibition, which conflicts with GPL-3.0 section 10. This is a conflict to resolve rather than a clear distribution block."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Class-level mutable state (TOMAATLogic lines 399-406), no cleanup on exception paths, synchronous network calls on the GUI thread, and an unguarded item[0] lookup (line 233). No functional tests."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README describes outdated architecture and a discovery URL that differs from the code. Medical-use disclaimers are present. The unit-test registration in TOMAAT/CMakeLists.txt runs a file with no test class, and there is no sample data or tutorial."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Server-controlled label name lets a response write files outside the temp folder",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 491,
+   "line_end": 493,
+   "evidence": "tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')\nwith open(tmp_segmentation_mha, 'wb') as f:\n    f.write(__base64_decode__( data['content'] ))",
+   "explanation": "receive_label_volume builds the output path from a field of the server response. If 'label' contains path separators or is absolute, os.path.join discards savepath, so the base64 payload is written to an arbitrary path the user can write to. The file is then loaded and removed. A malicious or compromised service, or a MITM that gets past the fingerprint check, can overwrite user files. The user only needs to select or connect to that service.",
+   "suggestion": "Ignore the server's label string for the path. Use a uuid-based filename in savepath, or validate that os.path.basename(label) == label and reject anything else.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "pip installs run at module import into Slicer's shared Python",
+   "file": "TOMAAT/utils/dependencies.py",
+   "line_start": 31,
+   "line_end": 36,
+   "evidence": "try:\n  import OpenSSL\nexcept:\n  pip_install('pyOpenSSL')\n  import OpenSSL",
+   "explanation": "dependencies.py installs packages at import, with no version pins and no user confirmation. TOMAAT.py imports it at top level, so the install can run as soon as Slicer loads the module, which affects users who never open TOMAAT. Installing pyOpenSSL can also pull or upgrade cryptography, which may conflict with packages Slicer already bundles.",
+   "suggestion": "Move imports into the functions that need them. Ask the user before installing, use slicer.util.pip_install on demand with a tested version, and replace bare except clauses so real errors are not hidden.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "README use restriction conflicts with GPL-3.0",
+   "file": "README.md",
+   "line_start": 6,
+   "line_end": 6,
+   "evidence": "Any use of this software for finalities other than \"having fun with it\" is prohibited.",
+   "explanation": "The README says any use other than 'having fun' is prohibited. GPL-3.0 section 10 forbids further restrictions on the rights granted. LICENSE is unmodified GPL-3.0, so the project's stated terms are inconsistent. Clarify the terms before distribution.",
+   "suggestion": "Reword as a non-binding research-only advisory consistent with GPL-3.0, and keep the medical-use disclaimer.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Shared class-level state and temp files left behind on errors",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 399,
+   "line_end": 406,
+   "evidence": "message = {}\n    savepath = tempfile.gettempdir()\n    node_name = None",
+   "explanation": "message and list_files_cleanup are class attributes, so they persist across runs and can resend stale fields. cleanup() runs only from process_responses. If SSLUtil.post raises inside run(), the patient-image .mha files written to the system temp directory are never removed.",
+   "suggestion": "Initialize message and list_files_cleanup per run in __init__. Wrap run() in try/finally so temp files are removed, and consider a private temp directory.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Discovery uses plain HTTP and bypasses the SSL helper",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 123,
+   "line_end": 123,
+   "evidence": "self.urlBoxManagedConnection = add_textbox(\"http://tomaat.cloud:8001/discover\")",
+   "explanation": "The default discovery URL uses http://, and requests.get is used directly rather than SSLUtil. An on-path attacker can alter the service list and point the user at attacker-chosen prediction URLs. The consent popup and fingerprint checks limit the impact before upload.",
+   "suggestion": "Use https:// for discovery and route it through SSLUtil. Align the README default with the code.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "README says there is no encryption, but the code enforces HTTPS",
+   "file": "README.md",
+   "line_start": 6,
+   "line_end": 6,
+   "evidence": "by sending your data over the network to remote hosts without any encription.",
+   "explanation": "README.md line 6 says data is sent 'without any encription', while verifyConnectionToServer rejects non-https URLs (TOMAAT.py line 677). Users reading the README get an inaccurate picture of transport security.",
+   "suggestion": "Describe the actual transport: HTTPS with certificate pinning and the trust-on-first-use fallback, and the remaining risks.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Test registration runs a file with no test class",
+   "file": "TOMAAT/CMakeLists.txt",
+   "line_start": 31,
+   "line_end": 31,
+   "evidence": "slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "TOMAAT/CMakeLists.txt registers TOMAAT.py as a Python unittest, but the module contains no ScriptedLoadableModuleTest subclass, and the Testing/Python CMake file has its test commented out. The CTest entry therefore tests nothing.",
+   "suggestion": "Add a real test class, for example for the base64 and fiducial encoding helpers and the discovery-data parsing, or remove the registration.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Transform response file name depends on a possibly None node name",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 565,
+   "line_end": 565,
+   "evidence": "tmp_transform = os.path.join(self.savepath, self.node_name + '_result' + dtype[transformType])",
+   "explanation": "receive_transform builds the output name from self.node_name, which is set only when a local transform is sent and may be None. The concatenation then raises TypeError, and the name is unrelated to the response.",
+   "suggestion": "Use a uuid filename and handle the missing-name case explicitly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Selection handler raises IndexError when nothing is selected",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 232,
+   "line_end": 233,
+   "evidence": "item = self.serviceTree.selectedItems()\n        item = item[0]",
+   "explanation": "itemSelectionChanged fires when the selection is cleared. item[0] then raises an uncaught IndexError in the Qt slot and prints a traceback.",
+   "suggestion": "Return early when the selection list is empty.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Upload and response handling block the GUI thread with no cancel",
+   "file": "TOMAAT/TOMAAT.py",
+   "line_start": 356,
+   "line_end": 357,
+   "evidence": "try:\n            logic.run(self.widgets, self.predictionUrl, progress_bar)",
+   "explanation": "The upload uses a synchronous SSLUtil.post, and the progress dialog has its cancel button disabled (setCancelButton(0)). Large volumes freeze Slicer until the request completes or times out.",
+   "suggestion": "Run the upload in a worker thread or process, and offer a working cancel option.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Live resolution of scm_revision 'master' and the upstream TOMAAT-Slicer repository state; only the catalog entry and the files provided were inspected.",
+  "Remote server behavior, including what the tomaat.cloud services do with uploaded data and whether they return the response types the module expects.",
+  "Icon files and TOMAAT.png contents (binary), and the Testing/Python directory contents beyond the CMake file.",
+  "Whether slicer.util.pip_install behaves differently across Slicer versions, and whether the referenced Slicer API names are current.",
+  "CI or build logs; none were supplied with the submission."
+ ],
+ "questions_for_author": []
+}

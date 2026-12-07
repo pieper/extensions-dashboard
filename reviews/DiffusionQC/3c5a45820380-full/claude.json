@@ -1,0 +1,116 @@
+{
+ "purpose": "DiffusionQC provides a Slicer GUI module (GradQC) and a CLI module (diffusionQC). They flag likely artifact-corrupted diffusion gradients in DWI volumes using KL divergence between neighbouring slices. The user reviews the flags interactively, and the tool writes a pruned DWI plus QC CSV and NPY files.",
+ "summary": "I read the CMake and superbuild files, both modules, diffusionqclib and the license. I found no malicious behaviour, no network access, and no data leaving the machine. The license is BSD-style and permits distribution. Problems are mainly robustness and environment. The multiprocessing hand-off is likely to fail on current Slicer/numpy. The package build pip-installs unpinned dependencies with --upgrade. The code relies on removed APIs (nibabel get_data). GradQC.py has a questionable `import mrml`. The code targets Python 2.7 era Slicer 4.9–4.11. These are non-blocking correctness and maintenance issues, so the overall rating is \"needs fixes\". I did not run the code, and I could not confirm that the pinned revision exists, because the entry uses the moving branch \"master\".",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "No network calls, telemetry, eval/exec or downloads at runtime. subprocess is used only to run the SlicerDMRI masking executable and `git lfs` in the test. Plain `np.save`/`np.load` of local result files."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Packages are pip-installed only at build time into a private --prefix (External_python-diffusionqclib.cmake), not into the user's Slicer. The install is unpinned and uses --upgrade, so versions float and bundled packages could be shadowed. Nothing runs at Slicer startup."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "build_dependencies SlicerDMRI matches EXTENSION_DEPENDS. The listed Python files exist and are installed through CMake. scm_revision is the moving branch 'master'. The superbuild relies on network pip installs, and the Test directory is added to the build and needs git-lfs."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "The LICENSE file is a Slicer/Brigham BSD-style license that allows use, modification and redistribution. It states the software is for research and not clinical use. Baseline test data carries an Apache 2.0 note."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The CLI saves a ragged list with np.save and reloads it without allow_pickle, which fails on modern numpy. It uses removed APIs (nibabel get_data, a Python 2.7-era design). It calls exit(0) in GUI callbacks, redirects sys.stdout without try/finally, and leaves heavy work to a CLI with no cancellation. Targets Slicer 4.9–4.11."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Useful for DWI QC, with a decent README and a baseline test. The CLI XML description and acknowledgements say 'TBD'. The module has no clinical disclaimer in the UI, and the test is not a real unit test. The code looks stale for current Slicer (Python 3.9+)."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Inter-process hand-off via np.save of a heterogeneous list breaks on current numpy",
+   "file": "diffusionqclib/diffusionqclib/gradient_process.py",
+   "line_start": 131,
+   "line_end": 131,
+   "evidence": "mri, M, grad_axis, slice_axis, totalGradients, visualMode= np.load(dqc_temp_file)",
+   "explanation": "`process()` saves a list of arrays of different shapes plus scalars with `np.save`. Numpy 1.24+ raises a ValueError for ragged input. Older numpy writes a pickled object array that `np.load` cannot read by default (allow_pickle=False since 1.16.3). Either way, `grad_process` fails on recent Slicer builds and the CLI and GUI processing break. The temp file is also written to $HOME, and its name depends only on the PID.",
+   "suggestion": "Pass the data to worker processes via Pool initializer arguments or globals, or use tempfile and separate arrays. Do not rely on pickled object arrays.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Use of removed APIs (nibabel get_data) with unpinned latest nibabel",
+   "file": "diffusionqclib/diffusionqclib/gradient_process.py",
+   "line_start": 60,
+   "line_end": 60,
+   "evidence": "return img.get_data()",
+   "explanation": "The superbuild installs the newest nibabel, which no longer has `Nifti1Image.get_data()` (removed in nibabel 5). NIfTI masks therefore crash. `distutils` is also deprecated and removed in Python 3.12.",
+   "suggestion": "Use np.asanyarray(img.dataobj) or get_fdata(). Replace distutils.spawn.find_executable with shutil.which.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unpinned pip install with --upgrade at build time",
+   "file": "SuperBuild/External_python-diffusionqclib.cmake",
+   "line_start": 18,
+   "line_end": 19,
+   "evidence": "${PYTHON_EXECUTABLE} -m pip install plumbum nibabel pynrrd\n                                --prefix \"${python_packages_DIR_NATIVE_DIR}\" --upgrade",
+   "explanation": "The build runs pip with the Slicer Python and --upgrade, with no version bounds, into a private prefix. Build results change over time. Because of --upgrade, newer-than-bundled versions of dependencies (for example numpy through nibabel) could also be pulled into the packaged extension and shadow Slicer's own copies.",
+   "suggestion": "Pin compatible versions, and drop --upgrade or use --no-deps for packages Slicer bundles.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Questionable `import mrml` at module import",
+   "file": "SlicerDiffusionQC/GradQC.py",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "import vtk, qt, ctk, slicer, mrml",
+   "explanation": "GradQC.py imports a top-level `mrml` module that is not a standard Slicer Python module. If absent on current Slicer, the module fails to load. It is unused in the file.",
+   "suggestion": "Remove the unused import.",
+   "confidence": "low"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "GUI error handling: exit(0) in callback, stdout redirect not restored, mask path checks",
+   "file": "SlicerDiffusionQC/gradqclib/slicerUserInteraction.py",
+   "line_start": 250,
+   "line_end": 254,
+   "evidence": "        try:\n          index = self.tableHandle.selectedIndexes()[0]\n        except:\n          exit(0)",
+   "explanation": "`gradientUpdate` calls exit(0) on any exception, which could terminate Slicer. `nhdr_write` replaces sys.stdout and does not restore it if an exception occurs, so Slicer's console output could be lost. `onSelectMask` loads even an empty path, and `self.maskSelector` (always truthy) is used in a condition.",
+   "suggestion": "Return silently instead of exit(0). Use try/finally in nhdr_write, or write to the file directly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Placeholder CLI documentation and legacy targets",
+   "file": "diffusionQC/diffusionQC.xml",
+   "line_start": 5,
+   "line_end": 5,
+   "evidence": "<description><![CDATA[TBD]]></description>",
+   "explanation": "The CLI XML has 'TBD' description and acknowledgements. The README targets Slicer 4.9/4.10 and Python 2.7, so compatibility with current Slicer is unverified. The test script depends on `git lfs` and `eval`, and its pass/fail check is weak (sum of differences).",
+   "suggestion": "Fill in documentation, state supported Slicer versions, and add a research-use disclaimer in the module help.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Did not run or build the extension on any Slicer version.",
+  "Could not confirm that the 'master' revision resolves to commit 3c5a458.",
+  "Git LFS test data contents (pointer files only visible).",
+  "Behaviour of the pip-installed dependencies at build time on the factory machines."
+ ],
+ "questions_for_author": [
+  "Has the module been tested on a current Slicer release (5.x, Python 3.9+, numpy 1.2x)? Does np.save of the ragged list in gradient_process.py work there?",
+  "Can scm_revision be pinned to a specific commit or tag instead of 'master'?",
+  "Is `import mrml` in GradQC.py needed?"
+ ]
+}

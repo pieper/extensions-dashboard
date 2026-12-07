@@ -1,0 +1,180 @@
+{
+ "purpose": "UHFMRTools is a 3D Slicer extension for post-acquisition processing of ultra-high-field MRI; its single module, BackgroundNoiseSuppression, removes MP2RAGE background (\"salt-and-pepper\") noise from UNI images using the corresponding INV1/INV2 magnitude images. It targets neuroimaging researchers working with 7T MP2RAGE data.",
+ "summary": "Small, readable extension with no network transmission of user data, no pip installs, and no global side effects; the algorithm is documented and cited. However the build is broken: BackgroundNoiseSuppression/CMakeLists.txt calls add_subdirectory(Modules) but the repository contains no Modules/CMakeLists.txt, so CMake configuration fails and the extension cannot be built from the catalog entry. Secondary issues: duplicated algorithm code, a None-check placed after GetName() calls, possible in-place overwrite of an input volume, an extremely tight geometry tolerance, and a test with no assertions. LICENSE.txt exists but could not be read with my tools, so distribution terms are unverified. Recommendation: 🔴 Do not merge yet (blocking packaging defect).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read BackgroundNoiseSuppression.py, Modules/mp2rage_contrasts.py, CMakeLists.txt and the .ui file: no eval/exec/pickle/subprocess, no telemetry, no upload of images or identifiers. The only network access is SampleData download of three test NRRD files from the author's GitHub repo with SHA256 checksums (lines 313-338)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module-level imports are only numpy, vtk, slicer, SampleData and typing (BackgroundNoiseSuppression.py lines 1-15); no pip_install, no sys.path changes, no logging configuration, no torch. Nothing is installed at import or startup."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "BackgroundNoiseSuppression/CMakeLists.txt line 33 runs add_subdirectory(Modules) unconditionally, but the repository listing shows BackgroundNoiseSuppression/Modules/ contains only __init__.py and mp2rage_contrasts.py — no CMakeLists.txt — so CMake configuration fails. Catalog entry itself is otherwise consistent (build_subdirectory '.', EXTENSION_DEPENDS 'NA' vs build_dependencies [])."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "LICENSE.txt is present (1079 bytes) but my read_file tool could not open it (reported as binary), so I could not verify the terms permit distribution. Per policy, unreadable evidence is not treated as a defect."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected the full module: parameter node wiring and observer cleanup follow Slicer conventions, but the algorithm is duplicated verbatim in the module file (lines 379-466) while the intended import is commented out (line 16), the None-check comes after GetName() calls, output can be written into an input node, and the geometry tolerance is 1e-15."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents purpose, installation, workflow, a clinical-use disclaimer and three literature references, and screenshots are provided; but the test (lines 361-372) has no assertions, and the manual-install instructions name a directory that does not exist in the repo."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "add_subdirectory(Modules) has no Modules/CMakeLists.txt — extension cannot configure/build",
+   "file": "BackgroundNoiseSuppression/CMakeLists.txt",
+   "line_start": 33,
+   "line_end": 33,
+   "evidence": "add_subdirectory(Modules)",
+   "explanation": "This call is outside the if(BUILD_TESTING) block, so it always runs. The repository listing for BackgroundNoiseSuppression/Modules/ shows only __init__.py and mp2rage_contrasts.py; there is no CMakeLists.txt there. CMake aborts with 'The source directory .../BackgroundNoiseSuppression/Modules does not contain a CMakeLists.txt file', so the extension cannot be built from the catalog entry and no user can install it. (If the file exists but was invisible to my listing tool, this should be verified by a build.)",
+   "suggestion": "Either add BackgroundNoiseSuppression/Modules/CMakeLists.txt that installs mp2rage_contrasts.py (e.g. slicerMacroBuildScriptedModule / MODULE_PYTHON_SCRIPTS-style install), or remove line 33 and keep the algorithm in the module file.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Algorithm duplicated in the module file; intended Modules import is commented out and would not work",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 16,
+   "line_end": 17,
+   "evidence": "#from Modules.mp2rage_contrasts import make_mp2rage_from_unsigned\n# TODO figure out module import",
+   "explanation": "The whole mp2rage_contrasts.py content is copy-pasted at lines 379-466 of the module file, so two copies of the same numerical code must be kept in sync; a fix in one place silently leaves the other stale. The commented import also could not work as written because Modules/ is not installed by CMake (MODULE_PYTHON_SCRIPTS lists only BackgroundNoiseSuppression.py).",
+   "suggestion": "Install Modules/mp2rage_contrasts.py via CMake and import it, or delete the duplicate file and keep one implementation.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "None-check happens after GetName() calls, so invalid input raises AttributeError instead of the intended message",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 274,
+   "line_end": 279,
+   "evidence": "logging.info(f'UNI_Image is {UNI_Image.GetName()}')",
+   "explanation": "If a caller (e.g. scripted/batch use of the logic class) passes None, line 274 raises AttributeError before the friendly ValueError at line 279 is reached, so the user sees an opaque traceback instead of 'input or output argument volume is invalid'.",
+   "suggestion": "Move the for-loop validity check above the logging.info calls.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output volume may be the same node as an input, silently overwriting the user's input data",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 300,
+   "line_end": 304,
+   "evidence": "slicer.util.updateVolumeFromArray(Output_Image, out_array.astype(np.short))",
+   "explanation": "The output selector allows any existing scalar volume node (noneEnabled false, addEnabled true in the .ui). Nothing prevents the user from choosing the loaded UNI/INV1/INV2 node as output; the module then replaces that node's voxel data in the scene with the filtered result, destroying the original acquisition data in the scene (and in any later save) without warning.",
+   "suggestion": "Reject Output_Image equal to any input node, or warn/confirm before overwriting an existing node.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "UNI is rescaled by its own data min/max, contradicting the documented [-0.5, 0.5] zero-point requirement",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 290,
+   "line_end": 297,
+   "evidence": "range_in = None,",
+   "explanation": "process() passes range_in=None, so rescale_array (lines 426-444) maps the observed min/max of the volume to [-0.5, 0.5]. The docstring of estimate_signed_inv1 states the UNI must be scaled to between -0.5 and 0.5 with a correct zero point; rescaling by the empirical min/max shifts the zero point whenever the true extremes are not hit exactly (typical for noisy data), which changes the sign estimate and hence the suppression result. rescale_array also divides by (range_in[1]-range_in[0]) without guarding a constant image (division by zero -> inf/nan).",
+   "suggestion": "Use the known acquisition range [-0.5, 0.5] as range_in (or expose it as a parameter) and guard against a zero-width input range.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Geometry consistency check uses a 1e-15 tolerance on IJK-to-RAS matrices",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 226,
+   "line_end": 255,
+   "evidence": "ERR_TOL = 1E-15",
+   "explanation": "Volumes that are geometrically identical but whose matrices differ by ordinary floating-point round-off (e.g. spacing written as 0.6999999 vs 0.7 in different files, or a re-exported NRRD) will be rejected with 'IJK to RAS matrix ... does not match', blocking legitimate MP2RAGE series. A tolerance on the order of 1e-6 relative to voxel size is the usual practice.",
+   "suggestion": "Loosen ERR_TOL (e.g. 1e-6) or compare spacing/origin/direction with a tolerance scaled to voxel size.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Processing runs synchronously on the GUI thread with no progress reporting",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 192,
+   "line_end": 201,
+   "evidence": "with slicer.util.tryWithErrorDisplay(\"Failed to compute results.\", waitCursor=True):",
+   "explanation": "onApplyButton calls logic.process directly; for full 7T MP2RAGE volumes (several float64 temporaries of the whole volume) Slicer's UI freezes with only a wait cursor and no progress or cancel, which looks like a hang to users.",
+   "suggestion": "Run the computation via slicer.cli.runSync-style background processing or a qt.QTimer/thread with slicer.util.showStatusMessage progress, or at least report progress.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module test has no assertions and passes regardless of output",
+   "file": "BackgroundNoiseSuppression/BackgroundNoiseSuppression.py",
+   "line_start": 361,
+   "line_end": 372,
+   "evidence": "logic.process(UNI_Img,INV1_Img,INV2_Img,outputVolume, 1000)",
+   "explanation": "test_BackgroundNoiseSuppression1 only runs process() and never checks the result (no range, shape, or reference comparison), so a numerically wrong output still yields a green ctest. The commented-out invalid-input test (line 358-359) and the empty Testing/Python/CMakeLists.txt leave the alignment checks untested.",
+   "suggestion": "Assert output shape/range and compare against a stored reference result; add a test for mismatched geometry.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Manual-install instructions reference a directory name that does not exist",
+   "file": "README.md",
+   "line_start": 25,
+   "line_end": 28,
+   "evidence": "3.\tCopy the mp2rageBackgroundSuppression directory path into the Additional module paths and click ok",
+   "explanation": "The repository directory is BackgroundNoiseSuppression, so users following the manual installation path will look for a non-existent folder. Documentation-only issue.",
+   "suggestion": "Update the README to use BackgroundNoiseSuppression.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "~2.3 MB of PNG assets committed (icon plus four doc screenshots)",
+   "file": "doc/",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "ExtensionIcon.png (494 KB) and four doc/*.png files (~1.8 MB total) are stored in the repository. This is acceptable for documentation but could be compressed; it does not affect loading.",
+   "suggestion": "Optionally downscale/optimize the screenshots.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "LICENSE.txt present but terms could not be read with the available tools",
+   "file": "LICENSE.txt",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The file exists (1079 bytes, consistent with a short permissive license) but read_file reported it as binary, so I could not confirm that the terms permit redistribution of the extension. This is a review limitation, not a verified defect; the sample data it downloads lives in a separate repository whose license was also not inspected.",
+   "suggestion": "Confirm the license text and that the SlicerDataRepository sample data is redistributable.",
+   "confidence": "low"
+  }
+ ],
+ "not_checked": [
+  "LICENSE.txt contents (read_file reported it as binary; distribution terms unverified)",
+  "The exact source revision: the catalog entry uses scm_revision 'trunk', so the commit 983606e1007c4f41d24f67c735ef75431fd0a017 named in the task could not be resolved or diffed against a previous review baseline",
+  "Whether BackgroundNoiseSuppression/Modules/CMakeLists.txt truly is absent (inferred from the repository file listing; no build was run)",
+  "The sample-data repository https://github.com/harellab/SlicerDataRepository (license, file contents behind the SHA256 checksums)",
+  "Binary assets: ExtensionIcon.png, Resources/Icons/BackgroundNoiseSuppression.png and the doc/*.png screenshots were not inspected",
+  "Repository history/maintenance activity and CI build results",
+  "Numerical correctness of the MP2RAGE background-suppression algorithm against reference implementations"
+ ],
+ "questions_for_author": [
+  "BackgroundNoiseSuppression/CMakeLists.txt line 33 calls add_subdirectory(Modules), but no Modules/CMakeLists.txt is present in the repository. Was that file omitted from the commit, and does the extension currently configure in the factory build?",
+  "Why is the UNI image rescaled using its own data min/max (range_in=None) rather than the documented [-0.5, 0.5] range with a fixed zero point?",
+  "Should the module prevent selecting one of the input volumes as the output volume, to avoid overwriting the loaded acquisition data in the scene?",
+  "What license is LICENSE.txt, and is the sample data in harellab/SlicerDataRepository redistributable under compatible terms?"
+ ]
+}

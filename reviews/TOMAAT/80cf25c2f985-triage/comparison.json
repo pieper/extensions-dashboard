@@ -1,0 +1,995 @@
+{
+ "reviewers": [
+  "deepseek",
+  "flash-lite",
+  "haiku"
+ ],
+ "items": [
+  {
+   "title": "Fiducial responses use an API removed in Slicer 5 and leak the temp file",
+   "category": "soundness",
+   "severity": "major",
+   "kind": "single",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "major"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 548,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "major",
+     "title": "Fiducial responses use an API removed in Slicer 5 and leak the temp file",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 548,
+     "line_end": 554,
+     "evidence": "with open(tmp_fiducials_fcsv, 'wb') as f:\n            f.write(prefix.encode(\"utf-8\"))\n            for i,row in enumerate(data['content'].split(\";\")):\n                x,y,z = row.split(\",\")\n                f.write(\"\\n{},{},{},{},0,0,0,1,1,1,0,{},{},\".format(\"Fid-ID\"+str(i),x,y,z,\"Fid-\"+str(i+1)).encode(\"utf-8\"))\n\n        slicer.util.loadMarkupsFiducialList(tmp_fiducials_fcsv)",
+     "explanation": "`slicer.util.loadMarkupsFiducialList` no longer exists in Slicer 5 (replaced by loadMarkups), so any server returning a 'Fiducials' response raises AttributeError and the result is lost; the exception is swallowed by the generic handler in onApplyButton. The temp .fcsv is also never removed, unlike the other receive_* methods.",
+     "suggestion": "Use slicer.util.loadMarkups (with a version check) and delete the temporary file in a finally block.",
+     "confidence": "high",
+     "verification": {
+      "status": "partly verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 548
+     }
+    }
+   ],
+   "id": "D1"
+  },
+  {
+   "title": "Server-controlled label used unsanitised in a file path (write outside temp dir)",
+   "category": "safety",
+   "severity": "major",
+   "kind": "partial",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "major",
+    "major"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 491,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "major",
+     "title": "Server-controlled label used unsanitised in a file path (write outside temp dir)",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 490,
+     "line_end": 493,
+     "evidence": "tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')\n        with open(tmp_segmentation_mha, 'wb') as f:\n            f.write(__base64_decode__( data['content'] ))",
+     "explanation": "`data['label']` comes from the remote server's JSON response. A malicious or compromised service (reachable via the public discovery list, or a MITM on the plain-HTTP discovery channel) can return a label such as '../../../../home/user/.config/...' so the base64 payload is written to an arbitrary directory outside the temp folder, with an attacker-chosen name suffix. The file is then loaded as a label volume, so the write is not even visible to the user.",
+     "suggestion": "Generate the filename locally (e.g. uuid4) and never incorporate server-supplied strings into paths; validate that the resolved path stays inside savepath.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 491
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "major",
+     "title": "Server-controlled label name lets a response write files outside the temp folder",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 491,
+     "line_end": 493,
+     "evidence": "tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')\nwith open(tmp_segmentation_mha, 'wb') as f:\n    f.write(__base64_decode__( data['content'] ))",
+     "explanation": "receive_label_volume builds the output path from a field of the server response. If 'label' contains path separators or is absolute, os.path.join discards savepath, so the base64 payload is written to an arbitrary path the user can write to. The file is then loaded and removed. A malicious or compromised service, or a MITM that gets past the fingerprint check, can overwrite user files. The user only needs to select or connect to that service.",
+     "suggestion": "Ignore the server's label string for the path. Use a uuid-based filename in savepath, or validate that os.path.basename(label) == label and reject anything else.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 491
+     }
+    }
+   ],
+   "id": "D2"
+  },
+  {
+   "title": "pip installs run at module import, modifying Slicer's shared Python environment",
+   "category": "environment",
+   "severity": "blocking",
+   "kind": "consensus",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [
+    "blocking",
+    "major",
+    "major"
+   ],
+   "file": "TOMAAT/utils/dependencies.py",
+   "line": 15,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "blocking",
+     "title": "pip installs run at module import, modifying Slicer's shared Python environment",
+     "file": "TOMAAT/utils/dependencies.py",
+     "line_start": 15,
+     "line_end": 37,
+     "evidence": "# install requests\ntry:\n  import requests\nexcept:\n  pip_install('requests')",
+     "explanation": "TOMAAT.py line 1 does `from utils import dependencies as tomaatdependencies`, so this file executes whenever Slicer imports the scripted module (i.e. at startup for every user who installed the extension). If requests_toolbelt or pyOpenSSL are missing it silently runs slicer.util.pip_install('requests_toolbelt') / pip_install('pyOpenSSL') into Slicer's bundled Python, with no user confirmation and even for users who never open the module. pyOpenSSL pulls cryptography, which can conflict with the version Slicer bundles, breaking other extensions.",
+     "suggestion": "Remove the import-time installs; import requests_toolbelt/pyOpenSSL lazily inside the functions that need them and, if missing, ask the user before installing (or declare the dependency in the extension metadata).",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/utils/dependencies.py",
+      "line": 15
+     }
+    },
+    {
+     "reviewer": "flash-lite",
+     "severity": "major",
+     "title": "Automatic package installation at module import time",
+     "file": "TOMAAT/utils/dependencies.py",
+     "line_start": 31,
+     "line_end": 37,
+     "evidence": "# install OpenSSL\ntry:\n  import OpenSSL\nexcept:\n  pip_install('pyOpenSSL')\n  import OpenSSL\n  pass",
+     "explanation": "The extension automatically runs pip install at module import time (`import utils.dependencies` in `TOMAAT.py`) to install third-party python packages (`requests`, `requests_toolbelt`, `pyOpenSSL`) if they are missing. In 3D Slicer extensions, package installation should be handled via CMake / `build_dependencies` or requested explicitly with user confirmation rather than silently installing packages at import time.",
+     "suggestion": "Declare required packages in the extension's build dependencies or handle installation with user consent rather than at module import time.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/utils/dependencies.py",
+      "line": 31
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "major",
+     "title": "pip installs run at module import into Slicer's shared Python",
+     "file": "TOMAAT/utils/dependencies.py",
+     "line_start": 31,
+     "line_end": 36,
+     "evidence": "try:\n  import OpenSSL\nexcept:\n  pip_install('pyOpenSSL')\n  import OpenSSL",
+     "explanation": "dependencies.py installs packages at import, with no version pins and no user confirmation. TOMAAT.py imports it at top level, so the install can run as soon as Slicer loads the module, which affects users who never open TOMAAT. Installing pyOpenSSL can also pull or upgrade cryptography, which may conflict with packages Slicer already bundles.",
+     "suggestion": "Move imports into the functions that need them. Ask the user before installing, use slicer.util.pip_install on demand with a tested version, and replace bare except clauses so real errors are not hidden.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified, other lines",
+      "file": "TOMAAT/utils/dependencies.py",
+      "line": 5
+     }
+    }
+   ]
+  },
+  {
+   "title": "Class-level message dict is never reset, so stale data is re-sent",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 398,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Class-level message dict is never reset, so stale data is re-sent",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 398,
+     "line_end": 406,
+     "evidence": "class TOMAATLogic(ScriptedLoadableModuleLogic):\n    message = {}\n    savepath = tempfile.gettempdir()\n    node_name = None",
+     "explanation": "`message` and `list_files_cleanup` are class attributes shared by every TOMAATLogic instance and are never cleared between runs. Fields from a previous request (e.g. a volume sent to a different destination key) remain in the multipart body of later requests, so data the user did not select in the current session can be uploaded to a different server.",
+     "suggestion": "Initialise self.message = {} and self.list_files_cleanup = [] in __init__ (or at the start of run()).",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 398
+     }
+    }
+   ]
+  },
+  {
+   "title": "Delayed responses are polled only once",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 585,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Delayed responses are polled only once",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 585,
+     "line_end": 591,
+     "evidence": "def check_response():\n            print('TRYING TO OBTAIN DELAYED RESPONSE')\n            reply = SSLUtil.post(delayed_url, data={'request_id': data['request_id']}, timeout=5.0)\n            responses_json = reply.json()\n            self.process_responses(responses_json, server_url)\n\n        timer.singleShot(1000, check_response)",
+     "explanation": "A 'DelayedResponse' is polled exactly once, one second later. If the remote job is not finished, the user silently gets no result and no indication that processing is still pending; exceptions inside the timer callback are also unhandled.",
+     "suggestion": "Poll with a bounded retry/backoff loop, show progress, and report timeout to the user.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 585
+     }
+    }
+   ]
+  },
+  {
+   "title": "Fingerprint store written into the extension installation directory",
+   "category": "safety",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "minor",
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 402,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Fingerprint store written into the extension installation directory",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 402,
+     "line_end": 404,
+     "evidence": "fingerprint_file = os.path.join(os.path.dirname(__file__), \"known_hosts.json\")\n    if os.path.exists(fingerprint_file):\n        SSLUtil.loadFingerprintsFromFile(fingerprint_file)",
+     "explanation": "Trusted-host fingerprints are persisted next to the module source (writeFingerprintFile, TOMAAT.py:710-716). On system-wide or read-only installs (Program Files, root-owned extension folders) the write raises an uncaught exception after the user has already approved the host, and it modifies files owned by the installation rather than user settings.",
+     "suggestion": "Store the fingerprint file in a per-user Slicer settings directory (e.g. slicer.app.userSettings() or QStandardPaths) and handle write failures gracefully.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 402
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Shared class-level state and temp files left behind on errors",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 399,
+     "line_end": 406,
+     "evidence": "message = {}\n    savepath = tempfile.gettempdir()\n    node_name = None",
+     "explanation": "message and list_files_cleanup are class attributes, so they persist across runs and can resend stale fields. cleanup() runs only from process_responses. If SSLUtil.post raises inside run(), the patient-image .mha files written to the system temp directory are never removed.",
+     "suggestion": "Initialize message and list_files_cleanup per run in __init__. Wrap run() in try/finally so temp files are removed, and consider a private temp directory.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 399
+     }
+    }
+   ]
+  },
+  {
+   "title": "Generic top-level package name 'utils' added to Slicer's sys.path",
+   "category": "environment",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 1,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Generic top-level package name 'utils' added to Slicer's sys.path",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 1,
+     "line_end": 1,
+     "evidence": "from utils import dependencies as tomaatdependencies",
+     "explanation": "Slicer adds each scripted module's directory to sys.path, so this creates a top-level package named `utils` that can shadow, or be shadowed by, another extension's `utils` package, causing import errors or executing the wrong module's code.",
+     "suggestion": "Rename the package to something unique (e.g. TOMAATUtils) or use relative imports within a uniquely named package.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 1
+     }
+    }
+   ]
+  },
+  {
+   "title": "KeyError when the selected transform is a generic vtkMRMLTransformNode",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 456,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "KeyError when the selected transform is a generic vtkMRMLTransformNode",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 456,
+     "line_end": 464,
+     "evidence": "transformType = \"\"\n        if isinstance(selected_node, slicer.vtkMRMLGridTransformNode):\n            transformType = \"grid\"\n        elif isinstance(selected_node, slicer.vtkMRMLBSplineTransformNode):\n            transformType = \"bspline\"\n        elif isinstance(selected_node, slicer.vtkMRMLLinearTransformNode):\n            transformType = \"linear\"\n\n        tmp_transform = os.path.join(self.savepath, str(id) + dtype[transformType])",
+     "explanation": "TransformWidget accepts 'vtkMRMLTransformNode' (utils/ui.py:114), but only the three subclasses set transformType; for any other transform node transformType stays '' and dtype[''] raises KeyError, aborting the whole request with the generic 'Error during remote processing' message.",
+     "suggestion": "Reject unsupported transform types with a clear message before saving, or derive the type from the node class name.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 456
+     }
+    }
+   ]
+  },
+  {
+   "title": "README says there is no encryption, but the code enforces HTTPS",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "haiku"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "README.md",
+   "line": 7,
+   "findings": [
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "README says there is no encryption, but the code enforces HTTPS",
+     "file": "README.md",
+     "line_start": 6,
+     "line_end": 6,
+     "evidence": "by sending your data over the network to remote hosts without any encription.",
+     "explanation": "README.md line 6 says data is sent 'without any encription', while verifyConnectionToServer rejects non-https URLs (TOMAAT.py line 677). Users reading the README get an inaccurate picture of transport security.",
+     "suggestion": "Describe the actual transport: HTTPS with certificate pinning and the trust-on-first-use fallback, and the remaining risks.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "README.md",
+      "line": 7
+     }
+    }
+   ]
+  },
+  {
+   "title": "README use restriction conflicts with GPL-3.0",
+   "category": "license",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "minor",
+    "info"
+   ],
+   "file": "README.md",
+   "line": 6,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "info",
+     "title": "README adds a use restriction inconsistent with GPL-3.0",
+     "file": "README.md",
+     "line_start": 6,
+     "line_end": 6,
+     "evidence": "Any use of this software for finalities other than \"having fun with it\" is prohibited.",
+     "explanation": "The repository is GPL-3.0 (LICENSE), which grants unrestricted use, so this README sentence is a conflicting additional term. It does not restrict distribution, so it is not a distribution-permission blocker, but it should be reconciled with the license text.",
+     "suggestion": "Reword the disclaimer as a research-use warning rather than a prohibition, or state it as an additional term under GPL-3.0 section 7.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "README.md",
+      "line": 6
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "README use restriction conflicts with GPL-3.0",
+     "file": "README.md",
+     "line_start": 6,
+     "line_end": 6,
+     "evidence": "Any use of this software for finalities other than \"having fun with it\" is prohibited.",
+     "explanation": "The README says any use other than 'having fun' is prohibited. GPL-3.0 section 10 forbids further restrictions on the rights granted. LICENSE is unmodified GPL-3.0, so the project's stated terms are inconsistent. Clarify the terms before distribution.",
+     "suggestion": "Reword as a non-binding research-only advisory consistent with GPL-3.0, and keep the medical-use disclaimer.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "README.md",
+      "line": 6
+     }
+    }
+   ]
+  },
+  {
+   "title": "Received transform filename depends on self.node_name, which may be None",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "minor",
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 565,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Received transform filename depends on self.node_name, which may be None",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 565,
+     "line_end": 567,
+     "evidence": "tmp_transform = os.path.join(self.savepath, self.node_name + '_result' + dtype[transformType])\n        with open(tmp_transform, 'wb') as f:\n            f.write(__base64_decode__( data['content'] ))",
+     "explanation": "node_name is only set when a volume or transform was uploaded (TOMAAT.py:414, 467). If a server returns a Transform* response for a request that contained only fiducials/sliders, node_name is None and the concatenation raises TypeError; the user's node name is also used verbatim in a path, so names containing '/' write into subdirectories.",
+     "suggestion": "Use a uuid-based temporary filename and rename/annotate the loaded node afterwards.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 565
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Transform response file name depends on a possibly None node name",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 565,
+     "line_end": 565,
+     "evidence": "tmp_transform = os.path.join(self.savepath, self.node_name + '_result' + dtype[transformType])",
+     "explanation": "receive_transform builds the output name from self.node_name, which is set only when a local transform is sent and may be None. The concatenation then raises TypeError, and the name is unrelated to the response.",
+     "suggestion": "Use a uuid filename and handle the missing-name case explicitly.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 565
+     }
+    }
+   ]
+  },
+  {
+   "title": "Selection handler raises IndexError when nothing is selected",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "haiku"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 232,
+   "findings": [
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Selection handler raises IndexError when nothing is selected",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 232,
+     "line_end": 233,
+     "evidence": "item = self.serviceTree.selectedItems()\n        item = item[0]",
+     "explanation": "itemSelectionChanged fires when the selection is cleared. item[0] then raises an uncaught IndexError in the Qt slot and prints a traceback.",
+     "suggestion": "Return early when the selection list is empty.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 232
+     }
+    }
+   ]
+  },
+  {
+   "title": "Service discovery over plain HTTP can inject arbitrary service endpoints",
+   "category": "safety",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "minor",
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 123,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Service discovery over plain HTTP can inject arbitrary service endpoints",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 123,
+     "line_end": 123,
+     "evidence": "self.urlBoxManagedConnection = add_textbox(\"http://tomaat.cloud:8001/discover\")",
+     "explanation": "The discovery request (ServiceDiscoveryLogic.run, TOMAAT.py:725) uses unauthenticated HTTP, so anyone on the network path can return a list of services with attacker-controlled prediction_url/interface_url and descriptions. The subsequent HTTPS check plus fingerprint prompt limits the damage, but the user is choosing a service based on unauthenticated metadata.",
+     "suggestion": "Use HTTPS for discovery and/or sign the discovery response; at minimum warn that the service list is unauthenticated.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 123
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Discovery uses plain HTTP and bypasses the SSL helper",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 123,
+     "line_end": 123,
+     "evidence": "self.urlBoxManagedConnection = add_textbox(\"http://tomaat.cloud:8001/discover\")",
+     "explanation": "The default discovery URL uses http://, and requests.get is used directly rather than SSLUtil. An on-path attacker can alter the service list and point the user at attacker-chosen prediction URLs. The consent popup and fingerprint checks limit the impact before upload.",
+     "suggestion": "Use https:// for discovery and route it through SSLUtil. Align the README default with the code.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 123
+     }
+    }
+   ]
+  },
+  {
+   "title": "Trust-on-first-use pinning with certificate and hostname verification disabled",
+   "category": "safety",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/utils/tls.py",
+   "line": 110,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Trust-on-first-use pinning with certificate and hostname verification disabled",
+     "file": "TOMAAT/utils/tls.py",
+     "line_start": 108,
+     "line_end": 123,
+     "evidence": "ctx = ssl.create_default_context()\n        ctx.check_hostname = False\n        ctx.verify_mode = ssl.CERT_NONE",
+     "explanation": "Fingerprints are fetched over an unauthenticated connection and then pinned (TOMAAT.py:367-375 asks the user to trust them 'in the future'). A MITM present at first contact gets its certificate pinned permanently, after which SSLUtil.get/post use `s.verify = False` with the FingerprintAdapter (tls.py:39-40, 70-71) and all subsequent medical-image uploads go to the attacker. The user is shown only a hash, which they cannot meaningfully check.",
+     "suggestion": "Prefer the system CA store; if self-signed certificates must be supported, require the user to supply/verify the fingerprint out of band and never disable hostname checking silently.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/utils/tls.py",
+      "line": 110
+     }
+    }
+   ]
+  },
+  {
+   "title": "Unit test registered in CMake but no test class exists",
+   "category": "packaging",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "minor",
+    "minor"
+   ],
+   "file": "TOMAAT/CMakeLists.txt",
+   "line": 27,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Unit test registered in CMake but no test class exists",
+     "file": "TOMAAT/CMakeLists.txt",
+     "line_start": 27,
+     "line_end": 34,
+     "evidence": "if(BUILD_TESTING)\n\n    # Register the unittest subclass in the main script as a ctest.\n    # Note that the test will also be available at runtime.\n    slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+     "explanation": "TOMAAT.py defines no TOMAATTest class (only TOMAAT, TOMAATWidget, TOMAATLogic, ServiceDiscoveryLogic, InterfaceDiscoveryLogic), so the registered ctest has nothing to run and will fail or be empty; the extension ships with no automated verification at all.",
+     "suggestion": "Add a TOMAATTest(ScriptedLoadableModuleTest) class with at least a smoke test, or remove the registration.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/CMakeLists.txt",
+      "line": 27
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Test registration runs a file with no test class",
+     "file": "TOMAAT/CMakeLists.txt",
+     "line_start": 31,
+     "line_end": 31,
+     "evidence": "slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+     "explanation": "TOMAAT/CMakeLists.txt registers TOMAAT.py as a Python unittest, but the module contains no ScriptedLoadableModuleTest subclass, and the Testing/Python CMake file has its test commented out. The CTest entry therefore tests nothing.",
+     "suggestion": "Add a real test class, for example for the base64 and fiducial encoding helpers and the discovery-data parsing, or remove the registration.",
+     "confidence": "medium",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/CMakeLists.txt",
+      "line": 31
+     }
+    }
+   ]
+  },
+  {
+   "title": "Upload and response handling block the GUI thread with no cancel",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "haiku"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 224,
+   "findings": [
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Upload and response handling block the GUI thread with no cancel",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 356,
+     "line_end": 357,
+     "evidence": "try:\n            logic.run(self.widgets, self.predictionUrl, progress_bar)",
+     "explanation": "The upload uses a synchronous SSLUtil.post, and the progress dialog has its cancel button disabled (setCancelButton(0)). Large volumes freeze Slicer until the request completes or times out.",
+     "suggestion": "Run the upload in a worker thread or process, and offer a working cancel option.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified, other lines",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 224
+     }
+    }
+   ]
+  },
+  {
+   "title": "Upload runs on the GUI thread with a non-cancellable progress dialog that is never closed on error",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 352,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Upload runs on the GUI thread with a non-cancellable progress dialog that is never closed on error",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 352,
+     "line_end": 359,
+     "evidence": "progress_bar = slicer.util.createProgressDialog(labelText=\"Uploading to remote server\",\n                                                      windowTitle=\"Uploading...\")\n          progress_bar.setCancelButton(0)\n\n          try:\n              logic.run(self.widgets, self.predictionUrl, progress_bar)\n          except Exception as e:\n              slicer.util.messageBox(\"Error during remote processing\")",
+     "explanation": "The whole base64 encoding and HTTP POST (potentially hundreds of MB) executes synchronously in the GUI thread, freezing Slicer, and the progress dialog has no cancel button. If the request fails, the dialog is never closed and the exception text is discarded, so the user cannot tell what went wrong.",
+     "suggestion": "Run the transfer in a slicer.util.ProgressDialog/cliNode or a worker thread, keep the cancel button, close the dialog in a finally block, and show the exception message.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 352
+     }
+    }
+   ]
+  }
+ ],
+ "dispute_items": [
+  {
+   "title": "Fiducial responses use an API removed in Slicer 5 and leak the temp file",
+   "category": "soundness",
+   "severity": "major",
+   "kind": "single",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "major"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 548,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "major",
+     "title": "Fiducial responses use an API removed in Slicer 5 and leak the temp file",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 548,
+     "line_end": 554,
+     "evidence": "with open(tmp_fiducials_fcsv, 'wb') as f:\n            f.write(prefix.encode(\"utf-8\"))\n            for i,row in enumerate(data['content'].split(\";\")):\n                x,y,z = row.split(\",\")\n                f.write(\"\\n{},{},{},{},0,0,0,1,1,1,0,{},{},\".format(\"Fid-ID\"+str(i),x,y,z,\"Fid-\"+str(i+1)).encode(\"utf-8\"))\n\n        slicer.util.loadMarkupsFiducialList(tmp_fiducials_fcsv)",
+     "explanation": "`slicer.util.loadMarkupsFiducialList` no longer exists in Slicer 5 (replaced by loadMarkups), so any server returning a 'Fiducials' response raises AttributeError and the result is lost; the exception is swallowed by the generic handler in onApplyButton. The temp .fcsv is also never removed, unlike the other receive_* methods.",
+     "suggestion": "Use slicer.util.loadMarkups (with a version check) and delete the temporary file in a finally block.",
+     "confidence": "high",
+     "verification": {
+      "status": "partly verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 548
+     }
+    }
+   ],
+   "id": "D1"
+  },
+  {
+   "title": "Server-controlled label used unsanitised in a file path (write outside temp dir)",
+   "category": "safety",
+   "severity": "major",
+   "kind": "partial",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "major",
+    "major"
+   ],
+   "file": "TOMAAT/TOMAAT.py",
+   "line": 491,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "major",
+     "title": "Server-controlled label used unsanitised in a file path (write outside temp dir)",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 490,
+     "line_end": 493,
+     "evidence": "tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')\n        with open(tmp_segmentation_mha, 'wb') as f:\n            f.write(__base64_decode__( data['content'] ))",
+     "explanation": "`data['label']` comes from the remote server's JSON response. A malicious or compromised service (reachable via the public discovery list, or a MITM on the plain-HTTP discovery channel) can return a label such as '../../../../home/user/.config/...' so the base64 payload is written to an arbitrary directory outside the temp folder, with an attacker-chosen name suffix. The file is then loaded as a label volume, so the write is not even visible to the user.",
+     "suggestion": "Generate the filename locally (e.g. uuid4) and never incorporate server-supplied strings into paths; validate that the resolved path stays inside savepath.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 491
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "major",
+     "title": "Server-controlled label name lets a response write files outside the temp folder",
+     "file": "TOMAAT/TOMAAT.py",
+     "line_start": 491,
+     "line_end": 493,
+     "evidence": "tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')\nwith open(tmp_segmentation_mha, 'wb') as f:\n    f.write(__base64_decode__( data['content'] ))",
+     "explanation": "receive_label_volume builds the output path from a field of the server response. If 'label' contains path separators or is absolute, os.path.join discards savepath, so the base64 payload is written to an arbitrary path the user can write to. The file is then loaded and removed. A malicious or compromised service, or a MITM that gets past the fingerprint check, can overwrite user files. The user only needs to select or connect to that service.",
+     "suggestion": "Ignore the server's label string for the path. Use a uuid-based filename in savepath, or validate that os.path.basename(label) == label and reject anything else.",
+     "confidence": "high",
+     "verification": {
+      "status": "verified",
+      "file": "TOMAAT/TOMAAT.py",
+      "line": 491
+     }
+    }
+   ],
+   "id": "D2"
+  },
+  {
+   "title": "Rating of safety",
+   "category": "safety",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "id": "D3",
+   "rating_dispute": {
+    "deepseek": "concern",
+    "flash-lite": "ok",
+    "haiku": "concern"
+   }
+  },
+  {
+   "title": "Rating of environment",
+   "category": "environment",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "id": "D4",
+   "rating_dispute": {
+    "deepseek": "blocking",
+    "flash-lite": "minor",
+    "haiku": "concern"
+   }
+  },
+  {
+   "title": "Rating of license",
+   "category": "license",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "id": "D5",
+   "rating_dispute": {
+    "deepseek": "ok",
+    "flash-lite": "ok",
+    "haiku": "concern"
+   }
+  },
+  {
+   "title": "Rating of soundness",
+   "category": "soundness",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "id": "D6",
+   "rating_dispute": {
+    "deepseek": "concern",
+    "flash-lite": "ok",
+    "haiku": "concern"
+   }
+  }
+ ],
+ "disputes": [
+  "D1",
+  "D2",
+  "D3",
+  "D4",
+  "D5",
+  "D6"
+ ],
+ "matrix": {
+  "safety": {
+   "deepseek": "concern",
+   "flash-lite": "ok",
+   "haiku": "concern"
+  },
+  "environment": {
+   "deepseek": "blocking",
+   "flash-lite": "minor",
+   "haiku": "concern"
+  },
+  "packaging": {
+   "deepseek": "minor",
+   "flash-lite": "ok",
+   "haiku": "ok"
+  },
+  "license": {
+   "deepseek": "ok",
+   "flash-lite": "ok",
+   "haiku": "concern"
+  },
+  "soundness": {
+   "deepseek": "concern",
+   "flash-lite": "ok",
+   "haiku": "concern"
+  },
+  "utility": {
+   "deepseek": "minor",
+   "flash-lite": "ok",
+   "haiku": "minor"
+  }
+ },
+ "overall": {
+  "deepseek": "needs fixes",
+  "flash-lite": "minor issues",
+  "haiku": "needs fixes"
+ },
+ "counts": {
+  "consensus": 1,
+  "disputed": 6,
+  "single": 10,
+  "unverified": 0,
+  "total": 17
+ }
+}
