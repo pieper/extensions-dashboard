@@ -1,0 +1,75 @@
+{
+ "purpose": "RedBrick lets users edit segmentation labels from local RedBrick task checkouts in 3D Slicer. Users export the edited labels locally and return to RedBrick to review and submit them.",
+ "summary": "The source uses local files and has an MIT license, but recovery snapshots can be overwritten after a failed restore and can be redirected outside the checkout through a directory symlink. Both create concrete paths to loss of saved edits. Catalog source accessibility and the selected revision could not be independently verified. 🔴 Do not merge yet: fix recovery data-loss paths and verify the catalog repository and revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected local path validation, recovery, export, and runtime imports. Recovery can overwrite a backup after a failed restore, and its directory is not checked for symlink redirection."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Inspected module imports, CMake and source search results; no runtime package installation or global Python environment modification was found."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "CMake lists the module and all three Python library files, and its dependency declaration matches the supplied empty build dependencies. The source URL and main revision could not be independently resolved or built with the available tools."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE grants MIT distribution rights; inspected source has no downloaded model or other identified bundled third-party code."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected task loading, segmentation updates, export and recovery. Full-volume label signatures are recalculated on edit events on the GUI thread, which may make large tasks unresponsive."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README describes setup, file format, supported limitations and recovery, but the supplied repository contains no automated tests or usable sample checkout. Runtime and RedBrick integration could not be exercised."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Failed recovery can be silently overwritten by the next automatic backup",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 126,
+   "line_end": 132,
+   "evidence": "            with np.load(self.recovery_path, allow_pickle=False) as archive:\n                document = json.loads(str(archive[\"document\"].item()))\n                if document[\"manifest\"] != self.task_digest or document[\"files\"] != [\n                    s.get(\"file_digest\") for s in self.series\n                ]:\n                    raise ValueError(\n                        \"Recovery belongs to an older export; backup retained\"",
+   "explanation": "When a user chooses recovery but the snapshot belongs to an older export, the UI reports the failure and continues opening the task. If the user edits the task, the 15-second backup timer calls backup(), which uses os.replace on the same recovery path; this silently destroys the older snapshot despite the message saying it was retained. An export also clears the recovery path. Those files may contain the user's only copy of earlier edits.",
+   "suggestion": "Preserve or quarantine failed recovery snapshots under a distinct name and prevent automatic backup or export cleanup from replacing them without explicit user consent.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Recovery directory symlink can redirect backup replacement outside the task",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 109,
+   "line_end": 117,
+   "evidence": "        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")\n        try:\n            with os.fdopen(handle, \"wb\") as stream:\n                np.savez_compressed(stream, **arrays)\n                stream.flush()\n                os.fsync(stream.fileno())\n            os.replace(name, destination)",
+   "explanation": "The checkout's .slicer-recovery directory is not checked for symlinks. A crafted checkout can point it to another directory, and when the user edits, the timer writes and replaces the checkoutId-derived .npz there. In particular, a checkout using another task's checkoutId and pointing to its recovery directory can overwrite that task's only recovery snapshot, outside the chosen task folder.",
+   "suggestion": "Reject symlinked recovery directories and verify containment before creating, replacing, reading, or deleting snapshots; use directory-relative no-follow operations where available to avoid races.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Every label edit can hash all masks on the GUI thread",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 374,
+   "line_end": 380,
+   "evidence": "            for index in range(segmentation.GetNumberOfSegments()):\n                segment_id = segmentation.GetNthSegmentID(index)\n                label = state[\"labels\"].get(segment_id)\n                if label is None:\n                    raise ValueError(\"Unknown segment has not been exported\")\n                binary = slicer.util.arrayFromSegmentBinaryLabelmap(\n                    node, segment_id, referenceVolumeNode=state[\"reference\"]",
+   "explanation": "Segment modification events schedule has_unsaved_changes(), which constructs and hashes a full reference-grid array for every segment. Large volumes or many segments can cause noticeable pauses after edits; the periodic backup also repeats this work synchronously.",
+   "suggestion": "Track dirty segments incrementally or debounce and move suitable heavy work off the GUI thread, with progress for long operations.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not independently resolve the supplied GitHub repository, moving main revision, or confirm that the provided snapshot is commit 19fd3a094ea6a7c52d43ba01e2e91ee1035eba66.",
+  "Could not run Slicer, build the extension, test the RedBrick browser integration, or inspect external CI results.",
+  "Binary image contents and external RedBrick application code were not inspected."
+ ],
+ "questions_for_author": []
+}
