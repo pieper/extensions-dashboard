@@ -1,0 +1,227 @@
+{
+ "purpose": "Flywheel Connect lets a user log in to a Flywheel research data-management instance with an API key, browse Groups/Projects/Collections/Sessions/Acquisitions in a tree, download and load imaging files into 3D Slicer, and upload Slicer outputs back to Flywheel as container files or as an Analysis. It targets research imaging users who store data in Flywheel.",
+ "summary": "The extension is a well-documented Flywheel client with an MIT license and a usable catalog entry, but it installs Python packages into Slicer's shared environment at module import (`slicer.util.pip_install(\"fw-pyqt-management\")` plus `check_requirements(...)` with a pinned version), which is a blocking environment issue under the index policy; its own `pyproject.toml` also declares PyQt6/PyQt6-sip, which would bring a second Qt. There are also concrete data-loss paths (scene cleared on connect, `shutil.rmtree` of a user-specified cache directory without confirmation), a plaintext API-key store, and several real code bugs (`.main_window` on a `setChecked()` result, `Path._str` usage, wrong SDK version comparison). Recommend fixes before merge.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Read flywheel_connect.py in full: no telemetry, no obfuscation, no reviewer-directed text; network traffic goes only to the user's Flywheel instance, which is the advertised function. However `slicer.mrmlScene.Clear(0)` on connect (line 433) and `shutil.rmtree(self.tree_management.cache_dir)` on 'Clear Cache' (line 451) destroy user data without confirmation, and the API key is written in plaintext to `~/.config/flywheel/fw_connect.json` (line 361)."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "flywheel_connect.py lines 36-41 run `slicer.util.pip_install(\"fw-pyqt-management\")` and `check_requirements(REQUIRED_MODULES)` at module import, i.e. for every user who merely has the extension installed and Slicer loads the module, with a pinned version 0.0.6 in Resources/required_modules.json. pyproject.toml lines 20-21 additionally declare PyQt6/PyQt6-sip (poetry.lock pins pyqt6 6.7.1 + pyqt6-qt6 6.7.2), which would install a second Qt into Slicer's environment if pulled in by the runtime dependency."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs flywheel_connect.py and all four Resources files, and EXTENSION_DEPENDS \"NA\" matches an empty build_dependencies, so the module loads. But Testing/data/CMakeLists.txt is commented out while `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)` is registered, so the shipped test looks for `Testing/data/T1w_MPR.nii.gz` that is never installed; the repo also carries ~150 MB of binary test volumes per the file listing."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT text ('Copyright (c) 2021 flywheel-io / flywheel-apps') and pyproject.toml line 7 says `license = \"MIT\"`, permitting redistribution. The license of the runtime-installed `fw-pyqt-management` package and the provenance of the bundled test volumes could not be verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read the whole module: several concrete defects, e.g. `self.asAnalysisCheck.setChecked(analysis_valid).main_window` (line 597) raises AttributeError because setChecked returns None, `self.cache_dir._str` / `output_path._str` (lines 748-750) rely on a private pathlib attribute, and the SDK version test `fw_version[0] >= 17 and fw_version[1] >= 5` (line 787) is wrong for 18.x. Network downloads/uploads run on the GUI thread with only a wait cursor, and load/upload failures are logged but never shown to the user (lines 728-729, 944-945)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md, INSTALLATION.md, FAQ.md and docs/release_notes.md give clear usage, supported file types and cache layout, and a unittest suite exists. The tests cannot pass as packaged, the module help link points to a GitHub repo while the source is on GitLab, and the offline-install instructions point at a personal Google Drive folder."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Python package installed into Slicer's environment at module import",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 36,
+   "line_end": 37,
+   "evidence": "if not importlib.util.find_spec(\"fw_pyqt_management\"):\n    slicer.util.pip_install(\"fw-pyqt-management\")",
+   "explanation": "This code runs at import of the module file, i.e. whenever Slicer loads the extension's module (including for users who never open the Flywheel panel, since scripted modules are imported at startup). It silently pip-installs a third-party package into Slicer's shared Python environment with no user confirmation, which can break Slicer or other extensions and is exactly the import-time installation the index policy asks reviewers to block.",
+   "suggestion": "Move the dependency installation into an explicit user-triggered action (e.g. a 'Install dependencies' button or first-use prompt with a progress dialog), or ship the dependency through the extension build; never install at import.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "check_requirements() at import installs a pinned third-party package",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 41,
+   "line_end": 41,
+   "evidence": "check_requirements(REQUIRED_MODULES)",
+   "explanation": "Resources/required_modules.json pins `fw-pyqt-management` to version 0.0.6 with `\"upgrade\": false`, and this call executes at import time. The behaviour of `check_requirements` (what it installs, whether it downgrades anything Slicer bundles) is inside a third-party package I could not inspect, so the exact set of packages modified in Slicer's environment is unverified; the call site itself is import-time installation without consent.",
+   "suggestion": "Do not call dependency installation at import; if a pinned helper package is required, document it and install it only after explicit user confirmation, and state which packages it pulls in.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "PyQt6/PyQt6-sip declared as dependencies, bringing a second Qt",
+   "file": "pyproject.toml",
+   "line_start": 20,
+   "line_end": 21,
+   "evidence": "PyQt6 = \"^6.2.3\"\nPyQt6-sip = \"^13.2.1\"",
+   "explanation": "poetry.lock resolves pyqt6 6.7.1 together with pyqt6-qt6 6.7.2 (lines 792-823). If the runtime-installed `fw-pyqt-management` (or any other install path) resolves these declared dependencies, a full Qt 6 runtime is installed into Slicer's environment alongside Slicer's own Qt, which is a known source of crashes and import conflicts for the whole application. I could not verify whether `fw-pyqt-management` actually depends on PyQt6, so this is a risk rather than a confirmed install.",
+   "suggestion": "Remove PyQt6/PyQt6-sip from the runtime dependency set (Slicer provides Qt via PythonQt) and confirm that the pip-installed helper package does not pull PyQt6/PyQt6-Qt6.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Connecting to Flywheel clears the whole MRML scene without confirmation",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 433,
+   "line_end": 433,
+   "evidence": "slicer.mrmlScene.Clear(0)",
+   "explanation": "Pressing 'Connect Flywheel' unconditionally clears the scene with close=False, so any unsaved work in the current Slicer session (loaded volumes, segmentations, annotations) is destroyed with no save prompt and no confirmation dialog. README.md lines 132-136 document the behaviour, but documentation does not prevent the loss for a user who clicks Connect while working.",
+   "suggestion": "Ask for confirmation (or offer to save the scene) before clearing, and only clear when the scene is non-empty.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "'Clear Cache' recursively deletes a user-specified directory without confirmation",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 447,
+   "line_end": 451,
+   "evidence": "    def on_clear_cache_pushed(self):\n        \"\"\"Clear the cache directory.\"\"\"\n        # TODO: Add a confirmation dialog?\n        if self.tree_management.cache_dir.exists():\n            shutil.rmtree(self.tree_management.cache_dir)",
+   "explanation": "The cache directory is free text entered by the user (onCacheDirTextBoxChanged, lines 300-309) and persisted in the config; the validator regex is loose. Clicking 'Clear Cache' then recursively deletes that path (or `<path>/<instance>`, and `<path>` itself when no instance is set yet) with no confirmation and no check that the directory is actually a Flywheel cache. A user who points the cache at an existing data folder loses its contents irreversibly.",
+   "suggestion": "Require explicit confirmation showing the exact path, refuse to delete paths that do not look like a Flywheel cache (e.g. no expected sub-structure), and never delete the configured root itself.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Flywheel API key stored in plaintext in the user's config file",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 359,
+   "line_end": 361,
+   "evidence": "        if api_key:\n            fw_client = flywheel.Client(api_key)\n            self.config[\"api_key\"] = api_key",
+   "explanation": "The API key (a long-lived credential granting access to the user's research data) is written to `~/.config/flywheel/fw_connect.json` (CONFIG_PATH, line 31) with default file permissions and no warning to the user; the module also reads the Flywheel CLI's `~/.config/flywheel/user.json` key (lines 321-328). On shared machines other local users may be able to read the key.",
+   "suggestion": "Store the key with restrictive permissions (0600) or in the OS keyring, and tell the user that the key is persisted.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "AttributeError in selection handler: .main_window on setChecked() result",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 596,
+   "line_end": 597,
+   "evidence": "        if self.asAnalysisCheck.isChecked():\n            self.asAnalysisCheck.setChecked(analysis_valid).main_window",
+   "explanation": "`QCheckBox.setChecked()` returns None, so `.main_window` raises AttributeError every time the tree selection changes while the 'As Analysis' box is checked. The exception is raised inside the selectionChanged slot, so the checkbox state is not corrected and Qt prints a traceback; the intended behaviour (unchecking when the selection is not a valid analysis target) never happens.",
+   "suggestion": "Replace with `self.asAnalysisCheck.setChecked(analysis_valid)`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Reliance on private pathlib attribute `_str` for path matching",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 748,
+   "line_end": 750,
+   "evidence": "            if self.cache_dir._str in node.GetFileName() and\n            # Ignore the current temp directory\n            output_path._str not in node.GetFileName()",
+   "explanation": "`_str` is a private CPython implementation detail that is only populated once `str(path)` has been evaluated; when empty, `'' in node.GetFileName()` is always True, so every storage node is treated as a cached input and the temp-directory exclusion silently stops working. This feeds the analysis input-file list in save_analysis and can produce wrong or failing `get_file()` lookups.",
+   "suggestion": "Use `str(self.cache_dir)` and `str(output_path)` (or `Path.is_relative_to`) instead of the private attribute.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Incorrect Flywheel SDK version comparison",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 786,
+   "line_end": 789,
+   "evidence": "        fw_version = list(map(int, flywheel.flywheel.SDK_VERSION.split(\".\")))\n        if fw_version[0] >= 17 and fw_version[1] >= 5:",
+   "explanation": "For any 18.x or later SDK (e.g. 18.0.0) the second component is 0, so the condition is False and the code takes the pre-17.5 branch, calling `analysis.upload_file(outputs)` without `signed=False` — the exact behaviour the comment says must be avoided on newer SDKs.",
+   "suggestion": "Compare tuples, e.g. `tuple(fw_version[:2]) >= (17, 5)`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Load and upload failures are logged but never reported to the user",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 726,
+   "line_end": 731,
+   "evidence": "            self.tree_management.set_cache_dir(self.cache_dir / self.instance)\n        except Exception as exc:\n            log.exception(exc)\n        finally:\n            qt.QApplication.restoreOverrideCursor()",
+   "explanation": "onLoadFilesPushed (and save_scene_to_flywheel, lines 944-945) swallow every exception into the log; a user whose download or upload failed sees nothing in the GUI and may believe data was transferred. Network transfers also run on the GUI thread with only a wait cursor, so Slicer appears frozen for large files with no progress or cancel.",
+   "suggestion": "Show failures with `slicer.util.errorDisplay`/`slicer.util.warningDisplay`, and run long downloads/uploads with `slicer.util.progress` or a CLI node so the UI stays responsive.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Registered unit test depends on test data that CMake never installs",
+   "file": "flywheelconnect/Testing/data/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "flywheelconnect/CMakeLists.txt line 28 registers `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)`, and the test resolves data via `self.root_path = Path(__file__).parents[0]` plus `\"Testing/data/T1w_MPR.nii.gz\"` (flywheel_connect.py line 1019). Testing/data is not in MODULE_PYTHON_RESOURCES and its CMakeLists is entirely commented out, so in an installed extension the test cannot find its inputs and the ctest fails.",
+   "suggestion": "Install the test data (or download it on demand in the test) and enable the Testing CMakeLists, or drop the registered unittest.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "~150 MB of binary test volumes committed to the source repository",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 1032,
+   "line_end": 1032,
+   "evidence": "        file_path = str(self.root_path / \"Testing/data/T1w_MPR.zip\")",
+   "explanation": "The file listing reports T1w_MPR.img (39 MB), T1w_MPR.zip (29 MB), 27 T1w_MPR.nrrd (25 MB), 27 T1w_MPR.raw.gz (25 MB), T1w_MPR.nii.gz (24 MB) and an 8 MB .raw file under Testing/data. These are only used by the unit tests, are not installed, and bloat every clone and extension build; such data should be fetched on demand.",
+   "suggestion": "Move the test volumes to a download-on-demand location (e.g. Slicer testing data or a release asset) and keep only the tiny headers in the repo.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Documentation links are stale or point to unofficial locations",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 76,
+   "line_end": 79,
+   "evidence": "        self.parent.helpText = (\n            'See <a href=\"https://github.com/flywheel-apps/SlicerFlywheelConnect\">'\n            \"Flywheel Connect website</a> for more information.\"\n        )",
+   "explanation": "The module help points at a GitHub repository while the source lives on GitLab, and INSTALLATION.md lines 14-19 send users to a personal Google Drive folder for offline packages. Neither is a safety issue, but users following the help link may land on an outdated or unrelated page.",
+   "suggestion": "Point helpText and INSTALLATION.md at the GitLab project and the official Slicer extension catalog.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "License of the runtime-installed helper package not verified",
+   "file": "flywheelconnect/Resources/required_modules.json",
+   "line_start": 2,
+   "line_end": 6,
+   "evidence": "  \"fw_pyqt_management\": {\n    \"package\": \"fw-pyqt-management\",\n    \"version\": \"0.0.6\",\n    \"upgrade\": false\n  }",
+   "explanation": "The extension's own MIT license covers its code, but at runtime it installs `fw-pyqt-management` from PyPI; that package's license and its transitive dependencies were not available to inspect, so distribution permission for the full installed set is unverified.",
+   "suggestion": "Document the license of `fw-pyqt-management` and its dependencies in the README.",
+   "confidence": "low"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Stray DICOM-conversion artifacts committed under Images/",
+   "file": "Images/ConvDicoms.dat",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "{\"BrowseToExtension.png\": true, \"ExtensionWizard.png\": true, \"SelectExtension.png\": true}",
+   "explanation": "Images/ contains `*.png.DicomTags`, `*.png.nii.gz` and this ConvDicoms.dat marker, which look like leftovers from running the screenshots through a DICOM conversion tool. They are harmless but add noise and could confuse users about what the extension ships.",
+   "suggestion": "Remove the conversion artifacts and keep only the PNG screenshots.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Source of the runtime dependency `fw-pyqt-management` (0.0.6) and of `flywheel-sdk` — no network access, so what `check_requirements` installs and whether it pulls PyQt6 or downgrades Slicer-bundled packages is unverified.",
+  "The exact commit 33df7e65dee0e946c139c39779e7b44e4899a9db: the catalog entry pins the branch `main`, so the reviewed tree is whatever the checkout provided, not a verified commit.",
+  "Contents of the large binary test volumes (T1w_MPR.nii.gz/.img/.zip, 27 T1w_MPR.nrrd/.raw.gz, MFJK1C1F2...raw) — reported by the file listing but not readable, so their provenance and any embedded patient identifiers are unverified.",
+  "CI results (GitLab CI includes an external `sse-qa-ci` template) and whether the extension builds on all platforms.",
+  "Behaviour of `check_developer_mode()` and `TreeManagement`/`Config` from `fw_pyqt_management` (cache_selected_for_open, symlink creation, upload paths) — third-party code not available.",
+  "License terms of the bundled test data and of the Flywheel SDK."
+ ],
+ "questions_for_author": [
+  "Why is `fw-pyqt-management` installed with `slicer.util.pip_install` at module import instead of being installed on explicit user request or shipped with the extension?",
+  "Does `fw-pyqt-management` depend on PyQt6/PyQt6-Qt6? If so, how do you avoid installing a second Qt into Slicer's environment?",
+  "Can the scene clear on connect and the recursive cache deletion be gated behind a confirmation dialog that shows the affected path?",
+  "Where do the ~150 MB of test volumes under Testing/data come from, and are they de-identified and redistributable?"
+ ]
+}

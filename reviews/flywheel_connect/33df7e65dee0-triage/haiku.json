@@ -1,0 +1,126 @@
+{
+ "purpose": "Flywheel Connect lets 3D Slicer users browse a Flywheel instance (groups, projects, collections, containers), download and load supported image files into Slicer, and upload Slicer outputs back as container files or analyses. It is intended for Flywheel users and researchers who already have a Flywheel API key.",
+ "summary": "The catalog entry is structurally simple (MIT license, branch scm_revision \"main\", no build dependencies). The module code, however, has a few material issues: an unpinned runtime pip install of fw-pyqt-management at module import despite a pinned version in required_modules.json, a Clear Cache button that recursively deletes a directory accepted from a loosely validated text field with no confirmation, and the API key stored in plaintext in a config file. Several large binary test fixtures are committed to the repository. I did not inspect the external fw_pyqt_management package, the flywheel SDK, or the source at the pinned revision beyond this file set, so these conclusions are limited to what was read.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No obfuscation, telemetry, or exfiltration was seen in flywheel_connect.py; data goes only to the user-configured Flywheel instance. Concerns: recursive rmtree on a user-editable path (line 451), and the API key persisted in plaintext via self.config (line 361) with no mention in the docs."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Line 36-37 installs fw-pyqt-management at module import without pinning the version listed in required_modules.json (0.0.6), and pyproject.toml declares PyQt6 which bundles its own Qt. Both affect Slicer's shared Python environment for users who never open the module."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "CMake install lists the module's Python script and resources correctly, and EXTENSION_DEPENDS is NA with build_dependencies empty, which is consistent. However, roughly 150 MB of test binaries (Testing/data: .img, .nii.gz, .zip, .raw.gz) are committed, and the Testing/data CMake file has no active test registration."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT license with a copyright line, and pyproject.toml agrees. Third-party dependencies (flywheel-sdk, fw-pyqt-management, PyQt6) were not checked for license terms."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Tests in flywheel_connect.py reference files that are not in the listed data set (T1w_MPR3.hdr, 27 T1w_MPR.nhdr), and test registration in Testing/Python/CMakeLists.txt is commented out. Several error paths only log and swallow exceptions (lines 728-729, 944-945), and the mrml path at lines 696-705 can index filtered_nodes[-1] on an empty list."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README and INSTALLATION docs are reasonably thorough, with a FAQ and file-type list. The module help text (line 77) points to a different GitHub repository, and there is no sample-data tutorial or validated test suite; these are non-blocking."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip install of fw-pyqt-management at module import",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 36,
+   "line_end": 37,
+   "evidence": "if not importlib.util.find_spec(\"fw_pyqt_management\"):\n    slicer.util.pip_install(\"fw-pyqt-management\")",
+   "explanation": "On import of the module, if fw_pyqt_management is absent, the code runs an unpinned pip install. This happens at module load, not on explicit user confirmation, and the version in required_modules.json (0.0.6) is not enforced here. The package's transitive requirements can then alter the shared Slicer Python environment, and the result may differ from the tested version.",
+   "suggestion": "Pin the version from required_modules.json, prompt the user before installing, and install only from the widget setup rather than at module import.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "PyQt6 declared as a dependency, bringing its own Qt",
+   "file": "pyproject.toml",
+   "line_start": 20,
+   "line_end": 21,
+   "evidence": "PyQt6 = \"^6.2.3\"\nPyQt6-sip = \"^13.2.1\"",
+   "explanation": "pyproject.toml lists PyQt6 and PyQt6-sip as dependencies. Slicer bundles its own Qt and PythonQt, so installing PyQt6 into Slicer's environment risks conflicts with Slicer's Qt for all users. It is not clear from the repo whether this is pulled in at runtime.",
+   "suggestion": "Confirm whether fw-pyqt-management truly requires PyQt6 at runtime; if so, document it or avoid installing it into Slicer's Python environment.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Clear Cache performs recursive deletion on a loosely validated user path without confirmation",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 447,
+   "line_end": 453,
+   "evidence": "if self.tree_management.cache_dir.exists():\n    shutil.rmtree(self.tree_management.cache_dir)",
+   "explanation": "The cache-directory text field accepts any absolute path matching a simple regex, so a user (or a config file edit) can set it to a directory such as /home/user/Documents. Clear Cache then calls shutil.rmtree on cache_dir/instance without confirmation. The TODO shows the confirmation is known to be missing. Any folder named after the instance under that path is removed along with its contents, which can destroy user data.",
+   "suggestion": "Add a confirmation dialog, restrict the cache root to a dedicated subfolder (e.g. require a 'flywheel_cache' suffix), and refuse to delete paths outside it.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "API key stored in plaintext config file",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 359,
+   "line_end": 361,
+   "evidence": "if api_key:\n    fw_client = flywheel.Client(api_key)\n    self.config[\"api_key\"] = api_key",
+   "explanation": "After a successful connection, the API key is written into the Config object, which persists to ~/.config/flywheel/fw_connect.json. This is an unencrypted credential at rest in a user config file. The documentation does not mention that the key is saved to disk.",
+   "suggestion": "Document the storage behavior, make persistence opt-in, or rely on the Flywheel CLI's credential store instead of writing the key to a separate file.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large binary test fixtures committed to the source repository",
+   "file": "flywheelconnect/Testing/data/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The Testing/data directory contains roughly 150 MB of image and archive files (e.g. T1w_MPR.zip 29 MB, T1w_MPR.img 39 MB, 27 T1w_MPR.nrrd 25 MB). These are bundled in the source tree and increase clone size, and the test data they support is not registered with CTest.",
+   "suggestion": "Move large test data to an external download (e.g. with SHA256 check) or Git LFS, and enable the test registration or remove the unused CMake stubs.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Tests reference files that are not present and are not registered",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 1086,
+   "line_end": 1088,
+   "evidence": "file_path = str(self.root_path / \"Testing/data/T1w_MPR3.hdr\")",
+   "explanation": "The test class loads files such as T1w_MPR3.hdr and 27 T1w_MPR.nhdr that are not in the listed data set. The Python test CMake registration is commented out, so the unit tests are not run in CI through CTest.",
+   "suggestion": "Verify that the referenced fixtures exist, and enable the test registration in Testing/Python/CMakeLists.txt.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Errors swallowed and unguarded list indexing in file loading",
+   "file": "flywheelconnect/flywheel_connect.py",
+   "line_start": 696,
+   "line_end": 700,
+   "evidence": "if not filtered_nodes and file_path.split(\".\")[-1] == \"mrml\":\n    log.debug(\"Loaded Slicer Scene.\")\n    return True\n\nnode = filtered_nodes[-1]",
+   "explanation": "load_slicer_file logs errors and returns False rather than reporting them to the user. In the mrml branch, filtered_nodes[-1] can raise IndexError when the node list is empty and the file is not an mrml file, which is then caught and logged as a generic read failure.",
+   "suggestion": "Guard the indexing when filtered_nodes is empty and surface load failures to the user through slicer.util.errorDisplay or a status message.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The external fw_pyqt_management package (check_requirements, check_developer_mode, Config, TreeManagement) was not available, so its install and runtime behavior are unverified.",
+  "The source at the pinned branch 'main' was not resolved to a specific commit; the reviewed revision is the one in the catalog text only.",
+  "Flywheel SDK and PyQt6 license terms and transitive dependencies were not inspected.",
+  "Build and CTest results and CI reports were not available.",
+  "Remaining files (poetry.lock, docs, screenshots, .gitignore) were not analyzed in full.",
+  "The Windows-specific paths and symlink behavior, and the file upload code that relies on str.split('/') for IDs, were not tested."
+ ],
+ "questions_for_author": []
+}
