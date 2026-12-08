@@ -1,0 +1,139 @@
+{
+ "purpose": "OpenLIFU is a suite of 3D Slicer modules for Openwater's low-intensity focused ultrasound research platform, covering planning, transducer localization, sonication control, a local OpenLIFU database, and optional cloud sync. It is intended for research labs and developers using Openwater hardware.",
+ "summary": "I read the catalog entry, top-level CMake and README, the license file, the Python requirements, the cloud-sync launcher and engine, the Login default-user code, and the Meshroom and sample-data installers. The main problems are a conflicting license declaration (Apache-2.0 file versus AGPL text in the README and CMake), a hardcoded fallback admin account with a known password, and a refresh token passed on the command line. The build layout looks sound, but the license and the credential issues need resolution before I would recommend it. I did not run anything and did not review the full Login, Database, or Localization modules.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "OpenLIFULogin/OpenLIFULogin.py sets a default admin with password_hash \"default_admin\" and roles ['admin'], and the cloud-sync launcher puts a refresh token on the child-process command line. I found no evidence of data exfiltration or malicious code, but I did not fully trace the login path that would use the default admin."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Python requirements are installed via slicer.util.pip_install only after a user prompt in interactive mode (dependency_utils.py:84-89). The pin openlifu[app]==0.22.0 may pull in large transitive dependencies that I could not verify against Slicer's bundled packages."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Each module's CMakeLists.txt calls slicerMacroBuildScriptedModule with its scripts and resources, and OpenLIFULib lists every imported module file. build_dependencies is empty and the code imports only Slicer-bundled packages plus openlifu. The screenshot URL in CMakeLists.txt:11 points to screenshots/1.png, which is not in the file listing."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "LICENSE.txt contains the full Apache License 2.0 text, while README.md:10 and CMakeLists.txt:9 state the project is AGPL. The distribution terms are therefore contradictory, and the catalog cannot establish which license governs redistribution."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The cloud-sync launcher hard-codes a Firebase API key, and the Meshroom download is accepted without a checksum. Several other errors are handled by catching and reporting them, which is reasonable. The code uses Slicer conventions such as ScriptedLoadableModule, QProcess for long work, and cancel-file sentinels."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents the modules and the install steps. Tests depend on a DVC Google Drive key that outside users will not have. The extension has no clinical or research-use disclaimer for an ultrasound-control module, and the tier is 1."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "Conflicting license declarations: LICENSE.txt is Apache-2.0 while README and CMake say AGPL",
+   "file": "LICENSE.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "Apache License\n                            Version 2.0, January 2004",
+   "explanation": "LICENSE.txt is the Apache License 2.0 text. README.md states the project is AGPL and CMakeLists.txt describes it as AGPL. A redistributor or downstream user cannot tell which terms apply to the extension. Because the catalog exists to distribute the extension, the license grant must be unambiguous before listing.",
+   "suggestion": "Confirm the intended license with the author, then make LICENSE.txt, README.md, CMakeLists.txt, and AGENTS.md agree. Provide the full AGPL text if AGPL is intended.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Hardcoded fallback admin account with a known password",
+   "file": "OpenLIFULogin/OpenLIFULogin.py",
+   "line_start": 661,
+   "line_end": 664,
+   "evidence": "id = \"default_admin\",\n            password_hash = \"default_admin\",\n            roles = ['admin'],",
+   "explanation": "_initDefaultUsers builds a User with id 'default_admin', password_hash 'default_admin', and roles ['admin']. The description says it is assigned automatically when no admin exists in the loaded database. Anyone who knows the source can authenticate as admin in user-account mode on any install without an admin user. I did not trace the login code that consumes this hash (line ~792 calls bcrypt.checkpw), so the exact exploitability is unverified.",
+   "suggestion": "Remove the default admin credential, or generate a random credential per install and require the user to set one. Document how the fallback behaves when no database is loaded.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Refresh token and API key passed on the child-process command line",
+   "file": "OpenLIFUCloudSync/OpenLIFUCloudSync.py",
+   "line_start": 221,
+   "line_end": 222,
+   "evidence": "args = [scriptPath, \"--db_path\", db_dir, \"--api_key\",\n                  self.apiKey, \"--refresh_token\", refresh_token]",
+   "explanation": "The cloud-sync launcher passes the Firebase API key and the user's refresh token as argv. Other local users can read command-line arguments through process listings (for example ps on Linux), exposing a long-lived credential. The engine also prints the new ID token to stdout, which the parent logs to the console.",
+   "suggestion": "Pass the refresh token and API key through an environment variable or stdin, or a file with restricted permissions. Avoid printing tokens to stdout.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Firebase API key hardcoded in source",
+   "file": "OpenLIFUCloudSync/OpenLIFUCloudSync.py",
+   "line_start": 124,
+   "line_end": 124,
+   "evidence": "self.apiKey = \"AIzaSyBzPH2T6Cf17_KGeOSnncauJY2t1Lz4ndY\"",
+   "explanation": "The key is embedded in client code and in the engine call. Firebase web API keys are not secret by design, so this is low risk on its own. It does mean the key cannot be rotated without a release, and the same value appears in two places.",
+   "suggestion": "Load the value from configuration or a single constant. Confirm that Firebase security rules, not the key, protect the backend.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Meshroom binary archive downloaded and installed without an integrity check",
+   "file": "OpenLIFULib/OpenLIFULib/meshroom_install_gui.py",
+   "line_start": 17,
+   "line_end": 18,
+   "evidence": "MESHROOM_WINDOWS_URL = \"https://zenodo.org/records/16887472/files/Meshroom-2025.1.0-Windows.zip\"",
+   "explanation": "The installer downloads a roughly multi-hundred-MB archive from Zenodo by a fixed URL, extracts it, and leaves the user with executables. The code checks for path traversal but does not verify a SHA-256 or other checksum. A tampered download or a compromised host would install arbitrary executables that the user later runs.",
+   "suggestion": "Pin and verify a SHA-256 digest for each archive before extraction, and reject mismatches.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Sample and starter databases pinned to a mutable git tag",
+   "file": "OpenLIFULib/OpenLIFULib/sample_data.py",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "SAMPLE_DATABASE_TAG = \"openlifu-v0.22\"",
+   "explanation": "The sample-data archive URL uses a tag (openlifu-v0.22). A tag can be moved or re-pointed, so the content fetched can change without a change to this repository. There is no checksum check.",
+   "suggestion": "Pin the archive to a commit SHA and verify its digest.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Pinned openlifu[app] pulls a large dependency set into the shared Slicer Python",
+   "file": "OpenLIFULib/OpenLIFULib/Resources/python-requirements.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "openlifu[app]==0.22.0",
+   "explanation": "The requirements install openlifu[app] into Slicer's Python environment on module entry, after a prompt. I could not inspect the transitive dependencies of openlifu 0.22.0 here. If they include Qt bindings or pins of Slicer-bundled packages (numpy, scipy, SimpleITK, vtk), other extensions could break.",
+   "suggestion": "Verify the resolved dependency tree in a clean Slicer and confirm it adds no Qt or VTK binding and no downgrade of bundled packages.",
+   "confidence": "low"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No clinical or research-use disclaimer for an ultrasound-control extension",
+   "file": "README.md",
+   "line_start": 10,
+   "line_end": 16,
+   "evidence": "This project is licensed under the GNU Affero General Public License (AGPL).",
+   "explanation": "The extension controls focused-ultrasound hardware and plans sonications. The README and module help text describe it as research software but give no disclaimer that it is not for clinical use or that users must validate outputs. The tier is 1.",
+   "suggestion": "Add a clear research-use-only statement and a note on hardware and safety validation to README and module help.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Full contents of OpenLIFULogin/OpenLIFULogin.py, including the login path that consumes the default_admin hash.",
+  "OpenLIFUDatabase, OpenLIFUData, OpenLIFUTransducerLocalization, OpenLIFUSonicationControl, and transducer hardware code (only partly read or not read).",
+  "The Firebase and cloud endpoints and what data is uploaded during sync; the OpenLIFUCloudSync.py login and token flow beyond lines 118-235.",
+  "Upstream openlifu 0.22.0 dependency tree and whether it conflicts with Slicer-bundled packages.",
+  "The source at scm_revision 'stable' was not resolved; I reviewed the repository files as provided, not a verified commit.",
+  "The screenshot 1.png (about 3 MB) and whether screenshots/1.png exists in the repository.",
+  "CI and test results; the tests need a DVC/Google Drive key and were not run."
+ ],
+ "questions_for_author": []
+}

@@ -1,0 +1,126 @@
+{
+ "purpose": "MouseMaster is a 3D Slicer scripted extension that remaps extra mouse buttons to Slicer actions, with JSON presets, mouse profiles, and an interactive button-detection wizard. It is aimed at Slicer users with multi-button mice who want per-module button bindings.",
+ "summary": "The module's main Python file imports a MouseMasterLib package that the module's CMakeLists.txt does not install, which would likely break loading from a built extension. Preset import/save builds file paths from untrusted JSON ids, allowing writes outside the preset directory. Shared presets can run arbitrary Python via exec() on a button press with no warning in the import flow. Licence (Apache-2.0) and the no-pip-install environment posture look fine. I read only part of the source (action_registry, event_handler, preset_manager, MouseMaster.py, CMake files), so this is not a full audit. Recommendation: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Preset JSON can carry python_command entries executed via exec() (action_registry.py line 82) and imported presets are saved using an unsanitized id as filename (preset_manager.py line 368). No malicious intent is evident; the risks come from the documented sharing feature and lack of input validation."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Inspected MouseMaster.py and the CMake files: no pip installs, no torch, no Qt/VTK bundling, no sys.path changes. Startup auto-enable only installs the event filter if the user previously enabled it (MouseMaster.py lines 70-112)."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "MouseMaster/CMakeLists.txt lists only MouseMaster.py and the icon as installed files, but MouseMaster.py imports the MouseMasterLib package at module top level (line 14). The library, MouseDefinitions, and presets/builtin are not installed by CMake, so the module likely fails to import once built. I could not inspect slicerMacroBuildScriptedModule itself."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is Apache License 2.0 and pyproject.toml declares the same license. No bundled model weights or third-party binaries were seen in the inspected files."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Profile and preset ids derived from user or imported text are used directly as filenames without sanitization (MouseMaster.py line 882 and 665; preset_manager.py line 368). The test directory has no registered Slicer tests (Testing/Python/CMakeLists.txt is a comment only)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Documentation is extensive (user guide, ADRs, developer guide). Testing is pytest with mocks, not registered with CTest. The docs refer to a presets/community/ directory that is not in the file list. Clinical-use disclaimer is absent despite the Healthcare classifier."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "CMake does not install MouseMasterLib or the data directories the module imports",
+   "file": "MouseMaster/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 11,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )\n\nset(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png",
+   "explanation": "MouseMaster.py imports MouseMasterLib at module top level. MouseMaster/CMakeLists.txt passes only MouseMaster.py and the icon to slicerMacroBuildScriptedModule, so the MouseMasterLib package, Resources/MouseDefinitions, and root presets/builtin are never installed. A user installing the built extension would likely get an ImportError when the module loads, so the extension would not work.",
+   "suggestion": "Add every MouseMasterLib/*.py to MODULE_PYTHON_SCRIPTS (or install the package directory explicitly), and install MouseDefinitions and the built-in presets, then verify the built extension loads in Slicer.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Shared presets can execute arbitrary Python on a button press",
+   "file": "MouseMaster/MouseMasterLib/action_registry.py",
+   "line_start": 78,
+   "line_end": 83,
+   "evidence": "exec(self._command, {\"slicer\": slicer, \"context\": context})\n        return True",
+   "explanation": "A preset mapping with action 'python_command' is passed to exec() with the Slicer module in scope. Presets are explicitly designed to be imported and shared (docs/user-guide/presets.rst lines 77-90). Importing a community preset that contains a malicious command runs code on the user's machine the first time they press the mapped button. The import flow gives no warning, and the ADR only notes the risk as a 'security consideration' with no mitigation.",
+   "suggestion": "Remove python_command from importable presets, or require explicit user confirmation that shows the command text when a preset containing it is imported or first used. Document the risk in the user guide and do not link to unvetted community presets as a safe source.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Imported preset id is used unsanitized as a filename, allowing writes outside the preset directory",
+   "file": "MouseMaster/MouseMasterLib/preset_manager.py",
+   "line_start": 367,
+   "line_end": 369,
+   "evidence": "self._user_dir.mkdir(parents=True, exist_ok=True)\n        path = self._user_dir / f\"{preset.id}.json\"\n        preset.to_json_file(path)",
+   "explanation": "import_preset() saves the preset via save_preset(), which builds the target path from preset.id with no validation. An imported JSON file with an id such as '../../something' makes the code write a JSON file outside the MouseMaster presets directory, at a location the user can write to. Preset ids are not validated anywhere in the load/import path.",
+   "suggestion": "Validate ids against a strict pattern (e.g. [A-Za-z0-9_-]+) in Preset.from_dict or save_preset, and resolve the final path and check it is inside _user_dir before writing. Add a test with a traversal id.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Detected mouse profile name is used unsanitized as a filename",
+   "file": "MouseMaster/MouseMaster.py",
+   "line_start": 881,
+   "line_end": 884,
+   "evidence": "name = self._nameEdit.text.strip() or \"Custom Mouse\"\n        profile_id = name.lower().replace(\" \", \"_\")",
+   "explanation": "The profile id is derived by lowercasing the user-typed name and replacing spaces only, so a name containing '/' or '..' produces a path traversal when the profile is saved. It is user-typed, so the impact is limited, but it can overwrite files outside the MouseMaster directory.",
+   "suggestion": "Slugify the id with a whitelist of characters before using it in a path, as is done for the preset id.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Imported or user presets with a built-in id silently shadow built-in presets",
+   "file": "MouseMaster/MouseMasterLib/preset_manager.py",
+   "line_start": 304,
+   "line_end": 317,
+   "evidence": "except (json.JSONDecodeError, KeyError) as e:\n                logger.warning(f\"Failed to load preset {path}: {e}\")",
+   "explanation": "PresetManager.load_all loads user presets after built-in ones and overwrites by id, so an imported preset with id 'default_generic_5_button' replaces the shipped preset with no warning. Malformed presets with wrong field types (not KeyError/JSONDecodeError) are not caught in _load_from_directory and can break preset loading.",
+   "suggestion": "Catch broader errors (TypeError, AttributeError, ValueError) per file, and warn or refuse to override built-in ids on import.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Tests are not registered with CTest and the Slicer test is a stub",
+   "file": "MouseMaster/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "MouseMaster/Testing/Python/CMakeLists.txt contains only a commented-out line, so no Slicer-side tests run in the build. The pytest suite mocks Slicer and Qt, so Slicer integration behavior (event filter install, action discovery) is not exercised.",
+   "suggestion": "Register at least the Slicer-level MouseMasterTest with slicer_add_python_unittest, or document why it is excluded.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Global Qt event filter intercepts mouse buttons app-wide once enabled",
+   "file": "MouseMaster/MouseMaster.py",
+   "line_start": 90,
+   "line_end": 109,
+   "evidence": "if MouseMaster._sharedEventHandler is None:\n            MouseMaster._sharedEventHandler = MouseMasterEventHandler()",
+   "explanation": "When enabled, the event filter is installed on the whole Slicer application and on all view widgets. It consumes press/release events for buttons above 4 and passes them to the preset. Startup auto-enable (MouseMaster.py lines 70-112) re-installs this filter without prompting if it was enabled in a previous session. This is a user-opted-in feature, but its scope and persistence across sessions are not documented as a warning.",
+   "suggestion": "Make the scope clear in the UI and docs, and consider asking the user before auto-enabling at startup.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "MouseMasterLib/button_detector.py, platform_adapter.py and most of action_registry.py (lines 360 onward) were not read.",
+  "slicerMacroBuildScriptedModule source was not inspected, so the packaging finding is based on the CMake file contents and not on the macro's behavior.",
+  "The remaining Testing/Python test files, .github/workflows/tests.yml CI results, and uv.lock were not reviewed.",
+  "Source revision 9bebc08d was not resolved; scm_revision is the 'main' branch, so the reviewed code may differ from the catalog state.",
+  "Screenshots and the Resources/Icons contents were not inspected beyond file listings.",
+  "Not run: no build, no Slicer load, no test execution."
+ ],
+ "questions_for_author": []
+}

@@ -1,0 +1,130 @@
+{
+ "purpose": "SimCortex is a Slicer frontend for cortical white and pial surface reconstruction from a native T1w MRI. It saves the selected volume, runs the SimCortex pipeline in a Docker container (or optionally a user-selected external Python), and loads the resulting PLY surfaces into the scene. Its target users are researchers who have Docker and a GPU.",
+ "summary": "I found no malicious or concealed behavior, no telemetry, no pip installs or Slicer-environment changes, and no blocking admission issue. The main concerns are supply-chain and consent: the Docker image is referenced by a mutable tag, and large Docker pulls and a ~1 GB Zenodo download start from the Run button without an explicit confirmation. The duplicated browse method and placeholder tests are minor. The catalog pins scm_revision to the branch \"main\", not a commit. I could not inspect the backend pipeline, Docker image contents, or upstream model licenses.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Code runs an externally hosted Docker image (unpinned tag) with GPU and mounted output folder, and downloads and unpacks a Zenodo zip. The zip path-traversal check is present (SimCortex.py lines 1539-1545) and no data is uploaded by the module, but large downloads and pulls start without a confirmation dialog."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path or global logging changes, and no Slicer-bundled package pins were found in SimCortex.py. External Python runs with -E and a cleaned environment (lines 1154-1186)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "SimCortex/CMakeLists.txt lists SimCortex.py, Resources/Icons/SimCortex.png and Resources/UI/SimCortex.ui, and the file listing shows all three exist. EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies. The large icon and screenshot PNGs (about 1.1 MB and 1.7 MB) are committed, which is minor."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE.txt is Apache-2.0 and README.md states the same. The licenses of the SimCortex pretrained weights on Zenodo and of the Docker image contents were not checked."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "onBrowseInputVolume is defined twice (SimCortex.py lines 257 and 289). The Cancel button kills only the docker client, not the container. The stray 'f' at line 19 is in the help text. Input is saved over prior files with no check."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md explains requirements, Docker use, output layout and troubleshooting. The only test is a placeholder (SimCortex.py lines 1783-1794), and the Testing/Python CMake registration is commented out. No sample data is provided."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Docker image referenced by mutable tag and pulled without digest pinning or confirmation",
+   "file": "SimCortex/SimCortex.py",
+   "line_start": 1293,
+   "line_end": 1299,
+   "evidence": "\"-v\", inputRoot + \":/input:ro\",\n\"-v\", outputRoot + \":/work\",\n\"-v\", assetsRoot + \":/assets:ro\",\ndockerImage,",
+   "explanation": "The module pulls and runs kavehmoradkhani/simcortex:0.2.4 from Docker Hub with the GPU and a read-write mount of the user's output folder. A tag can be re-pushed, and a compromised account would run arbitrary code on users' machines with their file access. Running the image is the advertised function, but the pull happens automatically from the Run button (startDockerImagePull) with no explicit confirmation of the size or source.",
+   "suggestion": "Pin the image by sha256 digest in the default and in validation, and show a confirmation dialog with the image name and approximate size before pulling and before downloading assets.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Large Zenodo download (~1 GB) starts from Run without an explicit confirmation",
+   "file": "SimCortex/SimCortex.py",
+   "line_start": 709,
+   "line_end": 713,
+   "evidence": "if params[\"backendMode\"] == \"Docker\" and not self.logic.assetsAreValid(params[\"assetsRoot\"]):\n    ok = self.downloadPretrainedAssetsForRun()",
+   "explanation": "When the assets are missing, onApplyButton calls downloadPretrainedAssetsForRun, which fetches the Zenodo zip and extracts it under ~/.slicersimcortex without asking the user. The log says it is required only once, but the user is not asked for consent to the network transfer or disk use.",
+   "suggestion": "Ask the user to confirm the download size and destination before fetching, and report the destination in the dialog.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Integrity check uses a hard-coded MD5 with no independent verification",
+   "file": "SimCortex/SimCortex.py",
+   "line_start": 1467,
+   "line_end": 1472,
+   "evidence": "expectedMd5 = \"8a512091d39299ab3ec36f8b0013673d\"\nfilename = \"SimCortexV2_pretrained_weights_v0.1.6.zip\"",
+   "explanation": "The archive is verified only against an MD5 hash stored in the same source file. MD5 does not resist deliberate substitution, and the check only guards against corruption or an unexpected change on the Zenodo side. Transport is HTTPS, which limits the risk.",
+   "suggestion": "Use SHA-256 for the check, or verify against a signed or published digest.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Duplicate onBrowseInputVolume method definition",
+   "file": "SimCortex/SimCortex.py",
+   "line_start": 257,
+   "line_end": 289,
+   "evidence": "def onBrowseInputVolume(self, checked=False):\n        filePath = qt.QFileDialog.getOpenFileName(",
+   "explanation": "The method is defined twice in the same class. The second definition (line 289) silently replaces the first, which has no subject/session update. This is a maintenance hazard and makes the behavior depend on which copy is kept.",
+   "suggestion": "Delete the first definition (lines 257-287).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cancel terminates the docker client process, not the container",
+   "file": "SimCortex/SimCortex.py",
+   "line_start": 681,
+   "line_end": 690,
+   "evidence": "self.log(\"Cancel requested. Terminating backend process...\")\n        self.pipelineProcess.terminate()",
+   "explanation": "onCancelButton calls terminate() or kill() on the QProcess that runs 'docker run --rm'. Killing the docker CLI does not always stop the container, so the GPU job may keep running after the user cancels.",
+   "suggestion": "Name the container with --name and run 'docker kill <name>' on cancel.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Stray character in helpText and catalog revision is a branch",
+   "file": "SimCortex/SimCortex.py",
+   "line_start": 17,
+   "line_end": 19,
+   "evidence": "SimCortex performs cortical surface reconstruction from native T1w MRI.\nf\n\nThis Slicer module is a frontend.",
+   "explanation": "The module help text contains a stray 'f' line, which shows up in the Slicer module documentation. The catalog entry scm_revision is 'main', so the built extension can change without review. This is a branch reference, not a security finding by itself, but it means the reviewed source may not match what users receive.",
+   "suggestion": "Remove the stray 'f'. Pin scm_revision to a reviewed commit SHA in the catalog entry.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No functional tests; test class is a placeholder",
+   "file": "SimCortex/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "SimCortexTest only calls delayDisplay and does not exercise the pipeline, asset resolution, or the command builder. The Testing/Python CMake registration is commented out, so ctest does not run it.",
+   "suggestion": "Add unit tests for getAssetsPaths, getExpectedSurfaceFiles and the zip-member check, and enable them in CMake.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The SimCortex backend (scripts/run_pipeline.py, the simcortex package) and the Docker image contents were not available, so the effect of --overwrite on existing outputs and the container's behavior could not be checked.",
+  "The Zenodo record (20767921) licenses and terms of the pretrained weights and of the bundled MNI152 template were not verified.",
+  "The Docker Hub repository, its tag history and any digest were not inspected.",
+  "The source repository at the commit in the catalog entry was not fetched. Only the files supplied in the review bundle were read, and the revision is the branch 'main'.",
+  "The .ui file beyond line 40, the icon and screenshot images, and whether the extension builds or loads in Slicer were not checked."
+ ],
+ "questions_for_author": [
+  "Can you pin the Docker image by digest, and add a confirmation before the Docker pull and the ~1 GB asset download?",
+  "What does run_pipeline.py --overwrite delete under the output root for an existing subject/session? Please document this.",
+  "Can you pin scm_revision to a commit SHA?",
+  "What are the license terms for the Zenodo pretrained weights and the MNI152 template?"
+ ]
+}

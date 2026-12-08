@@ -1,0 +1,114 @@
+{
+ "purpose": "MUST-segmenter is a 3D Slicer scripted module for semi-automated, multi-threshold SUV-based segmentation of PET lesions, with feature and MATV extraction to Excel. It is aimed at PET researchers and clinicians working with DICOM PET/CT data, and depends on SlicerRadiomics.",
+ "summary": "Catalog entry and source reviewed at the provided commit (master, not pinned). The module code is straightforward: no network calls, subprocess, eval/exec or pickle were found, and data stays local apart from pip installs and an optional test-data download. Main problems: PyTorch is installed directly via pip_install('torch') at logic construction instead of through PyTorchUtils, and openpyxl/pandas/torch are installed on widget setup behind a confirmation dialog. There is also an undefined name `Error` in the PET decay-correction path that turns the intended fallback into a NameError. The entry is usable, but it needs fixes before it is accepted.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected MUSTsegmenter.py in full and searched for subprocess, eval, exec, pickle, requests and urllib with no hits. No telemetry was seen; the only outbound fetch is the test-data download in loadTestData (line 1560). Concern is limited to unconfirmed-source pip installs into the shared environment."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "checkRequirements (lines 299-332) calls slicer.util.pip_install for openpyxl, pandas and torch, and torch is installed directly rather than through PyTorchUtils. This runs on widget setup (line 56 via the logic constructor), which the index policy says to request changes on. The module also forces slicerradiomics.widgetRepresentation() (line 332)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt lists SlicerRadiomics in EXTENSION_DEPENDS, matching the entry's build_dependencies. The UI, icon and script files referenced in MUSTsegmenter/CMakeLists.txt exist in the listing. The 68 MB Sample Data.zip is committed in the repository, which the 'nothing large that should be downloaded on demand' check flags."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is Apache License 2.0 full text (lines 1-201), which permits distribution. The bundled sample data is from TCIA, and its license terms are not stated in Sample Data/README.MD, so that part is unverified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Line 1368 `except Error as e:` references an undefined name, so any exception in the decay-correction try block (lines 1339-1367) raises NameError instead of using the estimated-dose fallback. Long computations run on the GUI thread with only a wait cursor."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md gives installation, tutorial steps, screenshots, a demo video link and a publication reference. The SelfTest (lines 1514-1618) is wired up, but the CTest registration in Testing/Python/CMakeLists.txt is commented out. No clinical-use disclaimer is present."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "PyTorch installed directly with pip instead of through the PyTorch extension",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 318,
+   "line_end": 330,
+   "evidence": "      slicer.util.pip_install('torch')\n          from torch.nn import Conv3d\n          from torch import tensor",
+   "explanation": "When the logic is constructed (widget setup, line 56), a missing torch triggers slicer.util.pip_install('torch'). This bypasses the Slicer PyTorch extension (PyTorchUtils), so the wrong build can land in Slicer's shared Python environment and affect other extensions. The index policy requires request-changes for this pattern. openpyxl and pandas are also installed at startup-time module use, which is similar.",
+   "suggestion": "Declare PyTorchUtils in build_dependencies/EXTENSION_DEPENDS and use its PyTorchUtilsLogic.installTorch flow. Keep the other installs behind explicit user confirmation, and install only when the module is actually used, not on every widget setup.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Undefined name `Error` in exception handler breaks the fallback path",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 1368,
+   "line_end": 1374,
+   "evidence": "      except Error as e:\n        print(e)\n        # make estimation\n        traceback.print_exc()",
+   "explanation": "The except clause refers to `Error`, which is not defined or imported in the module. If any exception is raised in the decay-calculation try block (for example a missing RadiopharmaceuticalInformationSequence or RadionuclideHalfLife tag), Python raises NameError while evaluating the except clause. The estimated-SUV fallback is never reached, and computeSuvMap fails, so segmentation aborts for that patient.",
+   "suggestion": "Catch the intended exception type (for example AttributeError, ValueError, IndexError or KeyError), or use a bare Exception with a logged warning, and tell the user when the SUV estimate is used.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output Excel files are written next to the DICOM source folder",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 566,
+   "line_end": 568,
+   "evidence": "      savePath = \"/\".join(self.petSeriesPath.split('/')[:-1])\n      volumeFilePath = f'{savePath}/MATV_patient_{self.patientID}.xlsx'\n      volumeDf.to_excel(volumeFilePath, index=False)",
+   "explanation": "savePath is the parent of the PET DICOM directory (for example lines 566-567 and 608-609). Results are written into the DICOM storage tree, not a user-chosen folder, and the module raises no warning about this. Files are not overwritten because of the counter, but the location may be surprising or read-only.",
+   "suggestion": "Let the user pick the output folder, or default to a clearly named results directory. Also handle write errors that occur in calulateMATV, unlike saveMetrics.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "68 MB sample-data archive committed in the source repository",
+   "file": "Sample Data/README.MD",
+   "line_start": 3,
+   "line_end": 3,
+   "evidence": "This sample dataset (\"Sample Data.zip\") contains a PET/CT DICOM series and is retrieved from [The Cancer Imaging Archive (TCIA)]",
+   "explanation": "Sample Data/Sample Data.zip (68 MB) is stored in git. The extension's tests fetch the same file from GitHub at runtime, so the archive could be hosted or fetched on demand instead of living in the source tree and inflating clones.",
+   "suggestion": "Remove the archive from the repository and document the external download. Add the TCIA source licence terms for the dataset to the README.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Terms for the bundled TCIA sample data are not stated",
+   "file": "Sample Data/README.MD",
+   "line_start": 19,
+   "line_end": 23,
+   "evidence": "Li, P., Wang, S., Li, T., Lu, J., HuangFu, Y., & Wang, D. (2020). *A Large-Scale CT and PET/CT Dataset for Lung Cancer Diagnosis* [Data set]. The Cancer Imaging Archive.",
+   "explanation": "The sample PET/CT data is from TCIA and is redistributed in the repository, but the README gives only a citation and no licence statement. The extension's own Apache-2.0 licence does not cover this third-party data, so users cannot tell whether redistribution is permitted.",
+   "suggestion": "State the TCIA collection licence (for example CC BY 3.0) and confirm that redistribution of the derived sample is allowed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Segmentation and feature extraction run on the GUI thread without progress",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 456,
+   "line_end": 470,
+   "evidence": "      qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)\n\n      petImageFileList = self.getPetFilesLists(petVolume, reversed)",
+   "explanation": "performSegmentation, calulateMATV and extractFeatures do full-volume loops, seed growing and PyRadiomics calls synchronously in the Qt event loop. Large PET series can freeze Slicer for a long time, and only a wait cursor is shown.",
+   "suggestion": "Show a progress dialog or use slicer.util.tryWithErrorDisplay / processEvents between lesions, and restore the cursor in a finally block so an exception does not leave the wait cursor set.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The source at commit 1a7e96c4 was not independently resolved; the entry uses branch 'master', and I did not verify the revision.",
+  "Binary files (screenshots, icon, Thumbs.db, the 68 MB sample zip) were not inspected.",
+  "The Testing/Python CMake registration and the SelfTest were read but not executed; no Slicer runtime was available.",
+  "The Slicer/SlicerRadiomics APIs used (slicer.modules.slicerradiomics, ExportAllSegmentsToLabelmapNode) were not checked against the targeted Slicer version.",
+  "The UI file MUSTsegmenter.ui was not read, so widget name bindings were not verified.",
+  "No CI report was provided for this entry."
+ ],
+ "questions_for_author": []
+}

@@ -1,0 +1,127 @@
+{
+ "purpose": "A file-IO extension for 3D Slicer that reads and writes GE eXplore / MicroView micro-CT volumes in VFF format (GE \"ncaa\" headers and minimal reconstruction-toolkit headers), registering a reader/writer plugin plus a small panel with Center volume / Flip Y options. It targets micro-CT researchers working with GE Locus / MicroView data.",
+ "summary": "Small, self-contained VFF reader/writer. No network access, no downloads, no pip installs, no eval/exec/pickle, no telemetry; only files the user picks are read or written. MIT license present; CMake installs the single Python module and icon; EXTENSION_DEPENDS \"NA\" matches empty build_dependencies. Tests cover GE/minimal headers, calibration, round trip, flip and centering. Remaining issues are ordinary correctness/robustness items (latin-1 header encoding can fail on non-Latin-1 filenames, min/max written pre-clipping, README/code mismatch on water/air, a test mutating a user QSettings key). No blocking admission issue found; recommend merge.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read the whole of MicroViewIO/MicroViewIO.py and searched for network, subprocess, eval/exec, pickle, base64 and credential patterns: only local open()/np.memmap reads of the user-selected file and one open(...,'wb') write to the user-selected output path (lines 195, 210, 440). No data leaves the machine, no obfuscation, no reviewer-directed text."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module-level imports are only numpy, vtk, qt, ctk and slicer (lines 21-35), all shipped with Slicer; no pip_install, no sys.path or os.environ changes, no global logging/warning configuration, no monkey-patching. The only persistent state is two QSettings keys (lines 655, 658)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "MicroViewIO/CMakeLists.txt installs MicroViewIO.py and Resources/Icons/MicroViewIO.png via slicerMacroBuildScriptedModule, and both files exist; Testing/Python/CMakeLists.txt exists so add_subdirectory(Python) resolves. CMakeLists.txt sets EXTENSION_DEPENDS \"NA\", matching \"build_dependencies\": [] in MicroViewVFF.json; the only committed binary is a 426 KB screenshot."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT text ('MIT License ... Copyright (c) 2026 Falk Wiegmann') and README.md line 30 states MIT. No third-party code, model weights or datasets are bundled or downloaded, so no additional terms are needed."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions (module/logic/widget/test, reader and writer plugins, parameter-free stateless logic, errors surfaced via userMessages and tryWithErrorDisplay). Robustness gaps: header written with latin-1 encoding (line 441) can raise on non-Latin-1 filenames, min/max are computed before int16 clipping (lines 409, 433-434 vs 446), and the reader parses the header twice (lines 497, 507)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents purpose, MicroView geometry conventions, orientation caveat, limitations and license; the module ships 7 unit tests (lines 723-934) and a screenshot. It fills a gap not covered by core Slicer or SlicerRT for GE micro-CT VFF files; tier 1 is appropriate."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "VFF header is encoded as latin-1, so export fails for non-Latin-1 filenames or modality values",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 436,
+   "line_end": 441,
+   "evidence": "            + f\"title={os.path.basename(filePath)};\\n\"\n            \"comment=Written by 3D Slicer MicroViewIO;\\n\"\n            \"\\x0c\\n\"\n        )\n        with open(filePath, \"wb\") as fh:\n            fh.write(header.encode(\"latin-1\"))",
+   "explanation": "The header embeds the output file's basename and the node's MicroViewVFF.modality attribute verbatim and then encodes the whole string as latin-1. A user saving to a path with e.g. Chinese, Cyrillic or Greek characters (or a modality attribute containing such characters) gets UnicodeEncodeError; the export aborts with 'Failed to write VFF file' after the file has already been opened for writing, leaving a truncated/empty .vff behind.",
+   "suggestion": "Encode with errors='replace' (or transliterate the title/modality) and write to a temporary file that is renamed on success, so a failure cannot leave a partial .vff.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "min/max header fields are computed before int16 clipping",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 409,
+   "line_end": 446,
+   "evidence": "        vmin, vmax = float(np.min(array)), float(np.max(array))",
+   "explanation": "For float or 32-bit input volumes the header records the pre-clipping range (e.g. max=5000) while the stored voxels are clipped to [-32768, 32767] (line 446). Tools that trust min/max for windowing or scaling (MicroView itself uses these fields) will display the exported volume with a wrong window/level.",
+   "suggestion": "Compute vmin/vmax from the clipped int16 values that are actually written.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README statement about written calibration constants contradicts the code",
+   "file": "README.md",
+   "line_start": 25,
+   "line_end": 25,
+   "evidence": "- The writer needs an axis-aligned volume and always writes 16-bit integers with `water=0`, `air=-1000`.",
+   "explanation": "writeVolume only emits water/air/boneHU when the node carries MicroViewVFF.* attributes (lines 417-421); for a volume that did not come from a VFF file no calibration fields are written at all, and for a loaded VFF the original values are preserved (as test_ScannerCalibrationNotApplied asserts). Users relying on the README may expect calibration constants that are not there.",
+   "suggestion": "Correct the README to describe the actual behaviour (calibration fields carried over from a loaded VFF, otherwise omitted).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unit test deletes a user QSettings preference",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 920,
+   "line_end": 922,
+   "evidence": "        qt.QSettings().remove(\"MicroViewIO/centerVolume\")\n        default = slicer.util.loadNodeFromFile(path, \"MicroViewVFF\")\n        self.assertEqual(default.GetAttribute(\"MicroViewVFF.Centered\"), \"1\")",
+   "explanation": "Running the module's self-test (or the ctest registered in MicroViewIO/CMakeLists.txt line 26) removes the persisted 'MicroViewIO/centerVolume' setting, silently resetting the user's saved Center-volume preference. The test also leaves the setting absent rather than restoring it.",
+   "suggestion": "Save the previous value and restore it in tearDown, or pass the property explicitly instead of relying on the default.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Header is parsed twice per load and isVffFile only inspects the first 4096 bytes",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 507,
+   "line_end": 511,
+   "evidence": "            if not parseVffHeader(filePath).hasPhysicalSpacing:",
+   "explanation": "loadVolume already parsed the header (line 497) but the reader re-reads and re-parses the file just to check hasPhysicalSpacing, doubling header I/O for every load. Separately, isVffFile (lines 194-204) reads only 4096 bytes, so a VFF file whose 'size=' field appears later in a long header is reported as non-VFF and gets confidence 0.2, letting another .vff reader (e.g. SlicerRT's dose reader) win the Add Data selection.",
+   "suggestion": "Return the parsed header from loadVolume (or expose it) instead of re-parsing, and raise the isVffFile read window to MAX_HEADER_BYTES.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Center volume is on by default, so Add Data silently discards the file origin",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 495,
+   "line_end": 497,
+   "evidence": "            centerVolume = _optionFromPropertiesOrSettings(properties, \"centerVolume\", \"MicroViewIO/centerVolume\", default=True)",
+   "explanation": "Files opened through File > Add Data are centred on the scene origin unless the user has unticked the panel checkbox, so a VFF volume will not be spatially co-located with DICOM data of the same subject. This is documented in the tooltip (lines 591-595) and README line 16, and the choice is recorded in the MicroViewVFF.Centered attribute, so it is a deliberate, disclosed default rather than a defect.",
+   "suggestion": "Consider surfacing the applied centring in the status bar or node name so users notice the origin was overridden.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry tracks the moving branch 'main' rather than a fixed commit",
+   "file": "MicroViewVFF.json",
+   "line_start": 6,
+   "line_end": 7,
+   "evidence": "  \"scm_revision\": \"main\",\n  \"scm_url\": \"https://github.com/UBC-Ford-lab/SlicerMicroView.git\",",
+   "explanation": "The index will build whatever 'main' points to at build time, so the reviewed snapshot (commit 57edba5da6814570e73fd6f84347299aa65dfe2e per the submission) is not pinned. Branch references are supported by the index policy, so this is informational; it does mean future commits are not covered by this review.",
+   "suggestion": "Optionally pin scm_revision to a commit or tag for reproducible builds.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the source repository or the commit 57edba5da6814570e73fd6f84347299aa65dfe2e over the network; review is based on the file snapshot supplied in the submission, which I assume corresponds to that commit.",
+  "Could not run the extension's unit tests, ctest, or the extension build, so runtime behaviour (memmap reading, VTK array lifetime, writer round trip) is assessed by reading code only.",
+  "Did not inspect the binary files MicroViewVFF.png, MicroViewIO/Resources/Icons/MicroViewIO.png and Screenshots/1.png beyond their sizes.",
+  "Could not verify the extension's behaviour against real GE eXplore/MicroView VFF files or MicroView 2.x itself; the header conventions (spacing x elementsize, voxel-unit origin, LPS axes) are taken from the code comments and README."
+ ],
+ "questions_for_author": [
+  "Should the writer emit water/air defaults (README says water=0, air=-1000) or only carry over calibration from a loaded VFF, as the code does?",
+  "Would you consider pinning scm_revision to a commit so the reviewed code matches what the index builds?"
+ ]
+}

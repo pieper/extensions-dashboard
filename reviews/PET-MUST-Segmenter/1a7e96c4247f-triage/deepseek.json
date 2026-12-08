@@ -1,0 +1,203 @@
+{
+ "purpose": "MUST-segmenter is a semi-automated PET segmentation module for 3D Slicer that delineates lesions with several SUV-based thresholding methods (fixed SUV, 41% SUVmax, liver/PERCIST/A50P/brain-based, majority voting) and exports MATV and PyRadiomics PET features to Excel. It targets nuclear-medicine researchers and clinicians working with 18F-FDG PET/CT lymphoma and lung-cancer studies.",
+ "summary": "No malicious behavior, no telemetry, no eval/exec, Apache-2.0 code license, and the catalog entry/CMake wiring is consistent (EXTENSION_DEPENDS matches build_dependencies). However the module installs PyTorch with `slicer.util.pip_install('torch')` instead of the PyTorch extension/PyTorchUtils, which the index policy explicitly blocks. Soundness problems are also material: `except Error as e:` is a NameError so the SUV fallback never runs, the fallback's assumed weight/dose is never surfaced to the user, and outputs are written into the DICOM series folder. A 68 MB TCIA sample-data archive is committed and its redistribution terms are not stated. Needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Read MUSTsegmenter.py in full: no eval/exec, no subprocess, no sockets/HTTP calls outside the SelfTest download, no credentials, no obfuscation, no reviewer-directed text. The only file-writing paths (lines 566-568, 608-616, 671-679, 787-797) write Excel outputs into the DICOM series folder and one of them overwrites an existing file without a counter."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "MUSTsegmenter.py:318-330 installs PyTorch via slicer.util.pip_install('torch') when torch is missing, which the index policy names as a blocking environment change; line 332 also instantiates the SlicerRadiomics widget representation purely to trigger its package installs. openpyxl/pandas installs (lines 300-316) are at least user-confirmed."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs MUSTsegmenter.py plus the icon and .ui resource, EXTENSION_DEPENDS \"SlicerRadiomics\" matches the catalog build_dependencies, and the module imports only Slicer-bundled packages at top level. A 68 MB 'Sample Data/Sample Data.zip' and screenshots/Thumbs.db are committed to the source repository."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "LICENSE is Apache-2.0 and covers the extension code. The bundled sample DICOM data is taken from a TCIA collection (Sample Data/README.MD:3,21) but no license/terms for that data are stated, and TCIA collections are frequently non-commercial; I could not verify the collection's terms from here."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected MUSTsegmenter.py: the SUV fallback is guarded by `except Error as e:` (line 1368), an undefined name, so incomplete DICOM headers raise NameError instead of falling back; the fallback's assumed 75 kg / 420 MBq values are never reported (isEstimated discarded at line 484); patientAge can stay unset (lines 1325-1331); long voxel-wise BFS segmentation runs on the GUI thread with only a wait cursor."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md gives a step-by-step tutorial with screenshots, sample data, a SelfTest and a peer-reviewed publication, which is good for users. There is no research-use/clinical disclaimer, the parameter node is a stub that stores no state (lines 117-126), and the SelfTest downloads its data from the moving master branch."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch installed with pip_install('torch') instead of the PyTorch extension / PyTorchUtils",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 323,
+   "line_end": 330,
+   "evidence": "    except ModuleNotFoundError:\n      if slicer.util.confirmOkCancelDisplay(\"MUST-segmenter requires the 'PyTorch' Python package. \"\n                                            \"Click OK to install it now.\"):\n        slicer.util.pip_install('torch')",
+   "explanation": "When torch is not already present, the module installs the full PyTorch wheel from PyPI into Slicer's shared Python environment. The index policy explicitly lists `pip_install(\"torch\")` as a blocking environment change: it pulls a multi-GB CUDA/CPU wheel, can conflict with the Slicer PyTorch extension's managed install, and affects every other extension in that Slicer installation. torch is used only for a single Conv3d correlation in calculateSuvPeak (lines 891-906), so the dependency is also disproportionate.",
+   "suggestion": "Add PyTorch to build_dependencies/EXTENSION_DEPENDS and obtain torch through PyTorchUtils (slicer.util.pip_install only after PyTorchUtils' own confirmation), or replace the Conv3d call with numpy/scipy (e.g. scipy.ndimage or a simple sliding-window sum) and drop the torch dependency entirely.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "`except Error as e:` is an undefined name, so the SUV fallback path never executes",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 1368,
+   "line_end": 1376,
+   "evidence": "    except Error as e:\n      print(e)\n      # make estimation\n      traceback.print_exc()\n      weight = 75000",
+   "explanation": "`Error` is never imported or defined in the file (no `from ... import Error`). When the try block at lines 1335-1367 fails (missing PatientWeight, RadiopharmaceuticalInformationSequence, AcquisitionTime, etc.), Python evaluates the except expression, raises NameError, and the intended estimation branch is dead code. The user gets an unhandled traceback and no segmentation instead of the documented fallback, and the whole performSegmentation call aborts after the wait cursor was set (line 470), leaving Slicer with an override cursor.",
+   "suggestion": "Catch the concrete exceptions (AttributeError, KeyError, IndexError, ValueError, TypeError) or bare `except Exception as e:`, and reset the cursor in a finally block.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Assumed patient weight and injected dose are used silently for SUV normalisation",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 1372,
+   "line_end": 1376,
+   "evidence": "      weight = 75000\n      isEstimated = True\n      decay = np.exp(-np.log(2) * (1.75 * 3600) / 6588)  # 90 min waiting time, 15 min preparation\n      injectedDoseDecay = 420000000 * decay  # 420 MBq",
+   "explanation": "If the DICOM header lacks weight/dose/timing, the SUV map is computed from hard-coded assumptions (75 kg, 420 MBq, 105 min) and every downstream threshold, MATV and radiomics feature is then quantitatively wrong. The `isEstimated` flag returned by computeSuvMap is discarded at line 484 (`suvMap, isEstimated = self.computeSuvMap(petImageFileList)`), so nothing warns the user; the only trace is a print to the Python console. For a tool whose output feeds clinical research measurements this is a silent wrong-result path.",
+   "suggestion": "Surface isEstimated to the user (errorDisplay/confirm dialog) and refuse to continue, or clearly label the resulting segmentations/Excel output as estimated.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "patientAge can remain unset, breaking brain-region thresholding",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 1324,
+   "line_end": 1331,
+   "evidence": "        except (ValueError, AttributeError):\n          try:\n            birth_date = dicomSeries.PatientBirthDate\n            if not birth_date:\n              print(\"Birthdate not available\")\n              self.patientAge = 50",
+   "explanation": "In this branch self.patientAge is assigned only when PatientBirthDate is empty; if the birth date exists but StudyDate/PatientBirthDate cannot be parsed, patientAge is never set. computeSeedSuvThresholds then evaluates `(self.patientAge - 20)` at line 1203 and raises AttributeError, aborting the brain-region segmentation after other segmentations were already created.",
+   "suggestion": "Initialise self.patientAge to a default before the try blocks and always assign a value in every branch.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Outputs are written into the DICOM series folder and one file is overwritten without a counter",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 565,
+   "line_end": 568,
+   "evidence": "    volumeDf = self.pd.DataFrame(self.matvRows)\n    savePath = \"/\".join(self.petSeriesPath.split('/')[:-1])\n    volumeFilePath = f'{savePath}/MATV_patient_{self.patientID}.xlsx'\n    volumeDf.to_excel(volumeFilePath, index=False)",
+   "explanation": "savePath is derived from the DICOM storage location (getScanFilesPath, lines 1392-1403), i.e. Slicer's DICOM database directory or the drag-and-drop source folder, not a user-chosen output folder. calulateMATV writes MATV_patient_<id>.xlsx unconditionally, silently overwriting a previous run's results, while the other exporters (lines 611-616, 674-679, 791-797) add a counter. If the DICOM folder is read-only (common for shared/network databases) the write fails with an unhandled exception.",
+   "suggestion": "Let the user pick an output directory (or default to a writable folder), and use the same non-overwriting counter logic for the MATV file.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long voxel-wise segmentation runs on the GUI thread without progress reporting",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 470,
+   "line_end": 472,
+   "evidence": "    qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)\n\n    petImageFileList = self.getPetFilesLists(petVolume, reversed)",
+   "explanation": "performSegmentation, calulateMATV and extractFeatures run a pure-Python 6-connected flood fill per seed (seedGrowSegmentation, lines 1215-1244) plus PyRadiomics extraction directly in the button slot. On a whole-body PET volume with several seeds this blocks Slicer's event loop for a long time with only a wait cursor and no progress bar or cancel, so the application appears hung and the cursor override is not restored if any exception occurs.",
+   "suggestion": "Run the work in a slicer.util.ProgressDialog / CLI-style worker with progress and cancellation, and restore the cursor in a finally block.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Bare except clauses hide failures and leave state inconsistent",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 474,
+   "line_end": 478,
+   "evidence": "    try:\n      organSegmentations = self.getArrayFromSegmentationNode(petVolume, organSegmentsNode)\n    except:\n      organSegmentations = None",
+   "explanation": "Several bare `except:` blocks (lines 138, 171, 182, 194, 434, 477, 599, 621, 869, 1061) swallow every error, including programming errors and KeyboardInterrupt. Here a failure to export the avoidance-region segmentation silently disables organ filtering, so the user believes avoidance regions were applied when they were not; similar silent skips occur in extractFeatures (lines 596-601, 619-623).",
+   "suggestion": "Catch specific exceptions and report unexpected ones with slicer.util.errorDisplay or by re-raising.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module fails to open with an unhandled AttributeError when SlicerRadiomics is not installed",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 332,
+   "line_end": 339,
+   "evidence": "    slicer.modules.slicerradiomics.widgetRepresentation()  # SlicerRadiomics installs additional python packages on widget instantiation\n    try:\n      from radiomics import featureextractor\n      self.featureextractor = featureextractor\n    except ModuleNotFoundError:",
+   "explanation": "checkRequirements is called from MUSTsegmenterLogic.__init__, which the widget calls in setup(). If the SlicerRadiomics extension is absent, `slicer.modules.slicerradiomics` raises AttributeError before the friendly errorDisplay at lines 337-339 can run, so the module widget fails to load instead of telling the user to install the dependency. Instantiating another module's widget representation as an install trigger is also an undocumented side effect on the shared environment.",
+   "suggestion": "Guard with `if not hasattr(slicer.modules, 'slicerradiomics')` and show the errorDisplay; do not instantiate another module's widget representation.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "68 MB sample-data archive and Thumbs.db committed to the source repository",
+   "file": "Sample Data/README.MD",
+   "line_start": 3,
+   "line_end": 3,
+   "evidence": "This sample dataset (\"Sample Data.zip\") contains a PET/CT DICOM series and is retrieved from [The Cancer Imaging Archive (TCIA)](https://www.cancerimagingarchive.net/)",
+   "explanation": "The repository ships a 68 MB 'Sample Data/Sample Data.zip' plus screenshots/Thumbs.db (225 KB). Large binary payloads in the source repository bloat every clone and the extension build/package; the SelfTest already downloads the archive on demand (line 1560), so the committed copy is redundant for users.",
+   "suggestion": "Remove the committed archive (and Thumbs.db) and rely on the on-demand download, or host the sample data as a release asset.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Redistribution terms of the bundled TCIA sample data are not stated",
+   "file": "Sample Data/README.MD",
+   "line_start": 21,
+   "line_end": 21,
+   "evidence": "Li, P., Wang, S., Li, T., Lu, J., HuangFu, Y., & Wang, D. (2020). *A Large-Scale CT and PET/CT Dataset for Lung Cancer Diagnosis* [Data set]. The Cancer Imaging Archive. https://doi.org/10.7937/TCIA.2020.NNC2-0461",
+   "explanation": "The extension code is Apache-2.0 (LICENSE), but the repository redistributes a patient PET/CT DICOM series taken from a TCIA collection without stating that collection's license. TCIA collections are commonly CC BY-NC (non-commercial) or otherwise restricted, which would limit redistribution of the bundled archive and require a note to users. I could not verify the collection's terms from this environment, so this is flagged as unclear permission rather than a confirmed conflict.",
+   "suggestion": "State the TCIA collection's license in Sample Data/README.MD (and in the extension description if non-commercial), or drop the bundled archive and link to the TCIA collection instead.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No research-use / clinical disclaimer for a measurement tool",
+   "file": "README.md",
+   "line_start": 2,
+   "line_end": 3,
+   "evidence": "***MU***ltiple ***S***UV ***T***hresholding (MUST)-segmenter is a semi-automated PET image segmentation tool that enables delineation of \nmultiple lesions at once, and extracts the lesions' features.",
+   "explanation": "The module produces SUV thresholds, MATV and radiomics features that feed research and potentially clinical decisions, but neither README.md nor the module helpText/acknowledgementText (lines 23-29) states that the output is not validated for clinical use. Users have no explicit warning that results must be verified.",
+   "suggestion": "Add a short 'not for clinical use without validation' statement to README.md and the module helpText.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Parameter node is a stub and stores no module state",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 117,
+   "line_end": 126,
+   "evidence": "    def updateGUIFromParameterNode(self, caller=None, event=None):\n      if self._parameterNode is None:\n        return\n      self.ui.performSegmentationButton.enabled = True",
+   "explanation": "The parameter node is created and observed but never stores any of the many user choices (thresholds, VOI size, reversed, ROI filter, organ segmentation name), so settings are lost when the scene is closed or the module is re-entered. This is a Slicer convention gap rather than a defect that harms users.",
+   "suggestion": "Persist the widget selections in the parameter node and restore them in updateGUIFromParameterNode.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "SelfTest downloads and extracts an archive from the moving master branch",
+   "file": "MUSTsegmenter/MUSTsegmenter.py",
+   "line_start": 1560,
+   "line_end": 1573,
+   "evidence": "    zipUrl = \"https://github.com/kyliekeijzer/Slicer-PET-MUST-segmenter/raw/master/Sample%20Data/Sample%20Data.zip\"",
+   "explanation": "The SelfTest fetches the sample archive from the repository's master branch (not a pinned revision) and calls zipFile.extractall on it. This only runs when a user explicitly starts the SelfTest, and the content is the project's own data, so it is not a data-exfiltration or code-execution path; it is noted because the payload is not pinned and extractall does not sanitise member paths.",
+   "suggestion": "Pin the download to a tagged revision and validate archive member paths before extraction.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Contents of 'Sample Data/Sample Data.zip' (68 MB binary, not readable with the available tools) - could not verify what DICOM data or metadata it contains.",
+  "MUSTsegmenter/Resources/UI/MUSTsegmenter.ui (21 KB) was not read, so widget names/behaviour referenced from the Python code were not cross-checked.",
+  "MUSTsegmenter/Testing/Python/ file contents were not read (its CMakeLists.txt has the unittest registration commented out).",
+  "Could not verify that commit 1a7e96c4247fdb26df773c10d17c71662c6fab50 exists or matches the current master branch, nor whether the extension builds on any platform (no network/build access).",
+  "Could not verify the TCIA collection's license terms for the bundled sample data, nor the licenses of the pip packages installed at runtime (openpyxl, pandas, torch).",
+  "Did not inspect the binary screenshots or Thumbs.db beyond their sizes.",
+  "Did not verify whether SlicerRadiomics' widgetRepresentation() installs packages without its own user confirmation."
+ ],
+ "questions_for_author": [
+  "Can the torch dependency be removed (the Conv3d use is a single correlation) or obtained through the Slicer PyTorch extension / PyTorchUtils instead of pip_install('torch')?",
+  "What are the redistribution terms of the TCIA sample dataset bundled in 'Sample Data/Sample Data.zip', and can the archive be removed from the repository in favour of an on-demand download?",
+  "Should the module refuse to run, or clearly label its output, when SUV normalisation falls back to assumed weight/dose values?"
+ ]
+}
