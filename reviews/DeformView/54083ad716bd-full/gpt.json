@@ -1,0 +1,114 @@
+{
+ "purpose": "DeformView generates dense displacement-magnitude and local-volume-change maps from a transform and reference image. It helps researchers and registration users visualize and inspect deformation fields in 3D Slicer.",
+ "summary": "The module provides documentation and synthetic analytic tests, but opening it can remove unrelated scene nodes, and recomputing can overwrite earlier output volumes. Its hover sampling also ignores parent transforms. The generated PyQt5 file is neither imported nor installed, so that scan hint does not establish a runtime dependency. Remote source/revision and repository size could not be verified. 🔴 Do not merge yet: fix the scene-data loss paths and verify the catalog’s remote source and revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected widget setup, scene-node deletion, compute and output-selection paths in DeformView/DeformView.py. Opening the widget can delete arbitrary nodes named JacobianMap, and repeated computations can overwrite earlier output data."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Inspected imports and setup in DeformView/DeformView.py and searched for package installation. Setup replaces VTK's process-wide output window; the PyQt5 import is confined to an uninstalled generated UI file."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Compared both CMakeLists files, the supplied catalog entry, imports and resource paths; installed Python files and listed resources are present. Remote access, the main branch revision and the 233 MB repository-size hint could not be independently verified."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt grants MIT distribution rights for the software and documentation. No downloaded model or bundled external code dependency was identified in the inspected runtime imports and download search."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected map computations, output loading, slider, hover sampling and cleanup, alongside the analytic self-tests. Hover coordinates ignore the output volume's parent transform; incremental scaling also modifies the selected transform in place."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents use and test results, and DeformViewTesting.py includes synthetic analytic tests. The advertised increment control only supports B-spline transforms in the inspected implementation."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Opening the module removes every scene node named JacobianMap",
+   "file": "DeformView/DeformView.py",
+   "line_start": 700,
+   "line_end": 707,
+   "evidence": "        for i in range(allNodes.GetNumberOfItems()):\n            node = allNodes.GetNextItemAsObject()\n            nodes_to_remove.append(node)\n            # print(f\"Will remove duplicate {nodeName} (ID: {node.GetID()})\")\n        \n        # Remove duplicates\n        for node in nodes_to_remove:\n            slicer.mrmlScene.RemoveNode(node)",
+   "explanation": "Widget setup calls removeAllNamedNode(\"JacobianMap\") at lines 237–238. The deletion is based only on name, not type or ownership, so opening the module removes a user's unrelated volume, model, or color node with that name, including unsaved scene data and references.",
+   "suggestion": "Only replace module-owned color nodes identified by type and a dedicated ownership attribute; never delete arbitrary same-named nodes.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Repeated computation can overwrite an earlier output volume",
+   "file": "DeformView/DeformView.py",
+   "line_start": 2233,
+   "line_end": 2239,
+   "evidence": "        if flag == 0 and hasattr(self, '_fullDisplacementArray') and self._fullDisplacementArray is not None:\n            # Restore full displacement array\n            imageData = selectedVolume.GetImageData()\n            if imageData:\n                scalars = imageData.GetPointData().GetScalars()\n                numpy_scalars = vtk_to_numpy(scalars)\n                numpy_scalars[:] = self._fullDisplacementArray",
+   "explanation": "The compute handler replaces _fullDisplacementArray with the new result, then calls onLoadDisplacementVolume. That method selects the first scene volume whose name contains the output suffix (lines 2191–2197), which may be an earlier result or unrelated user volume, and copies the new values into it. Matching-sized arrays silently destroy the earlier data; incompatible sizes can raise an error. The analogous Jacobian path has the same problem.",
+   "suggestion": "Track the exact output nodes for the current computation and never copy new arrays into a node selected by name; preserve previous results.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Opening the widget replaces the process-wide VTK output window",
+   "file": "DeformView/DeformView.py",
+   "line_start": 454,
+   "line_end": 456,
+   "evidence": "        # Add observer to VTK output window\n        errorObserver = vtk.vtkFileOutputWindow()\n        vtk.vtkOutputWindow.SetInstance(errorObserver)",
+   "explanation": "Widget setup calls this method at line 235. SetInstance changes VTK's global output destination for the entire Slicer process, not just DeformView, and the inspected cleanup does not restore it. Errors from other modules may therefore be redirected away from their normal reporting.",
+   "suggestion": "Do not replace VTK's global output window; use scoped error observers on relevant objects if diagnostics are needed.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Hover values ignore the displayed volume's parent transform",
+   "file": "DeformView/DeformView.py",
+   "line_start": 1644,
+   "line_end": 1650,
+   "evidence": "        # convert RAS to IJK\n        rasToIjk = vtk.vtkMatrix4x4()\n        displacementVolume.GetRASToIJKMatrix(rasToIjk)\n        ijk = [0.0, 0.0, 0.0, 1.0]\n        ras_hom = list(ras) + [1.0]\n        rasToIjk.MultiplyPoint(ras_hom, ijk)\n        ijk = [int(round(i)) for i in ijk[:3]]",
+   "explanation": "The cursor position is in world RAS, but this conversion uses only the volume's local RAS-to-IJK matrix. The compute handler attaches the selected transform to the displacement volume at line 2105, so for a nonidentity parent transform the cursor can report a value from the wrong voxel or report out of bounds.",
+   "suggestion": "Transform world RAS into the volume's local RAS before converting to IJK, including nonlinear parent transforms, and test hover sampling with transformed volumes.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Increment slider modifies the user's selected transform in place",
+   "file": "DeformView/DeformView.py",
+   "line_start": 1262,
+   "line_end": 1264,
+   "evidence": "        # Apply the scale to the transform (updates spatial positions)\n        bsplineTransform.SetDisplacementScale(scale)\n        transformNode.Modified()",
+   "explanation": "Changing the slider alters the input transform rather than a visualization-only copy. Any other scene nodes using that transform also change, and saving the scene or transform at an intermediate slider position can preserve the altered registration instead of the original.",
+   "suggestion": "Scale a separate temporary transform or resampled copy, and keep the user's input transform unchanged.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Increment control is restricted to B-spline transforms",
+   "file": "DeformView/DeformView.py",
+   "line_start": 1238,
+   "line_end": 1246,
+   "evidence": "        # Check if it has SetDisplacementScale method\n        if not hasattr(bsplineTransform, 'SetDisplacementScale'):\n            transformType = bsplineTransform.GetClassName()\n            \n            slicer.util.warningDisplay(\n                f\"Incremental Scaling Not Supported\\n\\n\"\n                f\"The current transform type ({transformType}) does not support incremental scaling.\\n\\n\"\n                f\"Incremental scaling is only available for B-spline transforms.\\n\\n\"\n                f\"The slider has been disabled.\"",
+   "explanation": "The README describes 0–100% visualization without this restriction. Users of other supported transform types find the increment control disabled even though map generation may work.",
+   "suggestion": "Document the limitation or implement incremental visualization for other transform types.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Remote access to the source repository and resolution of catalog revision main to the supplied commit 54083ad716bd8f16163ce5799e06f3e570cb2e36; the exact checkout revision is not independently verified.",
+  "Git history and actual repository size, including the automated 233 MB hint.",
+  "Running Slicer, builds, CI, or tests; the tools permit only listing, reading and searching.",
+  "Binary images and full third-party provenance of any material not available as text."
+ ],
+ "questions_for_author": [
+  "Can the catalog build verify that main resolves to the supplied commit and confirm repository size after any history cleanup?"
+ ]
+}

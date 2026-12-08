@@ -1,0 +1,193 @@
+{
+ "purpose": "A large Slicer extension for bone imaging research: HR-pQCT (Scanco AIM/ISQ/SCV) import/export, segmentation and contouring, motion scoring, microarchitecture, plate/rod morphometry, FEA and mechanoregulation, plus a CT spine-segmentation module and a central setup/update dashboard. It targets bone-imaging researchers working with HR-pQCT and CT datasets.",
+ "summary": "Well-structured, well-documented extension (MIT, complete CMake install lists, large test suite, no malicious or concealed behavior, no reviewer-directed text). It cannot be merged as-is because of shared-environment changes: PyTorch is pip-installed into Slicer's Python instead of via the PyTorch extension (package_status.py:52-53, SpineSegmentationCT.py:228), Slicer-bundled numpy/scipy are upgraded (BoneMicroarchitecture.py:288, PlateRodMorphometryHRpQCT.py:293), and pyjpegls is uninstalled (SegmentationHRpQCT.py:475). The self-updater also extracts an unverified GitHub zip and replaces the install directory. Review is limited: the entry pins `main`, and the largest modules were only partially read.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No credential access, obfuscation, eval/exec of untrusted input, or reviewer-directed text found; deserialization uses `np.load(..., allow_pickle=False)` (deep_learning_contouring.py:200) and shell commands are shlex-quoted (remote_batch.py). The self-updater (updater.py:244-265) downloads an unverified zip from the `main` branch, extracts it with `extractall` without path validation, and replaces the installed directory, deleting it with rmtree on failure; the remote SSH/SLURM backend is opt-in only."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "SlicerBoneImagingToolboxLib/package_status.py:52-53 and slicer_pip.py:53-72 install torch from PyPI into Slicer's Python; BoneMicroarchitecture.py:288 upgrades bundled numpy to >=2.0/scipy to >=1.18; PlateRodMorphometryHRpQCT.py:293 runs unpinned `pip install numpy scipy`; SegmentationHRpQCT.py:475 uninstalls pyjpegls from the shared environment. Import-time sys.path/__path__ mutation and a startup-time global preset registration add further side effects."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "The catalog entry is well formed (`scm_url`, `category`, `$schema`, `build_subdirectory: \".\"`, `EXTENSION_DEPENDS \"\"` matching `build_dependencies: []`), and all 31 SlicerBoneImagingToolboxLib files plus the per-module Lib subpackages are listed in CMakeLists.txt:16-48 and the module CMakeLists. However several modules (PlateRodMorphometryHRpQCT, BoneMicroarchitecture, VoidspaceHRpQCT, MechanoregulationHRpQCT, ParOSolFEA) have a Resources/ directory that their CMakeLists never installs, and `scm_revision` is the moving branch `main`."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT text permitting distribution; SegmentationHRpQCT.py:441-442 discloses that the separately installed bone-contouring package and Zenodo weights keep upstream GPL-3.0 terms, which still permits redistribution. Licenses of the runtime PyPI packages were not inspected."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Modules follow the ScriptedLoadableModule structure, long work runs in QProcess subprocesses with output streaming and interrupt handling (deep_learning_contouring.py:118-191, SpineSegmentationCT.py:389+), errors are surfaced via slicer.util.errorDisplay, and temporary files go to TemporaryDirectory. Minor issues: import-time sys.path/`__path__` mutation, `importlib.reload` in `_aim_io_module`, and geometry comparison that saves every scene volume to disk (ScancoIO.py:274-302)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Clear purpose with per-tool documentation under docs/tools/, tutorials, troubleshooting, a changelog, and a substantial test suite under tests/; model provenance is cited (Neeteson et al. 2023, Zenodo DOI, Payer et al. 2020). Overlap with existing Slicer modules is limited to generic segmentation/volume rendering."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch is pip-installed into Slicer's Python instead of via the PyTorch extension",
+   "file": "SlicerBoneImagingToolboxLib/package_status.py",
+   "line_start": 52,
+   "line_end": 53,
+   "evidence": "constraints=(\"numpy>=1.26,<3.0\", \"SimpleITK>=2.3\", \"bone-imaging-derivatives>=0.1.7\",\n                     \"torch>=2.2\", \"scikit-image>=0.24,<0.26\", \"aimio-py>=0.1.8\"),",
+   "explanation": "The Setup dashboard's install command for `bone-contouring[unet]` passes `torch>=2.2` as a pip constraint, so `slicer_pip_install` (SlicerBoneImagingToolboxLib/slicer_pip.py:53-72) runs `pip install ... torch>=2.2` inside Slicer's own Python. This installs PyTorch from PyPI instead of through the Slicer PyTorch extension (`PyTorchUtils`), which the index policy explicitly forbids, and it silently replaces/upgrades whatever torch build the user already has (e.g. a CUDA build) for every user of Slicer, not only users of this module. `EXTENSION_DEPENDS` is empty and `build_dependencies` is `[]`, so the PyTorch extension is not declared either.",
+   "suggestion": "Depend on the PyTorch extension (`PyTorchUtils`, listed in `build_dependencies` and `EXTENSION_DEPENDS`) and obtain torch through it; drop `torch>=2.2` from the pip constraints and from any install command.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Upgrades Slicer-bundled numpy to >=2.0 and scipy to >=1.18",
+   "file": "HRpQCTTools/BoneMicroarchitecture/BoneMicroarchitecture.py",
+   "line_start": 288,
+   "line_end": 288,
+   "evidence": "slicer_pip_install(\"--upgrade --prefer-binary numpy>=2.0,<3.0 scipy>=1.18,<2.0\")",
+   "explanation": "The Bone Microarchitecture module's install path upgrades NumPy to >=2.0 and SciPy to >=1.18 in Slicer's shared Python. Slicer bundles specific numpy/scipy builds that its own modules and other extensions are compiled/tested against; a numpy 1.x -> 2.x ABI jump is a well-known breakage source (e.g. anything built against the numpy 1.x C API). This affects every Slicer user who installs the extension, even if they never open this module, and the same constraint is repeated in package_status.py:102.",
+   "suggestion": "Do not upgrade Slicer-bundled numpy/scipy; require the versions Slicer ships, or isolate the analysis in a separate environment/process.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned `pip install numpy scipy` into Slicer's environment",
+   "file": "HRpQCTTools/PlateRodMorphometryHRpQCT/PlateRodMorphometryHRpQCT.py",
+   "line_start": 293,
+   "line_end": 293,
+   "evidence": "slicer_pip_install(\"numpy scipy\")",
+   "explanation": "The Plate/Rod Morphometry install path runs an unconstrained `pip install numpy scipy` in Slicer's Python, which resolves to the newest PyPI releases and therefore upgrades (or in some resolutions downgrades) the numpy/scipy that Slicer bundles. The same policy violation as above, with no version bound at all, so the resulting environment depends on the day of installation.",
+   "suggestion": "Remove the numpy/scipy install or pin to the versions Slicer bundles.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Silently uninstalls pyjpegls from Slicer's shared environment",
+   "file": "HRpQCTTools/SegmentationHRpQCT/SegmentationHRpQCT.py",
+   "line_start": 475,
+   "line_end": 475,
+   "evidence": "slicer.util.pip_uninstall(\"pyjpegls\")",
+   "explanation": "`_remove_incompatible_optional_packages` unconditionally uninstalls `pyjpegls` from Slicer's shared Python before installing the contouring pipeline. If another extension or a Slicer build component relies on pyjpegls (it is a common JPEG-LS codec dependency for pydicom/GDCM workflows), that functionality breaks for the user without any prompt or explanation.",
+   "suggestion": "Do not uninstall packages from the shared environment; report the conflict to the user and let them decide, or isolate the dependency.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Self-updater extracts an unverified GitHub zip and replaces the installed extension directory",
+   "file": "SlicerBoneImagingToolboxLib/updater.py",
+   "line_start": 245,
+   "line_end": 246,
+   "evidence": "with ZipFile(zip_path) as archive:\n            archive.extractall(extract_dir)",
+   "explanation": "The self-updater downloads `https://github.com/wallematthias/SlicerBoneImagingToolbox/archive/refs/heads/main.zip` (updater.py:19, 244) with no hash or signature verification and extracts it with `extractall` without validating member paths, so a crafted archive containing `../` entries can write outside the temporary directory. It then moves the installed toolbox directory aside and, on any failure, deletes the target with `shutil.rmtree(context.toolbox_root, ignore_errors=True)` (updater.py:264) before restoring the backup. The code that is installed is the moving tip of `main`, not the reviewed revision, so a compromised upstream branch is executed on the user's machine after a single confirmation dialog. The updater is dormant for Extension Manager installs (strategy `extension`), which limits exposure for catalog users, but it is active for git/manual installs.",
+   "suggestion": "Validate archive member paths before extraction (reject absolute paths and `..`), verify a published checksum, and prefer updating through Slicer's Extension Manager rather than replacing installed code from a branch tip.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Opt-in remote SSH/SLURM backend transfers data off the machine",
+   "file": "SlicerBoneImagingToolboxLib/remote_batch.py",
+   "line_start": 213,
+   "line_end": 214,
+   "evidence": "source = f\"{self.config.host}:{_posix_join(self.config.remote_root, 'derivatives', family)}/\"\ntarget = local_root / \"derivatives\" / family",
+   "explanation": "`remote_batch.py` implements SSH/SLURM submission and rsync of dataset derivatives to and from a remote host. This is opt-in: it only activates when the user sets `SLICER_BONE_BATCH_REMOTE_CONFIG` or passes a config file, and the module docstring states it stays dormant otherwise. I found no hard-coded host, credential, or automatic transmission, so this is not a defect, but users should be told explicitly that study data leaves their machine when they enable it.",
+   "suggestion": "Keep the opt-in gate and document clearly in the module UI that enabling a remote backend uploads study data to the configured host.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Import-time sys.path and package __path__ mutation",
+   "file": "IOTools/ScancoIO/ScancoIO.py",
+   "line_start": 22,
+   "line_end": 27,
+   "evidence": "MODULE_DIR = Path(__file__).resolve().parent\nif str(MODULE_DIR) not in sys.path:\n    sys.path.insert(0, str(MODULE_DIR))\nTOOLBOX_ROOT = MODULE_DIR.parents[1]\nif str(TOOLBOX_ROOT) not in sys.path:\n    sys.path.insert(0, str(TOOLBOX_ROOT))",
+   "explanation": "Several modules mutate the global `sys.path` at import time (also `SlicerBoneImagingToolboxLib/deep_learning_contouring.py:19` and `Setup/BoneImagingToolboxSetup/BoneImagingToolboxSetup.py:19-20`), and `deep_learning_contouring.py:22-23` additionally rewrites the package `__path__` of `SlicerBoneImagingToolboxLib`. Prepending the toolbox root to `sys.path` makes every top-level name in that directory importable process-wide and can shadow other extensions' modules; the `__path__` mutation is a monkey-patch of an installed package.",
+   "suggestion": "Rely on the CMake-installed `SlicerBoneImagingToolboxLib` package and relative imports instead of prepending directories to `sys.path` and rewriting `__path__`.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global volume-rendering preset registration at Slicer startup",
+   "file": "Setup/BoneImagingToolboxSetup/BoneImagingToolboxSetup.py",
+   "line_start": 69,
+   "line_end": 70,
+   "evidence": "slicer.app.connect(\"startupCompleted()\", self._register_volume_rendering_presets)\n        self._register_volume_rendering_presets()",
+   "explanation": "The Setup module registers a custom volume-rendering preset into the global Volume Rendering module at Slicer startup, for every user who has the extension installed, before they open any toolbox module. The effect is small (an added preset) and failures are caught and printed, but it is a global side effect at startup rather than on user action.",
+   "suggestion": "Register the preset when the user opens the Setup or a volume-rendering-related module, or make it an explicit opt-in.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Several modules ship a Resources/ icon that CMake never installs",
+   "file": "HRpQCTTools/PlateRodMorphometryHRpQCT/CMakeLists.txt",
+   "line_start": 3,
+   "line_end": 11,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n)\n\nslicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS ${MODULE_PYTHON_SCRIPTS}\n)",
+   "explanation": "`HRpQCTTools/PlateRodMorphometryHRpQCT/Resources/` contains an icon, but its CMakeLists.txt declares no `MODULE_PYTHON_RESOURCES`, so the icon is not installed with the extension. The same pattern applies to `HRpQCTTools/BoneMicroarchitecture`, `HRpQCTTools/VoidspaceHRpQCT`, `HRpQCTTools/MechanoregulationHRpQCT` and `HRpQCTTools/ParOSolFEA`, which all have a `Resources/` directory but no RESOURCES entry. The Python files themselves are all installed: the 31 files in `SlicerBoneImagingToolboxLib/` are listed in the top-level CMakeLists.txt:16-48, and the per-module Lib subpackages are listed in their CMakeLists.",
+   "suggestion": "Add `MODULE_PYTHON_RESOURCES` for each module that ships a `Resources/` icon, or remove the unused icons.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Automatic PyPI version queries when the Setup module is opened",
+   "file": "SlicerBoneImagingToolboxLib/package_status.py",
+   "line_start": 194,
+   "line_end": 205,
+   "evidence": "def collect_latest_versions(",
+   "explanation": "Opening the Setup module triggers `qt.QTimer.singleShot(0, self._refresh_packages)` (BoneImagingToolboxSetup.py:198), which calls `latest_pypi_version` for all 12 packages in `DEFAULT_RUNTIME_PACKAGES` (package_status.py:194-205). This makes automatic outbound HTTPS requests to pypi.org as soon as the module is opened, without an explicit user action. Only package names are sent, no patient data, so this is informational, but users should know the module contacts the network on open.",
+   "suggestion": "Make the PyPI version check an explicit button press, or state in the UI that opening the module queries pypi.org.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "MIT extension; GPL-3.0 upstream terms disclosed for the separately installed bone-contouring package",
+   "file": "HRpQCTTools/SegmentationHRpQCT/SegmentationHRpQCT.py",
+   "line_start": 441,
+   "line_end": 442,
+   "evidence": "This is not nnU-Net. Scientific U-Net code/weights retain upstream GPL-3.0 terms \"\n            \"in bone-contouring; the Slicer wrapper remains MIT.\"",
+   "explanation": "The extension itself is MIT (LICENSE:1-21), which permits distribution. The acknowledgement discloses that the separately installed `bone-contouring` package and the Zenodo-hosted U-Net weights carry upstream GPL-3.0 terms. That is a downstream package, not code bundled in this repository, and GPL-3.0 permits redistribution, so this is not a blocker; users should still be aware of the copyleft terms of the downloaded components.",
+   "suggestion": "Keep the disclosure and also state the license of the downloaded model weights in the module documentation.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Extensive documentation, tests and model provenance",
+   "file": "README.md",
+   "line_start": 37,
+   "line_end": 37,
+   "evidence": "| [U-Net contouring](docs/tools/deep-learning-segmentation.md), [Motion Scoring](docs/tools/motion-scoring.md) and [CT spine segmentation](docs/tools/spine-segmentation-ct.md) | PyTorch inference on **CPU**, **NVIDIA CUDA**, or **Apple MPS*",
+   "explanation": "The extension is well documented (per-tool pages under `docs/tools/`, tutorials, troubleshooting, installation, changelog) and has a large test suite under `tests/` (e.g. `tests/test_batch_processor_module.py`, `tests/test_microarchitecture_module.py`, `tests/test_slicer_extension_packaging.py`). Model provenance is cited (Neeteson et al. 2023, Zenodo DOI, Payer et al. 2020) and the U-Net weights are loaded with `weights_only=True` per docs. Utility is good; the main usability risk is the heavy pip-installation story described in the environment findings.",
+   "suggestion": "No action needed beyond the environment fixes.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins `scm_revision: \"main\"`, so the reviewed code is the tip of main, not a fixed commit; I could not resolve or verify commit 35c54aee31861ed52260fcb88f7ce8a8383f4faf.",
+  "The large module files I did not read in full: HRpQCTTools/ParOSolFEA/ParOSolFEA.py (801 KB), IOTools/BatchProcessor/BatchProcessor.py (274 KB), HRpQCTTools/TimelapsedHRpQCT/TimelapsedHRpQCT.py (448 KB), HRpQCTTools/MotionScoreHRpQCT/MotionScoreHRpQCT.py (183 KB, only lines 1560-1830 read), HRpQCTTo",
+  "Model weight download and verification logic in SlicerBoneImagingToolboxLib/deep_learning_segmentation_scene.py and the MotionScore model-bundle download path (MotionScoreHRpQCT.py:1822+) — I did not verify hashes, URLs or `weights_only` usage myself.",
+  "The contents of the third-party PyPI packages installed at runtime (aimio-py, bone-contouring, timelapsed-hrpqct, motionscorehrpqct, spine-segment, bone-microarchitecture, voidspace, plate-rod-thinning, parosol-py, bone-mechanoregulation) and their licenses; only the local wrapper code was inspected",
+  "CORE_PIP_CONSTRAINTS and CORE_PYPI_PACKAGE values in MotionScoreHRpQCT.py, and BONE_CONTOURING_PIP_CONSTRAINTS in SegmentationHRpQCT.py (defined above the lines I read).",
+  "Whether the extension actually builds and loads in Slicer: no build or CI results were available to me, and I could not run CMake or Slicer.",
+  "The binary assets (resources/icon.png, resources/SlicerBoneImagingToolbox.png, docs/assets/icon.png, module icons) — not readable, so I could not check their content beyond size."
+ ],
+ "questions_for_author": [
+  "Why is PyTorch installed with pip (`torch>=2.2` in package_status.py:52-53, `pip install --upgrade torch` in SpineSegmentationCT.py:228) instead of through the Slicer PyTorch extension (`PyTorchUtils`)? Can the extension declare `PyTorch` in `build_dependencies`/`EXTENSION_DEPENDS` and use it?",
+  "Why does Bone Microarchitecture need numpy>=2.0 and scipy>=1.18, which requires replacing the numpy/scipy that Slicer bundles? Can it work with the bundled versions, or run in an isolated environment?",
+  "Why is `pyjpegls` uninstalled from Slicer's shared Python (SegmentationHRpQCT.py:475)? Which conflict does it resolve, and can it be avoided?",
+  "Can the self-updater be removed or restricted to Extension Manager updates, and can archive extraction validate member paths and a published checksum?",
+  "Should the catalog entry pin a fixed `scm_revision` instead of `main`, so that what is reviewed is what users install?"
+ ]
+}

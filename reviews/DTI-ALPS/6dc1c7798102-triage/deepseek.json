@@ -1,0 +1,203 @@
+{
+ "purpose": "A 3D Slicer scripted module that computes the DTI-ALPS index (diffusion tensor image analysis along the perivascular space) from a reconstructed DTI tensor volume plus Projection/Association ROI labels, either user-drawn or bundled 2 mm MNI labels, for researchers studying perivascular clearance (e.g. NMO patients).",
+ "summary": "Security, environment and packaging are clean: no network transmission of user data, no pip installs, no eval/exec, MIT license, CMake installs every Python file and resource, and EXTENSION_DEPENDS \"NA\" matches an empty build_dependencies. The three index admission requirements are met, so per the Extensions Index policy I would recommend merge. However, the module's core paths look functionally broken (non-blocking correctness issues): the DTI selector only lists vtkMRMLScalarVolumeNode so a tensor volume cannot be chosen, the MNI option uses the boolean return of loadNodeFromFile as a node, and the documented CLI loads the DTI as a scalar volume. Bundled MNI ROI labels also lack provenance/license documentation.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for network, subprocess, eval/exec, pickle, pip_install, sys.path and secret patterns: the only remote access is the standard SampleData download from SlicerTestingData with SHA256 checksums (DTI_ALPS.py:97-101) and documentation links. No user data is transmitted, no files are deleted, no obfuscation, and no text aimed at reviewers."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "DTI_ALPS.py imports only logging/os/typing/vtk/numpy/slicer at module level (lines 25-42); no pip_install, no torch, no pins of Slicer-bundled packages. requirements.txt (mkdocstrings) is consumed only by .readthedocs.yaml, not by the Slicer runtime."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "DTI_ALPS/CMakeLists.txt installs DTI_ALPS.py, the .ui, icon, runDTIALPS.py and the MNI .nii.gz files (lines 5-15); root CMakeLists.txt sets EXTENSION_DEPENDS \"NA\" (line 16) matching build_dependencies [] and category Diffusion matches the entry. scm_revision is the branch \"main\", which the index supports; the reviewed source is the tip at 6dc1c77."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "Root LICENSE is MIT and DTI_ALPS.py carries the same MIT header (lines 1-23), permitting distribution. The two bundled MNI ROI label files (Resources/MNI/*.nii.gz) have no stated source, template version or license, so their redistribution terms cannot be verified from the repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read DTI_ALPS.py, the .ui and runDTIALPS.py: the GUI selector restricts to vtkMRMLScalarVolumeNode while the logic indexes a 4-D tensor array, the MNI branch assigns the bool returned by loadNodeFromFile to a node variable, all three combos share SlicerParameterName inputVolume, and the registered unit test is template leftover that cannot pass."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "docs/index.md gives a clear description, two YouTube tutorials, a citation and CLI instructions, but the registered sample data points at template placeholder URLs with missing thumbnails, and there is no research-use/clinical disclaimer or documentation of the ROI label provenance."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "GUI cannot select a DTI tensor volume; logic then indexes a 3-D array as if it were 4-D",
+   "file": "DTI_ALPS/Resources/UI/DTI_ALPS.ui",
+   "line_start": 32,
+   "line_end": 35,
+   "evidence": "         <property name=\"nodeTypes\" stdset=\"0\">\n          <stringlist notr=\"true\">\n           <string>vtkMRMLScalarVolumeNode</string>\n          </stringlist>",
+   "explanation": "vtkMRMLDiffusionTensorVolumeNode derives from vtkMRMLVolumeNode, not from vtkMRMLScalarVolumeNode, so a tensor volume never appears in inputDTISelector. If the user picks a scalar volume instead, slicer.util.arrayFromVolume returns a 3-D array and calculateDTIALPS does voxel[0][0] (DTI_ALPS.py:346), which raises TypeError. The module's advertised GUI workflow therefore cannot produce an index. The parameter node also declares inputVolume as vtkMRMLDiffusionTensorVolumeNode (DTI_ALPS.py:134), contradicting the UI.",
+   "suggestion": "Set nodeTypes to vtkMRMLDiffusionTensorVolumeNode for inputDTISelector (and vtkMRMLLabelMapVolumeNode for the two label selectors), and validate the array rank before indexing.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "MNI option uses the boolean return value of loadNodeFromFile as a node",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 390,
+   "line_end": 396,
+   "evidence": "          if not self.checkLabelNode(\"Projection-label-2mm-MNI\"):\n              proj_mni_label = slicer.util.loadNodeFromFile(module_path+os.path.sep+\"Resources\"+os.path.sep+\"MNI\"+os.path.sep+\"Projection-label-2mm-MNI.nii.gz\")",
+   "explanation": "slicer.util.loadNodeFromFile returns a success boolean unless returnNode=True is passed, so proj_mni_label/assoc_mni_label become True. checkMNISpaceInput then calls slicer.util.arrayFromVolume(True) (line 304) and calculateDTIALPS receives booleans, so the documented 'Input is in MNI space (2 mm resolution)' workflow fails for every user who checks the box.",
+   "suggestion": "Use slicer.util.loadNodeFromFile(path, 'VolumeFile', properties={}, returnNode=True)[1] or slicer.util.loadLabelVolume(path), and raise a clear error if loading fails.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Documented CLI loads the DTI as a scalar volume, so the calculation cannot work",
+   "file": "DTI_ALPS/Resources/runDTIALPS.py",
+   "line_start": 54,
+   "line_end": 54,
+   "evidence": "inputDTI = slicer.util.loadVolume(args.inputDTI)",
+   "explanation": "loadVolume creates a vtkMRMLScalarVolumeNode; arrayFromVolume then yields a 3-D array and calculateDTIALPS (line 87) indexes voxel[0][0], raising TypeError. The CLI advertised in docs/index.md:47-90 therefore cannot compute an index. The script also uses the name slicer at line 41 without importing it, relying on Slicer's injected globals, and instantiates the widget representation (line 45) in --no-main-window mode.",
+   "suggestion": "Load with slicer.util.loadDiffusionTensorVolume (or loadNodeFromFile with the tensor file type), import slicer explicitly, and call the logic class directly instead of going through widgetRepresentation().",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "All three node selectors are bound to the same parameter name inputVolume",
+   "file": "DTI_ALPS/Resources/UI/DTI_ALPS.ui",
+   "line_start": 110,
+   "line_end": 112,
+   "evidence": "          <property name=\"SlicerParameterName\" stdset=\"0\">\n           <string>inputVolume</string>\n          </property>",
+   "explanation": "inputDTISelector (lines 46-48), inputProjLabelSelector (78-80) and inputAssocLabelSelector (110-112) all declare SlicerParameterName inputVolume, while DTI_ALPSParameterNode declares inputVolume, inputProjectionLabel and inputAssociationLabel (DTI_ALPS.py:134-136). connectGui therefore binds three widgets to one parameter, so the saved scene state is wrong and the two label parameters are never populated; the computation only works because onApplyButton reads currentNode() directly.",
+   "suggestion": "Give each combo its own SlicerParameterName matching the parameter node fields, and drive process() from the parameter node.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Registered unit test is template leftover and cannot pass",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 484,
+   "line_end": 487,
+   "evidence": "          logic.process(inputVolume, outputVolume, threshold, True)\n          outputScalarRange = outputVolume.GetImageData().GetScalarRange()\n          self.assertEqual(outputScalarRange[0], inputScalarRange[0])\n          self.assertEqual(outputScalarRange[1], threshold)",
+   "explanation": "process() expects (DTI tensor volume, projection label, association label, bool), but the test passes a scalar volume, a scalar volume and an int threshold, and asserts a scalar range of 695 (line 474) on downloaded sample data. DTI_ALPS/CMakeLists.txt:30 registers this test with slicer_add_python_unittest, so the extension's own ctest fails and gives no regression coverage for the actual index computation.",
+   "suggestion": "Replace the test with a real DTI tensor input plus two small label maps and assert the computed index against a hand-computed value.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "MNI space check compares only array shape, not spacing/origin/direction",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 308,
+   "line_end": 309,
+   "evidence": "          if in_array.shape[:3]==ref_array.shape:\n              return True",
+   "explanation": "A DTI volume with the same matrix size as the 2 mm MNI template but different spacing, origin or orientation passes the check, and the bundled MNI ROIs are then applied to the wrong anatomy, silently producing a meaningless index. The docstring/UI promise a 2 mm MNI space check.",
+   "suggestion": "Compare spacing, origin and direction matrix (or use a proper registration/transform check) in addition to shape.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "No validation that label maps match the DTI grid; empty labels cause ZeroDivisionError",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 318,
+   "line_end": 322,
+   "evidence": "          proj_points = np.where( proj_vol != 0 )\n          assoc_points = np.where( assoc_vol != 0)\n\n          dti_proj_vals = dti_vol[proj_points]",
+   "explanation": "If a label map has a different matrix size than the DTI volume, the np.where indices are out of bounds and indexing raises IndexError; if a label is empty, dxx_proj[\"points\"] stays 0 and line 358 divides by zero. Both surface as a generic 'Failed to compute results.' dialog rather than an actionable message.",
+   "suggestion": "Check shapes and non-empty labels up front and raise ValueError with a specific message.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Apply button is always enabled and the result is not stored in the scene",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 255,
+   "line_end": 257,
+   "evidence": "      def _checkCanApply(self, caller=None, event=None) -> None:\n          # TODO: Mudar logica quando tiver o checkbox que a imagem está no espaço MNI padrão\n          self.ui.applyButton.enabled = True",
+   "explanation": "The button is enabled even with no inputs selected, so users hit an error dialog instead of a disabled button; the computed index lives in a class attribute (line 283, dti_alps = 0.0) and is not written to the parameter node or scene, so it is lost when the scene is saved/reloaded. The MNI checkbox tooltip (DTI_ALPS.ui:137) is also leftover threshold text that misdescribes the option.",
+   "suggestion": "Enable Apply only when required inputs are set, store the result in the parameter node, and fix the tooltip.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Registered sample data uses template placeholder URLs and missing thumbnails",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 95,
+   "line_end": 98,
+   "evidence": "          thumbnailFileName=os.path.join(iconsPath, 'DTI_ALPS1.png'),\n          # Download URL and target file name\n          uris=\"https://github.com/Slicer/SlicerTestingData/releases/download/SHA256/998cb522173839c78657f4bc0ea907cea09fd04e44601f17c82ea27927937b95\",\n          fileNames='DTI_ALPS1.nrrd',",
+   "explanation": "Resources/Icons contains only DTI_ALPS.png, so DTI_ALPS1.png/DTI_ALPS2.png thumbnails referenced at lines 95 and 111 do not exist, and the URIs are the unmodified Slicer module-template hashes rather than DTI data. Users opening Sample Data > DTI_ALPS get a broken entry, and the unit test downloads the same placeholder file.",
+   "suggestion": "Publish a real DTI sample (e.g. in a GitHub release) with matching thumbnails and checksums, or remove the sample-data registration.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Bundled MNI ROI label files have no documented source or license",
+   "file": "DTI_ALPS/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 9,
+   "evidence": "file(GLOB DTIALPS_MNI RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\" \"Resources/MNI/*.nii.gz\")",
+   "explanation": "Projection-label-2mm-MNI.nii.gz and Association-label-2mm-MNI.nii.gz are committed binary label maps derived from some MNI 2 mm template, but neither the repository nor docs/index.md states which template/atlas they come from or under what terms they may be redistributed. The MIT LICENSE covers the code only, so the distribution permission for these bundled files cannot be verified from the repository.",
+   "suggestion": "Document the template/atlas of origin, the derivation method and the applicable license/attribution for the two label files (and add a NOTICE if required).",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No research-use/clinical disclaimer and no validation of the index",
+   "file": "docs/index.md",
+   "line_start": 132,
+   "line_end": 134,
+   "evidence": "## License\n\nThis project is under MIT license and following details are given at the [LICENSE](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/main/LICENSE) file in the project repository.",
+   "explanation": "The documentation presents the index as usable for evaluating NMO patients (docs/index.md:15, 130) without any statement that it is a research tool not validated for clinical decision-making, and without reporting validation of the implementation against the original Taoka et al. method. Users could over-interpret a single scalar output.",
+   "suggestion": "Add a short research-use disclaimer and a note on how the implementation was validated against the published DTI-ALPS definition.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "No user data leaves the machine; only user-initiated sample-data download",
+   "file": "DTI_ALPS/DTI_ALPS.py",
+   "line_start": 97,
+   "line_end": 101,
+   "evidence": "          uris=\"https://github.com/Slicer/SlicerTestingData/releases/download/SHA256/998cb522173839c78657f4bc0ea907cea09fd04e44601f17c82ea27927937b95\",\n          fileNames='DTI_ALPS1.nrrd',\n          # Checksum to ensure file integrity. Can be computed by this command:\n          #  import hashlib; print(hashlib.sha256(open(filename, \"rb\").read()).hexdigest())\n          checksums='SHA256:998cb522173839c78657f4bc0ea907cea09fd04e44601f17c82ea27927937b95',",
+   "explanation": "The only outbound request is the standard Sample Data download, triggered by the user and verified by SHA256; no images, identifiers or telemetry are sent anywhere, and no code or binaries are downloaded and executed.",
+   "suggestion": "None required.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "Documentation-only requirements file is not installed into Slicer",
+   "file": "requirements.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "mkdocstrings==0.26.1\nmkdocstrings-python==1.11.1",
+   "explanation": "These pins are consumed only by .readthedocs.yaml (line 10) for the mkdocs build; the module itself imports only numpy/vtk/slicer, so no package is installed into Slicer's shared Python environment and nothing Slicer bundles is pinned or downgraded.",
+   "suggestion": "None required.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not run Slicer or the module, so the runtime failures (node-type filtering, loadNodeFromFile return value, CLI tensor loading) are derived from reading the code and Slicer API semantics, not from execution.",
+  "Could not inspect the binary contents or provenance of DTI_ALPS/Resources/MNI/*.nii.gz, DTI_ALPS.png, Resources/Icons/DTI_ALPS.png or the docs screenshots.",
+  "Could not verify that the SampleData URLs resolve or what data they contain (no network access).",
+  "Could not verify the repository's git history, maintenance activity, issue tracker or whether commit 6dc1c779810275fedfb2a16cd131c8955e4d5534 is the current tip of main.",
+  "Could not verify the ReadTheDocs build or the YouTube tutorials.",
+  "Could not check CI/build results for the extension on any platform."
+ ],
+ "questions_for_author": [
+  "Which MNI template/atlas and derivation method produced Resources/MNI/Projection-label-2mm-MNI.nii.gz and Association-label-2mm-MNI.nii.gz, and under what license may they be redistributed?",
+  "Was the GUI intended to accept vtkMRMLDiffusionTensorVolumeNode? The .ui currently lists only vtkMRMLScalarVolumeNode for the DTI selector.",
+  "Has the MNI checkbox path and the runDTIALPS.py CLI been tested end-to-end? Both appear to pass non-node values into calculateDTIALPS.",
+  "Are the SampleData entries (DTI_ALPS1/DTI_ALPS2) real DTI datasets, and where are the referenced thumbnail files DTI_ALPS1.png/DTI_ALPS2.png?"
+ ]
+}

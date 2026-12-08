@@ -1,0 +1,216 @@
+{
+ "purpose": "SlicerModalityConverter adds two modules: ModalityConverter, which runs bundled/downloaded deep-learning image-to-image translation models (MRI→CT, CBCT→CT, CT→PET) locally or on a user-configured remote inference server, and SyntheticImageQualityAssurance, which scores synthetic images. It targets researchers doing medical image synthesis in 3D Slicer.",
+ "summary": "Functionally ambitious and mostly well-structured (subprocess inference, token-authenticated optional remote server bound to loopback by default, no telemetry). However the dependency installer writes PyTorch, ONNX Runtime and SimpleITK into Slicer's shared Python environment with pip, including a `--force-reinstall onnxruntime` and an `onnxruntime-gpu` install from the sibling module, which the index policy explicitly forbids and which can break Slicer and other extensions for users who never open the module. Smaller issues: model weights downloaded without integrity checks, remote-site profiles written into the read-only extension install directory, icons/logo referenced but not installed by CMake, and no automated tests. Licensing (Apache-2.0 code, research-only model terms) is documented.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No telemetry, no obfuscation, no reviewer-directed text; remote inference is opt-in (user adds a site and clicks Connect) and the server binds 127.0.0.1 with hmac-compared bearer tokens. Minor concerns: model weights are downloaded from metadata URLs with no checksum/size verification (ModelBase.py 76-81) and the bearer token is handed to the child process via an environment variable (InferenceProcessManager.py 120)."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "ModalityConverter.py 241-250 pip-installs torch, monai[itk], SimpleITK and runs `--force-reinstall onnxruntime` into Slicer's shared environment, and SyntheticImageQualityAssurance.py 202 installs onnxruntime-gpu, while CMakeLists.txt 13 declares EXTENSION_DEPENDS \"NA\" (no PyTorch extension). These are exactly the shared-environment changes the index policy asks reviewers to block."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMake lists all imported Python files (ModalityConverter/CMakeLists.txt 5-26, SyntheticImageQualityAssurance/CMakeLists.txt 5-13) and the entry's scm_url/build_subdirectory look consistent, but icons used by the code (download.png, play-button.png, pause.png) and the help-dialog logo are not in MODULE_PYTHON_RESOURCES, so they will be missing in an installed extension."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Apache-2.0 LICENSE and a separate MODEL_LICENSE are present, and README.md 58 tells users the models are research-only and prohibits commercial/clinical use. I did not read the license texts themselves (listed in not_checked), so this is based on file presence and the README statement."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inference runs in a subprocess with progress reporting and cancellation, and outputs are loaded with allow_pickle=False; but remote-site profiles are written into the extension install directory (ModalityConverter.py 552-561), a cancelled install raises out of a Qt slot (233), and the resource label formatting can raise TypeError when the server reports no CPU value (752-755)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md is thorough (installation, remote HTTP/HTTPS setup, model table, custom-model guide, tutorials, citations) and model provenance/citations plus a research-only disclaimer are given per model in metadata.json. There are no automated tests (Testing/Python/CMakeLists.txt is commented out) and the module depends on a multi-minute pip install before first use."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch installed with pip into Slicer's shared Python environment",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 241,
+   "line_end": 250,
+   "evidence": "            for dep in self.requiredDeps:\n                print(f\"{PRINT_MODULE_SUFFIX} Installing {dep}...\")\n                if dep == \"monai\":\n                    slicer.util.pip_install(\"monai[itk]\")",
+   "explanation": "`self.requiredDeps` (line 79) contains \"torch\", so the loop calls `slicer.util.pip_install(\"torch\")` into Slicer's bundled Python. The index policy requires PyTorch to be installed only through the Slicer PyTorch extension (PyTorchUtils in build_dependencies and EXTENSION_DEPENDS); here CMakeLists.txt line 13 declares `set(EXTENSION_DEPENDS \"NA\")`. A pip torch wheel can pull its own numpy/CUDA dependencies and change the interpreter used by Slicer and every other extension, for users who never open this module. `monai[itk]` also pulls torch and itk from PyPI.",
+   "suggestion": "Depend on the PyTorch extension (EXTENSION_DEPENDS/build_dependencies) and install torch via PyTorchUtils; install only the remaining pure-Python packages (onnxruntime, onnx, nibabel, requests_toolbelt) after explicit confirmation, and avoid monai[itk] pulling torch.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "`--force-reinstall onnxruntime` can replace Slicer-bundled packages",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 245,
+   "line_end": 248,
+   "evidence": "                elif dep == \"onnxruntime\":\n                    # Keep the CPU distribution usable by default. GPU-enabled\n                    # wheels require a matching CUDA runtime on the host.\n                    slicer.util.pip_install(\"--force-reinstall onnxruntime\")",
+   "explanation": "`--force-reinstall` reinstalls the package *and its dependencies*, so pip may upgrade or downgrade numpy (and other shared packages) inside Slicer's environment. That silently changes the runtime for Slicer core and other extensions, which the policy lists as a blocking-class environment change.",
+   "suggestion": "Install onnxruntime without --force-reinstall (or into an isolated environment used by the worker process), and never let pip touch Slicer-bundled numpy/scipy/SimpleITK.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Sibling module installs onnxruntime-gpu, conflicting with the CPU onnxruntime package",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssurance.py",
+   "line_start": 200,
+   "line_end": 202,
+   "evidence": "            if not sys.platform.startswith('darwin'):\n                # no need to install anything additional on macOS because onnxruntime already includes the CoreMLExecutionProvider in the standard package\n                slicer.util.pip_install(\"onnxruntime-gpu\")",
+   "explanation": "onnxruntime-gpu and onnxruntime both provide the `onnxruntime` module namespace; installing the GPU wheel on top of the CPU wheel (installed by the ModalityConverter module) overwrites files and can leave an inconsistent install. On machines without a matching CUDA runtime the import fails, so `checkDependencies` in both modules reports missing dependencies and the modules become unusable until the user repairs the environment by hand.",
+   "suggestion": "Do not install onnxruntime-gpu from inside Slicer; document the GPU runtime as an optional, separately provisioned environment (as install_remote_server.sh already does for the server) or use the CPU provider only.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "pip install of SimpleITK/monai can downgrade packages Slicer bundles",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 79,
+   "line_end": 79,
+   "evidence": "        self.requiredDeps = [\"monai\", \"onnx\", \"onnxruntime\", \"torch\", \"nibabel\", \"SimpleITK\", \"requests_toolbelt\"]",
+   "explanation": "SimpleITK is bundled with Slicer; installing it (and monai[itk], which depends on itk/SimpleITK and numpy) with pip can replace the bundled build with a different version, breaking Slicer core modules and other extensions. The policy explicitly lists exact pinning/downgrading of bundled packages such as SimpleITK and numpy as a change to request.",
+   "suggestion": "Drop SimpleITK from requiredDeps (use Slicer's bundled build) and constrain monai installation so it cannot modify numpy/SimpleITK.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Model weights downloaded and loaded without integrity verification",
+   "file": "ModalityConverter/ModalityConverterLib/ModelBase.py",
+   "line_start": 76,
+   "line_end": 81,
+   "evidence": "            response = requests.get(url, stream=True)\n            response.raise_for_status()\n\n            with open(self.modelPath, \"wb\") as modelFile:\n                for chunk in response.iter_content(chunk_size=1024 * 1024): # Download in chunks of 8KB",
+   "explanation": "The ONNX file is fetched from whatever URL metadata.json names (GitHub releases of this repo, plus a third-party repo for the deprecated unet2pix model) with no checksum, signature, size limit or timeout, then handed straight to onnxruntime. A compromised release asset or a redirected URL would be executed as a model without any detection; a stalled connection also hangs the worker indefinitely.",
+   "suggestion": "Record a SHA-256 per model in metadata.json and verify it after download; add a timeout and a maximum size.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Remote site profiles are written into the extension installation directory",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 558,
+   "line_end": 561,
+   "evidence": "        profilesPath = os.path.join(os.path.dirname(__file__), \"Resources\", \"RemoteSites\", \"sites.json\")\n        with open(profilesPath, \"w\", encoding=\"utf-8\") as profilesFile:\n            json.dump(profiles, profilesFile, indent=2, ensure_ascii=False)\n            profilesFile.write(\"\\n\")",
+   "explanation": "Installed extensions live in read-only locations (Program Files on Windows, the macOS application bundle, system-wide installs on Linux). Saving a site then raises PermissionError inside `onManageRemoteSites`, which has no try/except, so the user gets a traceback and loses the configuration; it also overwrites a file shipped by the extension, which is reverted on the next extension update.",
+   "suggestion": "Persist site profiles in a user-writable location (QSettings, or `slicer.util.getUserResourceDirectory()`), keeping the packaged sites.json as a read-only default.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Icons used by the widget are not installed by CMake",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 336,
+   "line_end": 340,
+   "evidence": "        self.ui.sampleDataButton.setIcon(QIcon(os.path.join(iconDir, 'download.png')))\n        self.ui.sampleDataButton.setIconSize(QSize(16, 16))\n        self.ui.sampleDataButton.setLayoutDirection(Qt.LeftToRight)\n        self.runIcon = QIcon(os.path.join(iconDir, 'play-button.png'))\n        self.stopIcon = QIcon(os.path.join(iconDir, 'pause.png'))",
+   "explanation": "MODULE_PYTHON_RESOURCES (ModalityConverter/CMakeLists.txt 28-37) installs only ModalityConverter.png, book.png, settings.png, test-connection.png and trash.png, while the code loads download.png, play-button.png and pause.png. In an installed extension those paths do not exist, so the Run/Stop and sample-data buttons render without icons (QIcon silently returns a null icon).",
+   "suggestion": "Add download.png, play-button.png and pause.png to MODULE_PYTHON_RESOURCES.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Help-dialog logo path points to a file that is not installed",
+   "file": "ModalityConverter/ModalityConverterLib/UI/utils.py",
+   "line_start": 4,
+   "line_end": 8,
+   "evidence": "MODULE_ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))\nLOGO_PATH = os.path.join(MODULE_ROOT_DIR, 'ModalityConverter.png')",
+   "explanation": "The path resolves to the extension root, but the root CMakeLists.txt only uses ModalityConverter.png as EXTENSION_ICONURL and never installs it, so the help dialog shows a broken image for installed users.",
+   "suggestion": "Ship the logo as a module resource (e.g. Resources/Icons) and reference it via `self.resourcePath`.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cancelling the dependency-install dialog raises an exception from a Qt slot",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 229,
+   "line_end": 233,
+   "evidence": "        if not slicer.util.confirmOkCancelDisplay(\n            \"The dependencies needed for the extension will be installed, the operation may take a few minutes. A Slicer restart will be necessary.\",\n            \"Press OK to install and restart.\"\n        ):\n            raise ValueError(\"Missing dependencies.\")",
+   "explanation": "Declining the confirmation raises ValueError inside a clicked-signal handler; Slicer prints an unhandled-exception traceback to the console instead of simply doing nothing, which looks like a failure to the user. The same pattern exists in SyntheticImageQualityAssurance.py 184-188.",
+   "suggestion": "Return early instead of raising when the user cancels.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Resource label formatting can raise TypeError when the server omits CPU data",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 751,
+   "line_end": 755,
+   "evidence": "            activeJobs = data.get(\"active_jobs\", 0)\n            cpu = data.get(\"worker_cpu_percent\") if activeJobs else data.get(\"cpu_percent\")\n            cpuLabel = (\"Remote inference CPU: {:.0f}% ({} job{})\".format(",
+   "explanation": "If `active_jobs` is non-zero but `worker_cpu_percent` is absent (older/other server build), `cpu` is None and `\"{:.0f}\".format(None)` raises TypeError inside the 2-second resource timer callback, which is not caught and can spam the console or abort the timer callback.",
+   "suggestion": "Guard the formatting with `cpu is not None` before building the label.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Bearer token passed to the worker process through an environment variable",
+   "file": "ModalityConverter/ModalityConverterLib/InferenceProcessManager.py",
+   "line_start": 119,
+   "line_end": 121,
+   "evidence": "        environment = qt.QProcessEnvironment.systemEnvironment()\n        environment.insert(\"MODALITY_CONVERTER_BEARER_TOKEN\", bearerToken)\n        process.setProcessEnvironment(environment)",
+   "explanation": "On Linux, environment variables of a process are readable by other local users via /proc/<pid>/environ, so the remote-site bearer token can leak to other accounts on a shared workstation during a run. The token is otherwise handled well (session-only, not persisted).",
+   "suggestion": "Pass the token on stdin or via a 0600 temporary file instead of the environment.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Remote server never cleans up job directories or job records",
+   "file": "ModalityConverter/ModalityConverterLib/remote_server.py",
+   "line_start": 195,
+   "line_end": 197,
+   "evidence": "        with LOCK: JOBS[job_id] = {\"directory\": directory, \"process\": process, \"progress\": 0,\n                                    \"message\": \"Queued\", \"finished\": False, \"error\": \"\", \"log_tail\": []}\n        threading.Thread(target=_watch, args=(job_id,), daemon=True).start()",
+   "explanation": "Each inference creates a tempfile.mkdtemp directory (input, output, previews) and a JOBS entry that are never removed, so a long-running server accumulates uploaded medical volumes and results on disk indefinitely; JOBS also grows without bound in memory.",
+   "suggestion": "Delete the job directory and JOBS entry after the result is downloaded, or expire jobs after a timeout.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests are registered",
+   "file": "ModalityConverter/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "Both modules build with WITH_GENERIC_TESTS but the only test registration is commented out, so CI cannot catch regressions in the model registry, metadata parsing or the worker protocol.",
+   "suggestion": "Add a lightweight test that instantiates the logic, parses metadata.json and runs the worker on a tiny synthetic volume with a stub model.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Model weights are research-only; users must be told",
+   "file": "README.md",
+   "line_start": 58,
+   "line_end": 58,
+   "evidence": "⚠️ Check the [LICENSE](LICENSE) file for the code and [MODEL_LICENSE](MODEL_LICENSE) for the models before using or distributing them. The models included in this repository are licensed **for research purposes only**.",
+   "explanation": "The code is Apache-2.0 but the downloaded model weights carry non-commercial/research-only terms (MODEL_LICENSE, AI Pubs RAIL-M). This does not block distribution of the extension, but users must not treat the synthetic outputs as clinical products; the README and the per-model descriptions state this, which is adequate.",
+   "suggestion": "Also surface the research-only notice in the module UI (e.g. next to the Run button) so it is visible without opening the README.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Contents of LICENSE and MODEL_LICENSE (only file sizes and the README description were available); I did not verify the exact license texts or whether the third-party model URLs (WuLabMDA/Synthetic-PET-from-CT, AndreaMoschetto/medical-I2I-benchmark) permit redistribution.",
+  "The exact revision 7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826 was not resolved; the catalog entry pins scm_revision \"main\", so the reviewed source is the snapshot provided, not a verified commit.",
+  "Remaining unread files: ModalityConverterLib/UI/RemoteConnectionWidget.py, ModelsImpl/FedSynthCBCTPix2PixModel.py, ModelsImpl/Unet2PixT1T2Model.py, Utils/customTransformsUtils.py, SyntheticImageQualityAssuranceLib/* (ModelBase, MAESlicesCTQAModel, UI/utils, HelpDialog, Utils/*), Resources/UI/*.ui, R",
+  "Binary assets (ModalityConverter.png, assets/*.png, assets/*.mp4, ~16 MB of screenshots and videos committed to the repository) could not be inspected; they are documentation media but are large binaries stored in the source tree.",
+  "No build, install or runtime test was performed; the CMake install completeness and the missing-icon finding are based on reading CMakeLists.txt and the Python sources only.",
+  "Whether the extension actually builds on the three platforms and whether the model download URLs are reachable could not be verified (no network access)."
+ ],
+ "questions_for_author": [
+  "Can you install PyTorch through the Slicer PyTorch extension (PyTorchUtils) and declare it in EXTENSION_DEPENDS/build_dependencies instead of `slicer.util.pip_install(\"torch\")`?",
+  "Why is `--force-reinstall onnxruntime` needed, and can the ONNX runtime be kept out of Slicer's shared environment (e.g. in the worker's own environment)?",
+  "Can the SyntheticImageQualityAssurance module avoid installing onnxruntime-gpu into Slicer's environment, given it conflicts with the CPU onnxruntime package used by ModalityConverter?",
+  "Can remote-site profiles be stored in a user-writable location instead of `ModalityConverter/Resources/RemoteSites/sites.json` inside the installed extension?",
+  "Can model downloads be verified with a SHA-256 checksum recorded in metadata.json?"
+ ]
+}

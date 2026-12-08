@@ -1,0 +1,190 @@
+{
+ "purpose": "A 3D Slicer scripted module that computes the DTI-ALPS index from DSI Studio QSDR exports (txx/tyy/tzz/FA/MD NIfTI maps) using four fixed MNI-coordinate spherical ROIs, with QC warnings, ROI markups, an approximate direction color map and CSV export. It targets diffusion-MRI researchers who already reconstructed data in DSI Studio.",
+ "summary": "No safety, license or packaging blockers found: MIT license present, CMake installs the single module script and icon, no network/telemetry/eval/downloads, and the only package install (nibabel) is lazy and behind an explicit confirmation dialog. Soundness has several minor issues: Apply has no exception handling, input geometry consistency is never checked, the MD QC thresholds assume a non-standard 1e-3 scale, the sphere radius ignores affine rotation, and the module's own Slicer test class is empty. Documentation is unusually thorough (data-prep steps, ROI rationale, QC thresholds, video tutorial). 🟢 Recommend merge; the listed items are non-blocking suggestions.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for network, subprocess, eval/exec, pickle, torch and file-deletion patterns; the only hits are the extension's own GitHub/YouTube URLs and one confirmed pip_install of nibabel. No telemetry, no data transmission, no obfuscation, no reviewer-directed text."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "DSIStudioALPS.py:47-68 installs nibabel lazily and only after slicer.util.confirmOkCancelDisplay, which is acceptable; the install is unpinned, so pip could in principle resolve a numpy upgrade, and the fallback stub classes at lines 17-44 could mask a real import failure inside Slicer."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "DSIStudioALPS/CMakeLists.txt:3-15 installs DSIStudioALPS.py and Resources/Icons/DSIStudioALPS.png, both of which exist; EXTENSION_DEPENDS \"NA\" matches a catalog entry with no build_dependencies; only a 662 KB screenshot is committed as binary."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is a standard MIT text and README.md:18 states 'License: MIT.'; no bundled datasets, weights or third-party code, and the only runtime dependency (nibabel) is permissively licensed and installed from PyPI."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The numeric core is clean numpy and covered by tests/test_core.py, but onApplyClicked (lines 468-473) has no error handling, input volumes are never checked for matching geometry, MD QC thresholds assume a 1e-3 scale, and DSIStudioALPSTest (lines 893-900) is empty despite WITH_GENERIC_TESTS."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents data preparation, ROI definition, radius sensitivity, QC thresholds and a video tutorial, and tests exist for the core; missing are a research/clinical-use disclaimer, CI wiring for the pytest suite, and any scene parameter node to persist state."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "No network, telemetry or code-execution paths; only a confirmed nibabel install",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 61,
+   "line_end": 66,
+   "evidence": "    if not slicer.util.confirmOkCancelDisplay(\n        \"This function requires the 'nibabel' Python package, which is not \"\n        \"installed. Install it now?\"\n    ):\n        raise ImportError(\"nibabel is required to load NIfTI files from disk.\")\n    slicer.util.pip_install(\"nibabel\")",
+   "explanation": "A repository-wide search for urllib/requests/socket/subprocess/eval/exec/pickle/torch/os.system/rmtree returned only the extension's own GitHub and YouTube URLs plus one pip_install call. The module reads local NIfTI files, writes only to a user-chosen CSV path, and never transmits images or identifiers. The single package install is guarded by an explicit confirmation dialog, so no data leaves the machine and nothing is installed silently.",
+   "suggestion": "No change required; keep the confirmation dialog if the file-path API is ever exposed in the GUI.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unpinned pip_install of nibabel into Slicer's shared Python environment",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 66,
+   "line_end": 67,
+   "evidence": "    slicer.util.pip_install(\"nibabel\")\n    import nibabel",
+   "explanation": "nibabel is not bundled with Slicer, so installing it modifies the shared environment for all extensions. It is done lazily and with user consent, which the policy allows, but the install is unpinned: pip resolves the newest nibabel, whose numpy requirement could in principle trigger a numpy upgrade/downgrade of the numpy Slicer bundles. In practice the GUI never reaches this code (the widget uses computeALPSFromNodes), so the risk is limited to API users.",
+   "suggestion": "Consider `slicer.util.pip_install(\"nibabel\", \"--no-deps\")` or a version range, and mention in the dialog that a package will be added to Slicer's Python environment.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Apply has no exception handling, so bad inputs surface as a Python traceback",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 468,
+   "line_end": 473,
+   "evidence": "    def onApplyClicked(self, checked=False):\n        nodes = {key: self.nodeSelectors[key].currentNode() for key in self.ALL_KEYS}\n        result = self.logic.computeALPSFromNodes(\n            nodes[\"txx\"], nodes[\"tyy\"], nodes[\"tzz\"], nodes[\"fa\"], nodes[\"md\"],\n            radiusMm=float(self.radiusSpinBox.value),\n        )",
+   "explanation": "onApplyClicked calls the logic directly with no try/except. If the five selected volumes have different array shapes (e.g. FA from another export), the boolean mask operation in _roiMean raises ValueError; if a node was removed from the scene after the button was enabled, an AttributeError is raised. Either way the user sees a console traceback and stale/blank results instead of an error dialog, unlike onShowColorMapClicked which does catch exceptions.",
+   "suggestion": "Wrap the call in try/except and report failures with slicer.util.errorDisplay, and disable Apply when a required node is None.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Input volumes are never checked for matching geometry",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 884,
+   "line_end": 890,
+   "evidence": "        Dxx, affine = self._arrayAndAffineFromNode(txxNode)\n        Dyy, _ = self._arrayAndAffineFromNode(tyyNode)\n        Dzz, _ = self._arrayAndAffineFromNode(tzzNode)\n        fa, _ = self._arrayAndAffineFromNode(faNode)\n        md, _ = self._arrayAndAffineFromNode(mdNode) if mdNode is not None else (None, None)",
+   "explanation": "computeALPSFromNodes takes the affine from txx only and reads the other arrays without comparing shape, spacing or origin. Mixing maps from different exports with the same matrix size but different origin/orientation would silently produce a wrong ALPS value; the only cross-input check is the folder/mtime heuristic in inputSpreadWarnings, which cannot detect this. A shape mismatch instead crashes (see previous finding).",
+   "suggestion": "Compare shape and IJKToRAS matrices of all inputs and refuse to compute (with a clear message) when they differ.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "MD QC thresholds assume a non-standard 1e-3 scale and may always warn",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 659,
+   "line_end": 662,
+   "evidence": "    # MD_MIN/MD_MAX x10^-3 mm^2/s cinsinden ama literal 0.6e-3/1.2e-3 DEGIL:\n    # bu pipeline'in _md.nii.gz dosyalari zaten bu olcekte kaydediliyor (orn.\n    # ACER'de roi MD~0.7 cikiyor, 0.0007 degil) - bkz. plan dosyasindaki not.\n    MD_MIN, MD_MAX = 0.6, 1.2",
+   "explanation": "MD_MIN/MD_MAX are 0.6/1.2 with a comment that this pipeline's md.nii.gz is stored in 1e-3 units. DSI Studio normally exports MD in mm^2/s (values around 0.0007), so for a standard export the check `logic.MD_MIN <= result['md_mean'] <= logic.MD_MAX` is always false and every user gets a spurious 'Mean MD ... outside the physiological range' warning, which undermines the QC signal the module advertises. This is a misleading-output issue, not a safety issue.",
+   "suggestion": "Detect the MD scale (e.g. if the median is < 0.01, multiply by 1000) or accept both scales before comparing against 0.6-1.2.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "FA threshold is silently dropped when fewer than three voxels pass",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 728,
+   "line_end": 734,
+   "evidence": "    def _roiMean(self, data, mask, fa, faThreshold):\n        m = mask & (fa >= faThreshold) & (data > 1e-8)\n        if m.sum() < 3:\n            m = mask & (data > 1e-8)\n        if not m.any():\n            return float(\"nan\"), 0",
+   "explanation": "_roiMean falls back to averaging all non-zero voxels when fewer than 3 voxels satisfy FA >= 0.20, without recording that the fallback happened. The reported per-ROI means (and therefore ALPS) can then include CSF/low-FA voxels while the table still shows the standard FA threshold in the CSV, so a user cannot tell which voxels were averaged. Only the n<10 warning hints at a problem.",
+   "suggestion": "Return a flag for the fallback and surface it as a QC warning (and in the CSV) instead of applying it silently.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Sphere radius uses only the affine diagonal, ignoring rotation/shear",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 741,
+   "line_end": 742,
+   "evidence": "        shape = Dxx.shape\n        voxSize = np.abs(np.diag(affine)[:3])",
+   "explanation": "voxSize is taken as abs(diag(affine)[:3]), so for volumes whose IJK-to-RAS matrix has off-diagonal terms (oblique acquisitions, resampled data) the 'mm' radius is computed with wrong voxel sizes and the ROI is not a sphere in physical space. For the intended QSDR 2 mm template output the affine is diagonal, so this only affects users who deviate from the documented pipeline.",
+   "suggestion": "Derive voxel sizes from the column norms of affine[:3, :3] and warn when the matrix is not axis-aligned.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module test class is empty while generic tests are enabled",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 893,
+   "line_end": 900,
+   "evidence": "class DSIStudioALPSTest(ScriptedLoadableModuleTest):\n    \"\"\"Gercek test senaryolari bir sonraki adimda eklenecek.\"\"\"\n\n    def setUp(self):\n        pass\n\n    def runTest(self):\n        pass",
+   "explanation": "DSIStudioALPSTest.runTest does nothing, so the Slicer test runner reports a passing module test that verifies nothing. The real assertions live in tests/test_core.py, which is not installed by CMake and is not run by any CI workflow in the repository, so regressions in the numeric core would not be caught by the extension build.",
+   "suggestion": "Port a few of the pytest cases (formula, radius scaling, axis check) into runTest, and add a CI workflow running `python -m pytest -q`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "CSV export writes without error handling",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 579,
+   "line_end": 580,
+   "evidence": "        with open(path, \"w\", newline=\"\", encoding=\"utf-8\") as f:\n            writer = csv.writer(f)",
+   "explanation": "onExportCsvClicked opens the user-chosen path directly; if the location is read-only, on a disconnected network share, or the file is locked, the exception propagates as a traceback and the user gets no dialog, after the 'Saved:' confirmation path was already assumed. The write itself targets a user-chosen path, so there is no risk of overwriting files the user did not select.",
+   "suggestion": "Wrap the write in try/except and report failures with slicer.util.errorDisplay.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "ALPS is a pooled ratio rather than the mean of the two per-ROI ratios",
+   "file": "DSIStudioALPS/DSIStudioALPS.py",
+   "line_start": 795,
+   "line_end": 799,
+   "evidence": "        def alpsForSide(side):\n            proj, assoc = rois[f\"proj_{side}\"], rois[f\"assoc_{side}\"]\n            numerator = np.nanmean([proj[\"Dxx\"], assoc[\"Dxx\"]])\n            denominator = np.nanmean([proj[\"Dyy\"], assoc[\"Dzz\"]])\n            return float(numerator / denominator) if denominator > 1e-10 else float(\"nan\")",
+   "explanation": "alpsForSide averages the numerators and denominators separately (mean(Dxx_proj, Dxx_assoc) / mean(Dyy_proj, Dzz_assoc)) instead of averaging Dxx_proj/Dyy_proj and Dxx_assoc/Dzz_assoc as in Taoka et al. Both variants appear in the literature, but the module's help text and README do not state which one is used, so values are not directly comparable with studies using the other definition.",
+   "suggestion": "Document the exact formula in README/helpText, or offer both definitions.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No research-use / clinical-use disclaimer",
+   "file": "README.md",
+   "line_start": 173,
+   "line_end": 176,
+   "evidence": "## Example results\n\n*(for orientation, not validation targets — every dataset should still be\njudged on its own QC output)*",
+   "explanation": "The module produces a quantitative imaging biomarker that the README itself says is not validated ('for orientation, not validation targets'), yet neither README.md nor the module helpText states that the output is for research use and not for clinical diagnosis. Users could reasonably treat the ALPS number as a diagnostic measurement.",
+   "suggestion": "Add an explicit 'Research use only — not a medical device, not for clinical decision making' statement to README.md and to parent.helpText.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry tracks the moving 'main' branch",
+   "file": "CMakeLists.txt",
+   "line_start": 12,
+   "line_end": 12,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "The catalog entry uses scm_revision \"main\", so the code built by the index can change after this review; the review covers commit 02def66d38f3769c56a8826d190c348ed753a4e1 only. Branch references are permitted by policy, but a tag or commit would make the reviewed source reproducible.",
+   "suggestion": "Consider pinning scm_revision to a tag or commit for reproducible builds.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the repository or verify that commit 02def66d38f3769c56a8826d190c348ed753a4e1 exists (no network access); the review is based on the file contents supplied for that revision.",
+  "Could not run the module or the pytest suite inside Slicer, so GUI behaviour (node selector timing workarounds, markup display, color-map volume creation) is unverified.",
+  "Could not inspect Screenshot1.png or the icon binary content.",
+  "Could not verify the actual numeric scale of DSI Studio's exported md.nii.gz, which determines whether the MD QC threshold is correct.",
+  "No CI configuration or build results were available in the repository to confirm the extension builds on the supported platforms.",
+  "Could not verify the cited literature values (Taoka 2017, Barisano/Liu MNI coordinates) against the original publications."
+ ],
+ "questions_for_author": [
+  "Is the exported md.nii.gz really in 1e-3 mm^2/s units, or in mm^2/s as DSI Studio normally writes? If the latter, the MD QC warning will fire for every user.",
+  "Which ALPS definition do you intend: pooled ratio of means, or mean of the two per-ROI ratios? Please state it in the README.",
+  "Would you consider adding a short research-use-only disclaimer and wiring tests/test_core.py into CI?"
+ ]
+}

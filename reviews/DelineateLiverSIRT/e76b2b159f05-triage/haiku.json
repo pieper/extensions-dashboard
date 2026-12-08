@@ -1,0 +1,127 @@
+{
+ "purpose": "DELINEATE is a clinical decision-support Slicer extension for nuclear medicine (liver tumour workflows on SPECT/CT and PET/CT). It bundles three scripted modules: AI segmentation (SegModule), segmentation-based MRI-to-CT registration (RegModule), and dosimetry/DVH (DosiModule). Intended users are nuclear medicine researchers and clinical physicists.",
+ "summary": "Reviewed the catalog entry, CMakeLists, dependency managers, and selected module code. The main concerns are environment-level: modules run pip installs through the Slicer interpreter on startup after a prompt, and SegModule's dependency manager installs torch through PyTorchUtils, which is the approved route. Several rubric items remain unverified: the Apache-2.0 LICENSE covers the repo but third-party model weights and the SegModule requirements pins (numpy 1.21.5, pandas, opencv-python, git MONAI) were not reconciled against Slicer's bundled packages. The catalog build_dependencies match EXTENSION_DEPENDS. Overall: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected dependencies_seg.py, dependencies_rec.py, dependencies_dosi.py, and SegModule.py/RegModule.py/DosiModule.py startup. Packages are pip-installed via the Slicer python on first launch after a Yes/No prompt, with no network data transmission seen. SegModule/logic_thesis/test.py:664 calls torch.load on a user-chosen checkpoint without weights_only, which is an unsafe-deserialization risk for untrusted .pth files."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "dependencies_seg.py installs nibabel, medpy, pandas, batchgenerators, matplotlib, pyyaml, timm, monai, and requirements.txt pins numpy==1.21.5, scipy==1.7.3, pandas==1.4.2, opencv-python==4.5.5.64 (which bundles Qt), and simpleitk==2.1.1.2. These are not in the shipped code path but signal downgrade and bundled-Qt risk if installed by users. preprocessing.py:10 sets LD_LIBRARY_PATH globally at import with hardcoded personal paths. The RegModule and DosiModule sys.path inserts are scoped to their directories."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists for each module lists its scripts. SegModule's MODULE_PYTHON_SCRIPTS lists logic_thesis files, but several imported modules (e.g. loss/loss.py, networks/nnunet/neural_network.py) are not all listed; I did not verify every import. The catalog build_dependencies (SlicerRT, PETDICOMExtension, PyTorch) match EXTENSION_DEPENDS in CMakeLists.txt:13."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "Root LICENSE is Apache-2.0 with copyright 2026 Lilian Lorgeou, and README.md:174 states the same. Vendored code under SegModule/logic_thesis (for example the MONAI-derived loss and the nnFormer/TransBTS/VT-UNet networks) may carry upstream licenses that were not checked. Pretrained weight distribution terms are not stated (README.md:18 refers to nnformer_fold2.pt, but no weights are in the repo)."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Registration and inference run synchronously on the GUI thread in RegModule.py:821-881 (Rec3Logic.process) with no worker thread. Errors are shown via errorDisplay. The combined segmentation fallback swallows exceptions (RegModule.py:1181-1184). The RegModule dynamic-import fallback at RegModule.py:1071 uses a non-standard sys.path insert."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents the workflow and a Tutorial.html/demo package is linked (README.md:9-20). The Developers.md and User_Manuel.md exist. There is no clinical-use disclaimer in README.md, and no model provenance or validation statement for the AI models was found. Unit test files exist under Testing/Python but were not run."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "torch.load on user-selected checkpoint without weights_only restriction",
+   "file": "SegModule/logic_thesis/test.py",
+   "line_start": 664,
+   "line_end": 664,
+   "evidence": "model_dict = torch.load(pretrained_pth)",
+   "explanation": "test.py:664 calls torch.load(pretrained_pth) with no weights_only argument, and the GUI accepts a user-chosen .pt/.pth file (SegModule.py:621). Loading an untrusted checkpoint can execute arbitrary code via pickle. Users downloading third-party weights from the web are exposed. Other call sites (test.py:518-525) already try weights_only=True, so the protection is inconsistent.",
+   "suggestion": "Use torch.load(..., weights_only=True) in all load paths, and document that checkpoints must come from trusted sources.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Pinned legacy package set in SegModule requirements.txt would downgrade Slicer-bundled packages if followed",
+   "file": "SegModule/logic_thesis/requirements.txt",
+   "line_start": 53,
+   "line_end": 68,
+   "evidence": "numpy==1.21.5\nopencv-python==4.5.5.64\npydicom==2.3.0",
+   "explanation": "requirements.txt pins numpy==1.21.5, scipy==1.7.3, pandas==1.4.2, pydicom==2.3.0, requests==2.27.1, and opencv-python==4.5.5.64 (which bundles its own Qt). Slicer bundles newer versions of numpy, scipy, pydicom, and requests. If users or maintainers install this file into the Slicer interpreter, Slicer and other extensions can break. The module's own dependencies_seg.py installs unpinned names, so the risk is mainly from this file and the README instructions.",
+   "suggestion": "Keep a CI-only requirements file (the module already has requirements-ci.txt) and remove the full pinned requirements.txt from the Slicer install path, or document clearly that it must not be installed into Slicer's Python.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global environment variable and hardcoded developer paths at import",
+   "file": "SegModule/logic_thesis/preprocessing/preprocessing.py",
+   "line_start": 10,
+   "line_end": 11,
+   "evidence": "os.environ['LD_LIBRARY_PATH'] = \"/home/felix/VTK-8.2.0/_install/lib:/home/felix/InsightToolkit-4.13.3/_install/lib\"",
+   "explanation": "preprocessing.py sets LD_LIBRARY_PATH for the whole process at import time, pointing to a personal home directory (/home/felix). This is a process-wide side effect if the module is imported, and the paths are meaningless on user machines.",
+   "suggestion": "Remove the environment mutation and hardcoded paths; use Slicer's own libraries.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Heavy registration and export run on the GUI thread",
+   "file": "RegModule/RegModule.py",
+   "line_start": 821,
+   "line_end": 833,
+   "evidence": "result = self.logic.process(parameters, progress_callback=self.updateProgress)",
+   "explanation": "Rec3Logic.process runs affine and B-spline registration synchronously inside the Qt slot. The UI freezes for the full duration and progress callbacks only call processEvents. Long runs can appear hung.",
+   "suggestion": "Move computation to a worker thread or use Slicer's ctk/qSlicerThread-style pattern, and report errors on completion.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Silent failure on combined segmentation node creation",
+   "file": "RegModule/RegModule.py",
+   "line_start": 1181,
+   "line_end": 1184,
+   "evidence": "print(f\"  Warning: combined segmentation node creation failed: {_e}\")",
+   "explanation": "If building the planar-contour segmentation fails, the exception is printed and the function continues. DosiModule later receives combined_seg_node=None, which fails downstream with an unclear error instead of a clear message to the user.",
+   "suggestion": "Surface the failure in the UI (warningDisplay) and set status accordingly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No clinical-use disclaimer or model provenance in the user-facing README",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 5,
+   "evidence": "DELINEATE is a clinical decision-support extension for nuclear medicine, designed to support liver tumour treatment workflows",
+   "explanation": "The README describes the extension as clinical decision-support (README.md:5) but gives no statement of intended-use limits, regulatory status, or validation data for the AI models. Users in nuclear medicine may rely on outputs without knowing their limits.",
+   "suggestion": "Add a research-use disclaimer and model provenance (training data, validation, weight source and license).",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Pretrained weight and vendored-code license terms not stated",
+   "file": "README.md",
+   "line_start": 18,
+   "line_end": 18,
+   "evidence": "pre-trained nnFormer model weights (`nnformer_fold2.pt`), segmentation config (`nnformer_config.yaml`)",
+   "explanation": "The README refers to pretrained nnFormer weights (README.md:18) and SegModule vendors third-party network code (SwinUNETR, VT-UNet, nnU-Net-style). The root Apache-2.0 LICENSE does not state the terms of these upstream sources, so redistribution permission for bundled or downloaded weights is unclear.",
+   "suggestion": "State the license of the weights and of each vendored third-party module, with attribution.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Did not resolve the source repository at commit e76b2b159f05714dd2a8ce4ffc37897f4fd9678d or verify that scm_revision 'master' is pinned; the catalog uses a moving branch.",
+  "Did not read most of SegModule.py, DosiModule.py, Recalage.py, export code paths beyond export.py, or the networks/ and loaders code; the review of dependency installs covers only the dependencies_*.py files and startup prompts.",
+  "Did not verify CMake installation of every Python file imported by SegModule, DosiModule, and RegModule.",
+  "Did not check the GitLab CI file (.gitlab-ci.yml), the Testing/Python test files, or the Instalations_protocol PDF.",
+  "Did not check whether any network endpoints or telemetry exist in the full SegModule code (only pip/subprocess and torch usage were searched).",
+  "No tests were executed; no build or Slicer load was performed.",
+  "Model weights and demo data were not available in the repo and were not inspected for license or provenance."
+ ],
+ "questions_for_author": []
+}

@@ -1,0 +1,138 @@
+{
+ "purpose": "ModalityConverter is a 3D Slicer extension that runs ONNX-based medical image-to-image translation models (MRI-to-CT, CBCT-to-CT, CT-to-PET) locally or on a user-configured remote inference server. It is aimed at researchers using Slicer; a second module (SyntheticImageQualityAssurance) ships in the same extension.",
+ "summary": "The code is mostly careful: npy I/O uses allow_pickle=False, the remote server uses hmac token checks and binds to loopback by default, and dependency installs require user confirmation. Main concerns are environment-level: the module pip-installs torch and force-reinstalls onnxruntime into Slicer's shared Python, and the sibling module installs onnxruntime-gpu. Model weights are downloaded at runtime without checksum verification or partial-download cleanup. The model license is RAIL-M, research-only, with use restrictions that must be passed on to users. I did not inspect the model files, the remote model hosts, or the CI state, so the review is partial. Overall: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Read the module, worker, remote server and client code. No malicious or concealed behavior found, and np.load uses allow_pickle=False. Concerns: plain-HTTP remote mode sends the bearer token and medical volumes in cleartext when the user binds 0.0.0.0, and runtime model downloads are unverified (no checksum). Data leaves the machine only when the user chooses a remote site."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "ModalityConverter.py lists requiredDeps including 'torch' and installs it with slicer.util.pip_install(dep), and forces onnxruntime reinstall. SyntheticImageQualityAssurance.py installs onnxruntime-gpu. This affects Slicer's shared environment and bypasses the PyTorch extension; the policy calls for changes here."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt in ModalityConverter lists the ModelsImpl, UI and Utils Python files that exist in the tree; the SQA CMakeLists also looks consistent. EXTENSION_DEPENDS 'NA' matches build_dependencies []. scm_revision is the branch 'main', which is a reproducibility point, not a defect. I did not build or load the extension."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "LICENSE is Apache-2.0 for code. MODEL_LICENSE is RAIL-M, research/academic use only, with Attachment A use restrictions that must be propagated to downstream users. Distribution is permitted with those terms, but the extension does not surface them in-app (only the README mentions them). Upstream licenses for the external model hosts (WuLab, AndreaMoschetto) were not checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "ModelBase.loadModel writes the download directly to the final filename and reuses any file whose name starts with the model key, so a truncated download is later loaded without a retry path. The remote server never deletes job temp directories. Saving remote profiles writes into the extension install folder. Tests are commented out."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README, in-app help, and per-model citations are present, and the CT2PET description has a research-only disclaimer. The in-app help text has no clinical-use disclaimer for generated synthetic images. Automated tests are disabled. Tier 3 is declared in the catalog."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Module pip-installs torch and force-reinstalls onnxruntime into Slicer's shared Python",
+   "file": "ModalityConverter/ModalityConverterLib/../ModalityConverter.py",
+   "line_start": 79,
+   "line_end": 79,
+   "evidence": "self.requiredDeps = [\"monai\", \"onnx\", \"onnxruntime\", \"torch\", \"nibabel\", \"SimpleITK\", \"requests_toolbelt\"]",
+   "explanation": "onInstallRequirements iterates over requiredDeps, which includes 'torch', and calls slicer.util.pip_install(dep) for each. It also runs pip_install('--force-reinstall onnxruntime'). PyTorch is not installed through the PyTorchUtils extension, so the wheel selection and CUDA variant can conflict with Slicer and other extensions. Forced reinstall of onnxruntime can also replace a GPU build installed by the sibling module. Unpinned SimpleITK and monai[itk] can also change bundled packages. These changes affect every user of this Slicer install, including users who never open the module. The user is asked to confirm, but the scope of that confirmation is unclear.",
+   "suggestion": "Remove 'torch' from pip installs and require the PyTorch extension (PyTorchUtils) as a build/runtime dependency. Avoid force-reinstalling onnxruntime, and do not reinstall packages Slicer bundles (SimpleITK, requests, numpy). Coordinate the onnxruntime variant between the two modules.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Sibling module installs onnxruntime-gpu at runtime and restarts Slicer",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py",
+   "line_start": 27,
+   "line_end": 31,
+   "evidence": "slicer.util.pip_install(\"onnxruntime-gpu\")\nslicer.app.restart()",
+   "explanation": "SyntheticImageQualityAssurance installs onnxruntime-gpu on non-macOS platforms, and its modelLoadUtils installs onnxruntime-gpu and restarts Slicer when a GPU device is selected but not available. onnxruntime and onnxruntime-gpu provide the same module namespace, so installing one over the other can break the other module. This happens without the install being part of an explicit, scoped user action in that path.",
+   "suggestion": "Do not install packages or restart Slicer from inference code. Report the missing GPU runtime and provide an explicit, confirmed install action that uses the same onnxruntime variant as ModalityConverter.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Model download writes directly to final path with no checksum; truncated files are reused",
+   "file": "ModalityConverter/ModalityConverterLib/ModelBase.py",
+   "line_start": 76,
+   "line_end": 81,
+   "evidence": "with open(self.modelPath, \"wb\") as modelFile:\n                for chunk in response.iter_content(chunk_size=1024 * 1024): # Download in chunks of 8KB",
+   "explanation": "loadModel opens the final model path for writing and streams chunks. If the connection drops, the partial file stays. On the next run, the lookup accepts any file whose name starts with the model key, so the truncated ONNX file is loaded and fails with an unclear error. The downloaded weights are also not verified against any digest, so a compromised release asset would be executed by the model loader without detection.",
+   "suggestion": "Download to a temporary file and rename on success. Verify a pinned SHA-256 from metadata.json. Set a request timeout. Remove partial files on failure. Fix the 'chunks of 8KB' comment, which does not match the 1 MiB chunk size.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Remote plain-HTTP mode transmits bearer token and medical volumes in cleartext when bound to a network interface",
+   "file": "start_remote_server.sh",
+   "line_start": 62,
+   "line_end": 63,
+   "evidence": "elif [[ \"$USE_HTTPS\" != \"1\" ]]; then\n  echo \"Plain HTTP is enabled. Restrict port ${PORT} to trusted clients with the server firewall/VPN.\"",
+   "explanation": "The remote server accepts plain HTTP, and the client sends the bearer token and full input volumes in the HTTP request. With BIND_HOST set to a non-loopback address, any on-path observer can read the token and patient data, and reuse the token to run jobs. The script warns the user, but the default is HTTP when USE_HTTPS is not set. This is an explicit opt-in by the operator, so the risk is limited to misconfigured deployments.",
+   "suggestion": "Make HTTPS the default when binding to a non-loopback address. Refuse non-loopback HTTP unless an explicit insecure flag is given. Note the cleartext risk in the README and in the client UI.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Research-only RAIL-M model terms are not surfaced to users in the extension",
+   "file": "MODEL_LICENSE",
+   "line_start": 38,
+   "line_end": 38,
+   "evidence": "(l) “Permitted Purpose” means for academic or research purposes only.",
+   "explanation": "The models are downloaded from third-party release URLs and governed by MODEL_LICENSE (RAIL-M, 'academic or research purposes only', with Attachment A use restrictions). Section 4(a) requires those restrictions to be passed to downstream users. The in-app help and the metadata descriptions do not show the license or the restriction. Distribution is permitted, so this is a disclosure gap rather than a blocking defect. The licenses of the external model hosts (WuLab GitHub release, AndreaMoschetto repository) were not verified.",
+   "suggestion": "Show the research-only notice and link to MODEL_LICENSE in the model description and help text. Confirm the upstream model licenses for CT2PET and Unet2Pix (the latter is deprecated).",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No clinical-use disclaimer in-app; automated tests disabled",
+   "file": "ModalityConverter/ModalityConverterLib/UI/utils.py",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "SlicerModalityConverter is an open-source 3D Slicer extension designed for medical image-to-image (I2I) translation.",
+   "explanation": "HELP_TEXT describes the tool as providing synthetic images, but it does not state that outputs are research-only and not for diagnosis or treatment planning. The README has such a disclaimer, but users of the Slicer GUI may not read it. The test registrations are commented out in ModalityConverter/Testing/Python/CMakeLists.txt, so there is no automated coverage for the logic.",
+   "suggestion": "Add a research-use and not-for-clinical-decision disclaimer to HELP_TEXT and the model descriptions. Enable at least a smoke test (for example, the sample-data run or the worker on a synthetic volume).",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Remote server never removes job directories; disk use grows without bound",
+   "file": "ModalityConverter/ModalityConverterLib/remote_server.py",
+   "line_start": 171,
+   "line_end": 173,
+   "evidence": "directory = tempfile.mkdtemp(prefix=\"modality-converter-\")\n    input_path, output_path = os.path.join(directory, \"input.npy\"), os.path.join(directory, \"output.npy\")",
+   "explanation": "Each inference upload creates a temp directory holding the input (up to 2 GiB) and output, and the JOBS dictionary keeps the directory path. Nothing deletes these directories after a result is fetched or after a timeout, so a server that runs for a long time will fill its disk.",
+   "suggestion": "Add a job-retention policy: delete the job directory and JOBS entry after the result or previews are downloaded, or after a TTL. Do the same for failed jobs.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Remote profile save writes into the extension install directory",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 558,
+   "line_end": 561,
+   "evidence": "profilesPath = os.path.join(os.path.dirname(__file__), \"Resources\", \"RemoteSites\", \"sites.json\")\n        with open(profilesPath, \"w\", encoding=\"utf-8\") as profilesFile:",
+   "explanation": "_saveRemoteSiteProfiles writes Resources/RemoteSites/sites.json inside the extension folder. On installs where that folder is read-only (for example, a system-wide Slicer install), the write raises and the exception propagates from onManageRemoteSites without a user-facing message. The file is also tracked in the repository, so user-saved host data can leak into commits.",
+   "suggestion": "Store profiles in Slicer application settings or in a per-user config directory. Wrap the write and show an error via slicer.util.errorDisplay on failure.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The external model weights (GitHub release assets and the WuLab and AndreaMoschetto hosts) were not downloaded or inspected, and their hashes and licenses were not verified.",
+  "The SyntheticImageQualityAssurance UI module and its MAESlicesCTQAModel were only partly read (lines 170-230 of the main file, and modelLoadUtils); the rest of that module was not reviewed.",
+  "RemoteSitesDialog.py, RemoteConnectionWidget.py, customTransformsUtils.py, the model implementations (FedSynthCBCTPix2Pix, Unet2PixT1T2, CT2PETMori is partly read) and the .ui files were not fully read.",
+  "The remote commit at scm_url main was not resolved, so the reviewed source is taken from the catalog's provided file contents, not a verified revision. CI results and build/load results were not available.",
+  "Binary assets (mp4 videos, large PNGs) were not inspected. The README was not fully read, beyond the disclaimer lines seen through search.",
+  "The Slicer runtime behavior (dependency conflicts, module loading) was not tested; nothing was executed."
+ ],
+ "questions_for_author": []
+}
