@@ -1,0 +1,163 @@
+{
+ "purpose": "A 3D Slicer extension that exports Slicer surface models to OpenUSD for NVIDIA Omniverse, and simulates respiratory and/or cardiac motion from a chest CT (surfaces, 4D-CT and animated USD) using MONAI-Physio pretrained networks. It targets researchers who want physiological motion phantoms and USD assets, and needs a CUDA GPU plus a multi-GB dependency setup.",
+ "summary": "Well-engineered, honest extension: no data leaves the machine, every download is confirmed, sample data is checksummed, the TotalSegmentator license is kept out of logs and command lines, and licensing (Apache-2.0 plus retained Slicer template license) is clear. The blocking problem is environment management: setup installs PyTorch itself with exact pins, a PyTorch index URL and --force-reinstall while PyTorchUtils is not declared in build_dependencies/EXTENSION_DEPENDS, and the torch/antspyx installs can change Slicer-bundled numpy/scipy. Smaller issues: unverified torch-scatter wheel, sys.path mutation at import, partial outputs on cancel, silent AutoRun overwrite. Recommendation: 🔴 Do not merge yet.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "No code sends images or identifiers anywhere: all network use is downloads (PyPI, download.pytorch.org, data.pyg.org, the project's GitHub release, Hugging Face) gated behind explicit confirmations in runtime.py lines 339-365 and MONAIPhysioSimulation.py lines 994-998, sample data is SHA256-checked, and the TotalSegmentator license is passed via an environment variable, never logged or put on a command line (MONAIPhysioSimulation.py lines 1028-1032). No eval/exec/pickle; no text aimed at AI reviewers was found."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "runtime.py installs PyTorch itself with exact pins, a PyTorch wheel index and --force-reinstall (lines 189-215) while PyTorchUtils is not declared (CMakeLists.txt line 12 `set(EXTENSION_DEPENDS \"NA\")`), and the torch install and antspyx requirements can change Slicer-bundled numpy/scipy (lines 203-206, 254, 320-321)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Both CMakeLists.txt files list every Python file the modules import (MONAIPhysioExportUSD/CMakeLists.txt lines 5-16 include all MONAIPhysioLib modules), the sibling-directory lookup in MONAIPhysioSimulation.py lines 26-31 resolves in the installed layout, and `EXTENSION_DEPENDS \"NA\"` matches `build_dependencies: []`; only the un-wired tests/ suite is noted."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is Apache-2.0, NOTICE.txt records the Slicer template adaptation and LICENSES/Slicer.txt retains the Slicer license; the non-commercial terms of the downloaded TotalSegmentator and NV-Segment-CTMR models are stated in the module help text and tooltips (MONAIPhysioSimulation.py lines 189-224, 485-490)."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Heavy imports are inside functions, work runs in a QProcess worker with progress reporting, observers are removed in cleanup (MONAIPhysioExportUSD.py lines 286-289, 326-329) and errors reach the user; remaining issues are cancel() leaving partial outputs (helper.py lines 426-429), a direct `result[\"images\"]` index (MONAIPhysioSimulation.py line 1059) and silent AutoRun overwrite (helper.py lines 291-294)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The module help text and tooltips are unusually detailed about requirements, downloads and GPU/memory needs, sample data is registered in Sample Data, and a tests/ suite plus docs/VALIDATION.md exist; I did not read README.md or the docs, so documentation completeness is unverified."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch is installed by pip/light-the-torch with exact pins and PyTorch index URLs, and PyTorchUtils is not declared",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 212,
+   "line_end": 215,
+   "evidence": "        index = [\"--extra-index-url\", f\"https://download.pytorch.org/whl/{backend}\"]\n        local = [f\"torch=={version}+{backend}\", f\"torchvision=={torchvision}+{backend}\"]\n        for extra in (forced, []):\n            slicer.util.pip_install([*local, *index, *extra])",
+   "explanation": "The extension's setup button installs PyTorch itself: exact pins (`torch==2.14.1+cu132`), a PyTorch wheel index URL, `--force-reinstall`, and light-the-torch when PyTorchUtils happens to be importable. The Extensions Index policy requires PyTorch to be installed only through the Slicer PyTorch extension, with PyTorchUtils declared in `build_dependencies` and `EXTENSION_DEPENDS`; here the catalog entry has `build_dependencies: []` and CMakeLists.txt line 12 says `set(EXTENSION_DEPENDS \"NA\")`, so PyTorchUtils is not guaranteed to be present and the pip fallback is the normal path. A user who clicks setup replaces the torch/torchvision in Slicer's shared Python with a pinned build, which can break other extensions that rely on the installed torch, and the fallback path is exactly the pattern the policy asks reviewers to block.",
+   "suggestion": "Depend on the PyTorch extension (add `PyTorchUtils` to `build_dependencies` and `EXTENSION_DEPENDS`) and install PyTorch only through `PyTorchUtils.PyTorchUtilsLogic().installTorch(...)`; drop the pip/`--extra-index-url`/`--force-reinstall` fallback and the exact `torch==` pins, or make the extension refuse to run without the PyTorch extension.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Torch install's second pass resolves dependencies without constraints, so Slicer-bundled packages can be changed",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 203,
+   "line_end": 206,
+   "evidence": "        for extra in (forced, []):\n            slicer.util._executePythonModule(\n                \"light_the_torch\", [\"install\", *packages, backend_arg, *extra]\n            )",
+   "explanation": "The second pass deliberately drops `--no-deps` and passes no constraints file, so pip resolves torch's own requirements (numpy, sympy, networkx, jinja2, filelock, ...) against Slicer's bundled packages. If any of those requirements is unsatisfied by the bundled version, pip will upgrade or downgrade a package Slicer ships, affecting every extension in that Slicer installation, not just users of this module. The same applies to the pip fallback at lines 214-215.",
+   "suggestion": "Pass the same constraints file used for MONAI-Physio (see `bundled_constraints()`) to the torch install, or keep `--no-deps` for both passes and install only the specific missing dependencies explicitly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "scipy is not constrained, so installing antspyx's requirements can replace Slicer's bundled scipy",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 320,
+   "line_end": 321,
+   "evidence": "    install([*base, ants, \"--no-deps\"])\n    install([*base, *requirements_of(\"antspyx\", unpin=(\"numpy\", \"scipy\"))])",
+   "explanation": "`bundled_constraints()` only constrains numpy, vtk, itk, SimpleITK and torch (line 254), while antspyx's scipy requirement is deliberately reduced to the bare name `scipy`. Slicer bundles scipy, so pip is free to install a different scipy version into Slicer's Python during setup, which can break Slicer modules and other extensions that were built against the bundled scipy. The docstring itself notes antspyx declares `scipy<1.16`, so a downgrade is a realistic outcome.",
+   "suggestion": "Add `scipy` (and any other package Slicer bundles that the dependency tree touches) to the constraint list in `bundled_constraints()` so the installed version is pinned rather than re-resolved.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "torch-scatter wheel is installed from a GitHub release asset without hash verification",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 114,
+   "line_end": 115,
+   "evidence": "    tag = f\"pt{minor.replace('.', '')}{backend}\"\n    return f\"{RELEASE_URL}/torch_scatter-2.1.2+{tag}-cp312-cp312-win_amd64.whl\"",
+   "explanation": "On Windows/CPython 3.12 the setup installs a compiled wheel downloaded from the project's own GitHub release asset, with no hash or signature check (`slicer.util.pip_install([release, ...])` at line 150). A replaced or tampered release asset would execute arbitrary native code inside Slicer's Python. The sample-data downloads in the modules do use SHA256 checksums, so the omission here is inconsistent with the project's own practice.",
+   "suggestion": "Pin the wheel by hash (e.g. `torch_scatter @ https://...whl#sha256=...`) or verify the SHA256 before installing, as is already done for the sample data.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path is modified at module import",
+   "file": "MONAIPhysioSimulation/MONAIPhysioSimulation.py",
+   "line_start": 26,
+   "line_end": 28,
+   "evidence": "_SIBLING = Path(__file__).resolve().parent.parent / \"MONAIPhysioExportUSD\"\nif _SIBLING.is_dir() and str(_SIBLING) not in sys.path:\n    sys.path.append(str(_SIBLING))",
+   "explanation": "Importing the simulation module mutates the global `sys.path` of Slicer's Python at module load time, for every user who has the extension installed and the module discovered. The path is specific rather than generic, so the risk is low, but it is a process-wide side effect performed at import rather than inside the function that needs it.",
+   "suggestion": "Move the sibling-directory lookup into `worker_arguments()` (which already has a `MONAIPhysioLib.__file__` fallback) or use `importlib` with an explicit path instead of appending to `sys.path` at import.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cancelling a run kills the worker and leaves partially written output files in the user's folder",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/helper.py",
+   "line_start": 426,
+   "line_end": 429,
+   "evidence": "    def cancel(self) -> None:\n        \"\"\"Stop the running worker; finished/on_finished still fire.\"\"\"\n        if self.process is not None:\n            self.process.kill()",
+   "explanation": "Cancel (and `cleanup()`, which also calls `kill()`) terminates the worker with SIGKILL. The worker writes the USD file, the 4D-CT frames and the VTP surfaces directly into the user-chosen output folder, so a cancelled run leaves a truncated `.usd`/`.mha`/`.vtp` and a stale `result.json` in that folder. The module then reports 'Run failed or was cancelled', but the partially written files remain and can be mistaken for valid output or be loaded by a later run.",
+   "suggestion": "Have the worker write to a temporary file/folder and rename on success, or delete the partial outputs (and `result.json`) when the process is killed.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Result loading indexes result[\"images\"] directly and reports a spurious error if the key is absent",
+   "file": "MONAIPhysioSimulation/MONAIPhysioSimulation.py",
+   "line_start": 1057,
+   "line_end": 1059,
+   "evidence": "            self.helper.log.appendPlainText(\n                f\"Loaded {surfaces} surfaces\"\n                + (f\" and {len(result['images'])} CT volumes\" if result[\"images\"] else \"\")",
+   "explanation": "`result[\"images\"]` is indexed directly, unlike the guarded `result.get(\"heart_surfaces\")` on the previous lines. If a worker writes a `result.json` without an `images` key (e.g. a run with the 4D-CT disabled, or a future/older worker), the sequences are already loaded but the user gets a 'Could not load results' error dialog and the success message is lost.",
+   "suggestion": "Use `result.get(\"images\") or []` consistently, as done for `heart_surfaces`.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "AutoRun silently overwrites an existing output USD file",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/helper.py",
+   "line_start": 291,
+   "line_end": 294,
+   "evidence": "            arguments = self.logic.worker_arguments(\n                snapshots, output, True, self.colors,\n                self.mesh_type, self.resolution,\n            )",
+   "explanation": "`run()` always passes `overwrite=True`, so the worker replaces the target USD file without any confirmation. With AutoRun enabled (the module's headline feature, re-running on every model/display/transform change), a file the user previously saved at that path is silently rewritten. The behaviour is documented in the docstring, but there is no guard such as a one-time confirmation or a distinct AutoRun output path.",
+   "suggestion": "Ask once before the first overwrite of an existing file (or write to a temporary file and replace atomically), and mention the overwrite in the AutoRun tooltip.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "The tests/ suite is not wired into the CMake test step",
+   "file": "MONAIPhysioExportUSD/CMakeLists.txt",
+   "line_start": 30,
+   "line_end": 32,
+   "evidence": "if(BUILD_TESTING)\n  slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)\nendif()",
+   "explanation": "The repository ships a substantial `tests/` suite (test_export.py, test_runtime.py, test_*_simulation.py, motion_network_stub.py) but the CMake files only register the in-module `ScriptedLoadableModuleTest` classes. The `tests/` files are not installed and not run by the extension build, so regressions in the workers and runtime helpers are not caught by the extension's own test step.",
+   "suggestion": "Add the `tests/` modules to `slicer_add_python_unittest` (or a `ctest` target) so the existing suite runs in the extension build.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry tracks the moving `main` branch, so the reviewed commit is not what the index builds",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The catalog entry as supplied in this review request uses `\"scm_revision\": \"main\"`, a moving branch, while the review was performed against commit 2d7130b7c591adfb490529d74f4b63dc77975dde. Branch references are supported by the index, but the approval covers only the source actually reviewed; later commits on `main` will be built without a new review.",
+   "suggestion": "Consider pinning `scm_revision` to a tag or commit for the catalog entry so the built source matches the reviewed source.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "README.md, docs/VALIDATION.md and docs/SLICER_SUBMISSION.md were not read, so documentation completeness, tutorial/sample-data instructions and any clinical-use disclaimer were not verified.",
+  "MONAIPhysioExportUSD/MONAIPhysioLib/respiratory_simulation_worker.py and combined_simulation_worker.py were not read; only the first ~280 lines of cardiac_simulation_worker.py and the first ~400 lines of export_worker.py were inspected.",
+  "The tests/ suite and tools/slicer_validation.py were only skimmed; I did not verify that the tests pass or that the validation script's expectations match the workers.",
+  "The content of ExtensionsIndex/MONAIPhysio.json inside the extension repository and LICENSES/Slicer.txt were not read.",
+  "monai-physio's own dependency list (and whether it pulls torch or nnunetv2 from PyPI), the licenses of the downloaded network weights, NV-Segment-CTMR weights and TotalSegmentator models could not be checked without network access.",
+  "No network access: I could not confirm that commit 2d7130b7c591adfb490529d74f4b63dc77975dde exists, that the GitHub 'Data' release assets (sample .mrb/.mha, torch-scatter wheels) exist, or that the SHA256 checksums match.",
+  "No CI results or build logs were available, so I could not confirm the extension builds or that both modules load from an installed package."
+ ],
+ "questions_for_author": []
+}

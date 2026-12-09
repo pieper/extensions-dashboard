@@ -1,0 +1,178 @@
+{
+ "purpose": "A 3D Slicer scripted module that runs a user-supplied nnU-Net v2 five-fold ensemble (Dataset001_StrokeT1w, 3d_fullres) on a T1-weighted MRI already registered to MNI152 space and loads the predicted chronic ischemic stroke lesion as a segmentation node. It targets stroke researchers; model weights are not bundled and must be downloaded separately from Hugging Face.",
+ "summary": "Small, readable scripted module with no network access, no telemetry, no pip installs and no shell execution; the only subprocess call uses an argument list. Blocking-quality problems are functional rather than malicious: the hard-coded trainer name (`nnUNetTrainerImprovedLossCheckpoints`) does not match the documented model layout (`nnUNetTrainerBCEDice__nnUNetPlans__3d_fullres`), so the model check can never pass and the module cannot run as documented; inference runs synchronously on the GUI thread with no progress or cancel; the required NNUNet/nnunetv2 dependency is undeclared; and the model-weight license is explicitly left unspecified. Apache-2.0 covers the source code.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Read the whole module (SlicerStrokeSegmentator.py) and searched for network, eval/exec, pickle, shell=True: none present; the only subprocess call passes a list of arguments and writes only to a tempfile.mkdtemp directory that is removed in a finally block. Residual concerns are supply-chain: README instructs users to copy a trainer .py from Hugging Face into Slicer's site-packages, and nnU-Net loads third-party .pth checkpoints via torch.load, neither of which is in the reviewed source."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No packages are installed at import or startup and only stdlib/qt/slicer are imported at module level (lines 1-13), so users who never open the module are unaffected. However README lines 80-99 tell users to copy a custom trainer file into Slicer's shared site-packages nnunetv2 directory, a manual modification of the shared Python environment that can break the NNUNet extension."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "CMakeLists.txt installs the single script via slicerMacroBuildScriptedModule and the icon exists, so the module loads; but `set(EXTENSION_DEPENDS \"NA\")` (CMakeLists.txt:11) and empty build_dependencies do not declare the NNUNet/nnunetv2 dependency the module requires at runtime, and there is no Testing directory or test module. I could not verify that the catalog revision fe24232 exists (no network)."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "LICENSE.txt is the full Apache-2.0 text, which permits distribution of the source, but the copyright line is left as the placeholder `Copyright [yyyy] [name of copyright owner]` and README line 230 explicitly says the license should not be assumed to apply to the pretrained weights, whose terms are nowhere stated even though the extension is useless without them."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The module follows ScriptedLoadableModule structure and cleans up its temp directory, but the hard-coded TRAINER constant (line 21) contradicts the README's model directory name, so modelAvailable() always fails; inference also runs synchronously on the GUI thread with no progress bar or cancel, and the PythonSlicer/nnUNetv2_predict paths are Linux-only."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README is detailed (provenance from ATLAS, research-only disclaimer, screenshot, evaluation metrics) but the setup is a fragile manual sequence (download weights, rename the trainer directory, copy a trainer .py into site-packages), only Linux/Slicer 5.12.4 is reported as tested, there are no automated tests or sample data, and the functionality largely duplicates the existing NNUNet extension."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Hard-coded trainer name does not match the documented model directory, so the model is never found",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 20,
+   "line_end": 21,
+   "evidence": "DATASET = \"Dataset001_StrokeT1w\"\nTRAINER = \"nnUNetTrainerImprovedLossCheckpoints\"",
+   "explanation": "MODEL_SUBDIR is built from TRAINER, so missingModelFiles() looks for Dataset001_StrokeT1w/nnUNetTrainerImprovedLossCheckpoints__nnUNetPlans__3d_fullres. README lines 27 and 114 tell users the trainer is nnUNetTrainerBCEDice and to name the folder nnUNetTrainerBCEDice__nnUNetPlans__3d_fullres. Following the README exactly, modelAvailable() is always False, the user gets 'Model not found or incomplete' and the module can never segment anything; even with a matching folder, `-tr nnUNetTrainerImprovedLossCheckpoints` would fail because no such trainer class is provided.",
+   "suggestion": "Use one trainer name consistently in code, README and the published checkpoint directory (and verify it against the actual checkpoint metadata).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Five-fold CPU inference runs on the GUI thread with no progress or cancel",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 184,
+   "line_end": 192,
+   "evidence": "        self.applyBtn.enabled = False\n        self.statusLabel.setText(\n            \"Running five-fold stroke lesion segmentation...\"\n        )\n\n        slicer.app.processEvents()",
+   "explanation": "onApply calls self.logic.runSegmentation(node) directly, which blocks in subprocess.run for the whole five-fold ensemble on CPU (line 351 forces '-device cpu'). Slicer's UI is frozen for the entire run (likely tens of minutes to hours), the user cannot cancel, and there is no progress reporting, so users may force-quit Slicer and lose scene state.",
+   "suggestion": "Run inference in a worker thread (e.g. a slicer.util.ProgressDialog with a CLI-style worker or a QThread) and offer cancellation; consider exposing GPU device selection.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Required NNUNet/nnunetv2 dependency is not declared",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "The module only works if nnunetv2 (and PyTorch) are present in Slicer's Python, which the README obtains by installing the NNUNet extension (README lines 40-56). With EXTENSION_DEPENDS 'NA' and empty build_dependencies, a user who installs only StrokeSegmentator gets the runtime error 'nnUNetv2_predict was not found in Slicer's Python environment' (module lines 321-326) and the catalog does not pull in the dependency.",
+   "suggestion": "Declare the NNUNet extension in EXTENSION_DEPENDS and build_dependencies (and in the module's parent.dependencies) so the dependency is installed and built in the right order.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "README instructs modifying Slicer's shared site-packages to add a custom trainer",
+   "file": "README.md",
+   "line_start": 86,
+   "line_end": 86,
+   "evidence": "Copy the trainer into the `nnunetv2/training/nnUNetTrainer/` directory of the Python environment used by the Slicer NNUNet extension.",
+   "explanation": "Users are told to hand-copy a Python file into Slicer's shared Python installation (README lines 90-97 give the exact site-packages path). This modifies the environment used by every module and by the NNUNet extension, is lost on Slicer upgrade, and can break other extensions; it is also code that reviewers of this repository cannot inspect.",
+   "suggestion": "Ship the trainer inside the extension and register it on sys.path at run time, or contribute it upstream, instead of asking users to patch site-packages.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Functionality depends on code and checkpoints downloaded from a third-party host that are not in the reviewed source",
+   "file": "README.md",
+   "line_start": 84,
+   "line_end": 84,
+   "evidence": "[custom_trainer/nnUNetTrainerBCEDice.py](https://huggingface.co/parvezamu/stroke-lesion-segmentation/blob/main/custom_trainer/nnUNetTrainerBCEDice.py)",
+   "explanation": "The custom trainer and the five .pth checkpoints come from a Hugging Face repository (README lines 58-84) and are loaded by nnU-Net, which deserializes checkpoints with torch.load. Nothing here is concealed and the user chooses the source, but the code that actually executes during inference is outside this repository and cannot be reviewed, and a tampered checkpoint or trainer file would run with the user's privileges.",
+   "suggestion": "Publish the trainer source in the extension repository (or pin and document a checksum for the weights) so the executed code is reviewable.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "License for the required model weights is not stated",
+   "file": "README.md",
+   "line_start": 230,
+   "line_end": 230,
+   "evidence": "The separate SlicerStrokeSegmentator extension source code is released under the Apache License, Version 2.0, as specified in its source repository. That license should not automatically be assumed to apply to the pretrained model weights.",
+   "explanation": "The extension cannot do anything without the five checkpoints, yet no license or terms of use are given for them (the Hugging Face model card is not described here). Users and downstream packagers therefore have no stated permission to use or redistribute the weights, and the README explicitly disclaims the Apache-2.0 terms for them.",
+   "suggestion": "State the license/terms of the published weights explicitly (in the README and on the model card), or clarify that they are research-use-only with the exact conditions.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Apache-2.0 file has no copyright holder",
+   "file": "LICENSE.txt",
+   "line_start": 190,
+   "line_end": 190,
+   "evidence": "   Copyright [yyyy] [name of copyright owner]",
+   "explanation": "The license text is the unmodified Apache-2.0 template with the appendix placeholder left in place, so the file does not identify the copyright owner or the year; attribution required by Apache-2.0 section 4 is therefore not established by the repository itself.",
+   "suggestion": "Add a NOTICE/copyright line naming the author and year (e.g. in LICENSE.txt or a NOTICE file).",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "ATLAS test data redistributed via a Google Drive link with unclear terms",
+   "file": "README.md",
+   "line_start": 173,
+   "line_end": 173,
+   "evidence": "The testing collection contains T1-weighted MRI images and corresponding reference lesion masks. Users should verify image geometry, preprocessing, case correspondence, and applicable dataset access and redistribution conditions before use.",
+   "explanation": "README lines 160-173 point to a Google Drive folder containing 629 ATLAS cases. ATLAS is distributed under its own data-use terms; the README itself tells users to verify redistribution conditions, which suggests the author is not certain the collection may be redistributed. This is not bundled with the extension, so it does not block the extension itself, but it should be clarified.",
+   "suggestion": "State the ATLAS data-use terms and confirm redistribution is permitted, or link only to the official ATLAS portal.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Linux-only hard-coded paths for the Python interpreter and nnUNetv2_predict",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 308,
+   "line_end": 319,
+   "evidence": "            pythonPath = os.path.join(\n                slicerBinDir,\n                \"PythonSlicer\"\n            )\n\n            predictScript = os.path.join(\n                os.path.dirname(slicerBinDir),\n                \"lib\",\n                \"Python\",\n                \"bin\",\n                \"nnUNetv2_predict\"\n            )",
+   "explanation": "The interpreter is assumed to be <bin>/PythonSlicer (no .exe on Windows) and the console script is assumed to be <root>/lib/Python/bin/nnUNetv2_predict, which does not match Windows (lib/Python/Scripts/*.exe) or macOS layouts. On those platforms the module always reports that nnUNetv2_predict is missing, even when nnunetv2 is installed; README line 48 confirms only Linux was verified.",
+   "suggestion": "Use slicer.util.pythonExecutable / sys.executable and locate the console script via importlib.metadata or the Python bin/Scripts directory of the running interpreter.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module state kept in QSettings instead of a parameter node; no automated tests",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 118,
+   "line_end": 121,
+   "evidence": "        saved = slicer.app.settings().value(\n            \"SlicerStrokeSegmentator/modelDir\",\n            \"\"\n        )",
+   "explanation": "The only state (model directory) is stored in application settings rather than a vtkMRMLScriptedModuleNode, so it is not saved with the scene and cannot be scripted or reproduced; the module also ships no SlicerStrokeSegmentatorTest class, so nothing verifies the model-layout logic that is currently broken.",
+   "suggestion": "Add a parameter node for the model directory and a basic test that exercises missingModelFiles()/modelFolder() with a synthetic directory tree.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Model acquisition instructions are inconsistent and the setup is fragile",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 50,
+   "line_end": 54,
+   "evidence": "        self.parent.helpText = (\n            \"Automated chronic ischemic stroke lesion segmentation \"\n            \"on T1-weighted MRI registered to MNI152 1 mm space. \"\n            \"Model weights are distributed separately to authorised users.\"\n        )",
+   "explanation": "The module help text (and the catalog description 'Model weights are available upon request') says weights go only to authorised users, while README lines 191-195 say they are publicly available on Hugging Face. Users cannot tell how to obtain the weights, and even with them the documented setup requires renaming the trainer directory and copying a file into site-packages before anything works.",
+   "suggestion": "Make the help text, catalog description and README agree on how weights are obtained, and reduce the manual setup steps.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not verify that the catalog revision fe24232e16a0c2ae729ac9420e45655331d93a07 exists or that scm_url is reachable (no network access).",
+  "Could not inspect the Hugging Face model repository, the custom trainer nnUNetTrainerBCEDice.py, the checkpoint metadata, or the weights' license.",
+  "Could not inspect the ATLAS Google Drive collection or ATLAS data-use terms.",
+  "Could not run the extension, build it, or execute any Slicer/nnU-Net inference to confirm the trainer-name mismatch empirically.",
+  "Could not verify the binary icon and screenshot contents (only file sizes were listed)."
+ ],
+ "questions_for_author": [
+  "Which trainer name is correct for the published checkpoints: nnUNetTrainerImprovedLossCheckpoints (code) or nnUNetTrainerBCEDice (README)?",
+  "What license or terms of use apply to the published model weights, and may they be redistributed?",
+  "Why is the NNUNet extension not declared in EXTENSION_DEPENDS/build_dependencies when nnunetv2 is required at run time?",
+  "Can the custom trainer be shipped inside the extension instead of being copied into Slicer's site-packages by the user?"
+ ]
+}

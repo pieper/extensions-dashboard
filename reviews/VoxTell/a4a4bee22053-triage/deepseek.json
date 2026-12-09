@@ -1,0 +1,153 @@
+{
+ "purpose": "VoxTell is a 3D Slicer scripted module that runs the DKFZ VoxTell free-text-promptable 3D segmentation model on a selected CT/MRI/PET volume, creating one segment per text prompt (e.g. \"liver\", \"right kidney\"). It targets research users who want prompt-based segmentation inside Slicer, with GPU inference recommended.",
+ "summary": "Well-structured ScriptedLoadableModule with a clear README/tutorial, MIT license, matching CMake/EXTENSION_DEPENDS, and no data exfiltration or obfuscation. The blocking problem is environment: after installing torch via PyTorchUtils, the module runs `slicer.util.pip_install(\"voxtell\")`, which by the author's own comment pulls nnunetv2 — the exact package the index policy names as installing torch from PyPI — plus unpinned deps that can upgrade/downgrade Slicer-bundled numpy/scipy/SimpleITK/requests in the shared environment. Secondary issues: inference runs synchronously on the GUI thread with no cancel, and an existing output segmentation loses its closed-surface representation if a run fails. Model-weight license terms are not stated.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No telemetry, credential access, eval/exec, pickle or torch.load of untrusted files; the only network activity is a user-initiated `snapshot_download(repo_id=\"mrokuss/VoxTell\")` (VoxTell.py:878-884) and pip installs. Residual risk is supply-chain: unpinned PyPI packages installed into Slicer's shared Python (VoxTell.py:847, 854, 876)."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "VoxTell.py:842-847 installs torch via PyTorchUtils (good) but then runs `slicer.util.pip_install(\"voxtell\")`, which the author's own comment says \"will also install nnunetv2 and other dependencies\" — nnunetv2 is the package the index policy explicitly names as pulling torch from PyPI. The installs are also unpinned, so pip may upgrade/downgrade Slicer-bundled numpy/scipy/SimpleITK/requests for all users of that Slicer install."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt:13 `set(EXTENSION_DEPENDS \"PyTorch\")` matches the catalog `build_dependencies`; VoxTell/CMakeLists.txt:5-12 installs VoxTell.py plus both resources, and VoxTell/Resources/Icons/VoxTell.png and UI/VoxTell.ui exist. Only small icon/screenshot binaries are committed; model weights are downloaded on demand."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE.txt is MIT and README.md:58 states it, which permits distribution of the extension code. However README.md:51-54 documents only that weights come from `mrokuss/VoxTell` and states no license or usage terms for the model weights or for the `voxtell`/`nnunetv2` packages; I could not verify the Hugging Face repo terms."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure follows Slicer conventions (parameter node, observers removed in cleanup, temp dirs, errors shown to user), but `runSegmentation` is called directly from the GUI slot (VoxTell.py:444-453) so the UI blocks for the whole inference with no progress dialog or cancel, and an existing output segmentation loses its closed-surface representation if a run raises (VoxTell.py:1013-1016 vs 1064-1065)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md:15-32 gives install steps and a CTACardio tutorial, README.md:34-49 cites the VoxTell paper, and VoxTell.py:1081-1164 provides tests (the inference test self-skips when deps/model are absent). Model provenance (MIC-DKFZ VoxTell, DKFZ authors) and a research-use framing are stated."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "`pip_install(\"voxtell\")` pulls nnunetv2, which installs torch from PyPI outside PyTorchUtils",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 844,
+   "line_end": 847,
+   "evidence": "        # Install voxtell (this will also install nnunetv2 and other dependencies)\n        if importlib.util.find_spec(\"voxtell\") is None:\n            logging.info(\"Installing voxtell...\")\n            slicer.util.pip_install(\"voxtell\")",
+   "explanation": "The module correctly installs torch through PyTorchUtils first (VoxTell.py:788-836), but then pip-installs `voxtell` with no version constraint. The author's own comment states this also installs nnunetv2, and nnunetv2 is imported at VoxTell.py:557 and 902 while never being installed explicitly anywhere in the code — so it can only arrive through voxtell's dependency chain. nnunetv2 declares torch as a dependency, so pip resolves torch from PyPI: if the PyTorchUtils-installed torch does not satisfy nnunetv2's constraint, pip replaces the CUDA-enabled build with a PyPI wheel, silently disabling GPU inference for this module and for every other extension that relies on PyTorchUtils' torch. This is the exact pattern the index policy lists as requiring changes (\"packages that pull torch from PyPI as a dependency (for example nnunetv2; use the NNUNet extension's install logic instead)\").",
+   "suggestion": "Do not let pip resolve torch. Install voxtell with `--no-deps` and install its non-torch dependencies explicitly with constraints, or install nnunetv2/voxtell via the NNUNet extension's install logic, and verify afterwards that the PyTorchUtils torch is still the one importable.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip installs can upgrade/downgrade packages Slicer bundles",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 852,
+   "line_end": 854,
+   "evidence": "        if importlib.util.find_spec(\"huggingface_hub\") is None:\n            logging.info(\"Installing huggingface_hub...\")\n            slicer.util.pip_install(\"huggingface_hub\")",
+   "explanation": "`pip_install(\"voxtell\")` (line 847) and `pip_install(\"huggingface_hub\")` (lines 854 and 876) are unversioned and run in Slicer's shared Python. voxtell's chain (nnunetv2 and friends) declares numpy, scipy, SimpleITK, requests, Pillow and similar packages that Slicer bundles; pip may upgrade or downgrade them, which affects users who never open this module and can break other extensions or Slicer itself. Unpinned installs also mean a future voxtell release can change behavior without any change in this repository.",
+   "suggestion": "Pin the versions you tested (or use a constraints file) and avoid reinstalling packages Slicer already provides; at minimum check the resolved versions and warn the user before changing Slicer-bundled packages.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "PyTorchUtils install is called with askConfirmation=False and a torch version exclusion",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 819,
+   "line_end": 822,
+   "evidence": "            if \"askConfirmation\" in installParameters:\n                installKwargs[\"askConfirmation\"] = False\n            if \"torchVersionRequirement\" in installParameters:\n                installKwargs[\"torchVersionRequirement\"] = self.TORCH_VERSION_REQUIREMENT",
+   "explanation": "The code suppresses PyTorchUtils' own confirmation dialog and forces `torch!=2.9.*` (VoxTell.py:486), so a user who already has torch 2.9 gets a different torch build installed into the shared environment. The user did click \"Install dependencies and model\", so consent exists, but the button text does not say that PyTorch will be replaced, and the exclusion is a workaround rather than a tested pin.",
+   "suggestion": "Keep the confirmation (or state in the button/tooltip that PyTorch may be reinstalled) and document why 2.9.x is excluded; prefer an explicit tested version range over a bare exclusion.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Inference runs synchronously on the GUI thread with no progress dialog or cancel",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 444,
+   "line_end": 453,
+   "evidence": "        qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)\n        try:\n            segmentationNode = self.logic.runSegmentation(\n                inputVolume,\n                prompts,",
+   "explanation": "`onApplyButton` calls the whole pipeline (model load, preprocessing, sliding-window inference, per-segment import) directly in the Qt slot. On CPU this can take many minutes; the only UI refresh is `qt.QCoreApplication.processEvents(qt.QEventLoop.ExcludeUserInputEvents)` inside `appendStatusMessage` (VoxTell.py:235), which keeps the window painting but gives the user no cancel button and no progress bar, and re-enters the event loop from inside a slot. Slicer convention is to run long work off the GUI thread or in a `slicer.cli.run`-style progress dialog.",
+   "suggestion": "Move the pipeline into a worker thread (e.g. `qt.QThread`/`slicer.util.createProgressDialog` with a cancel flag) and report progress through signals rather than `processEvents`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "A failed run leaves an existing output segmentation without its closed-surface representation",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 1013,
+   "line_end": 1016,
+   "evidence": "            if segmentation.ContainsRepresentation(closedSurfaceRepresentationName):\n                recreateClosedSurface = True\n                removeClosedSurfaceStartTime = time.perf_counter()\n                segmentation.RemoveRepresentation(closedSurfaceRepresentationName)",
+   "explanation": "When the user selects an existing segmentation, its closed-surface representation is removed to speed up segment insertion, but it is only recreated at VoxTell.py:1064-1065, after the `with tempfile.TemporaryDirectory()` block. Any exception in the segment loop (e.g. `Failed to load generated label volume` at line 1037, or a terminology error) propagates out and the restore never runs, so the user's pre-existing segmentation is left without its surface representation and with partially added segments. The user's own data is modified in a way that is not rolled back.",
+   "suggestion": "Wrap the segment-creation loop in try/finally and recreate the closed-surface representation in the finally block (or work on a temporary segmentation and merge on success).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output segmentation geometry is overwritten without checking it matches the input volume",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 1008,
+   "line_end": 1008,
+   "evidence": "            segmentationNode.SetReferenceImageGeometryParameterFromVolumeNode(inputVolumeNode)",
+   "explanation": "If the user picks an existing segmentation that was built on a different volume, this silently replaces its reference geometry with the current input volume's geometry, so pre-existing segments are re-interpreted in the new frame and results can be misaligned. There is no check or warning that the selected output segmentation belongs to the selected input volume.",
+   "suggestion": "Compare the segmentation's reference geometry with the input volume and warn or refuse when they differ, or create a new segmentation node in that case.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "`import torch` on module open to read GPU memory",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 324,
+   "line_end": 327,
+   "evidence": "            try:\n                import torch\n                if torch.cuda.is_available():\n                    totalMemoryBytes = torch.cuda.get_device_properties(0).total_memory",
+   "explanation": "`updateDeviceMemoryWarning` is called from `setup()` (line 104) and on every device change, importing torch (and initializing CUDA) just to read the VRAM size. This adds seconds to the first module open even for users who never run a segmentation, and the broad `except Exception: warningText = \"\"` hides any failure.",
+   "suggestion": "Defer the torch import until the user actually runs a segmentation, or query VRAM lazily when the Advanced section is expanded.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Model-weight and dependency license terms are not stated",
+   "file": "README.md",
+   "line_start": 51,
+   "line_end": 54,
+   "evidence": "- The extension does **not** send data to any external services.\n- Model files are downloaded from the official VoxTell Hugging Face repository (`mrokuss/VoxTell`).",
+   "explanation": "The extension code is MIT (LICENSE.txt), which permits distribution, but the README documents no license or usage restrictions for the downloaded `voxtell_v1.1` weights or for the `voxtell`/`nnunetv2` packages it installs. Users cannot tell from the repository whether the weights are usable commercially or only for research. I could not verify the Hugging Face repository's license terms from this environment.",
+   "suggestion": "State the license of the VoxTell model weights (and of the voxtell package) in the README, and flag any non-commercial or research-only restriction.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Inference test self-skips, so CI exercises almost nothing",
+   "file": "VoxTell/VoxTell.py",
+   "line_start": 1130,
+   "line_end": 1137,
+   "evidence": "        if not logic.areDependenciesInstalled():\n            self.delayDisplay(\"Skipping segmentation test: dependencies are not installed.\")\n            return",
+   "explanation": "In a clean CI build the dependencies and model are absent, so `test_VoxTellSegmentationIfReady` returns immediately and only the instantiation/helper tests run. The pipeline itself (preprocessing, crop insertion, segment import) is never covered by automated tests.",
+   "suggestion": "Add unit tests for the pure-Python helpers (torch version parsing, terminology lookup, cache keys) that run without torch or the model.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact `scm_revision` was not resolved: the catalog entry uses `scm_revision: \"main\"` (a moving branch), so the reviewed source is the snapshot provided, not a pinned commit.",
+  "voxtell's and nnunetv2's declared dependency lists (including whether they pin or require torch, numpy, scipy, SimpleITK, requests) could not be inspected — no network access to PyPI.",
+  "The license and usage terms of the Hugging Face model repository `mrokuss/VoxTell` could not be verified.",
+  "The `voxtell` package source (whether it phones home, downloads additional payloads, or uses unsafe deserialization internally) was not inspected.",
+  "No build or runtime execution was performed; CMake/CTest behavior and the actual GPU/CPU inference path were not exercised."
+ ],
+ "questions_for_author": [
+  "Does `voxtell` declare `torch` (directly or via nnunetv2) as a pip dependency, and what happens to the PyTorchUtils-installed CUDA torch when `pip_install(\"voxtell\")` runs on a machine that already has it?",
+  "Would you be willing to install voxtell with `--no-deps` plus an explicit, pinned dependency list (or via the NNUNet extension's install logic) so torch and Slicer-bundled packages are never touched by pip?",
+  "What license do the `voxtell_v1.1` model weights carry, and may they be redistributed/used commercially?"
+ ]
+}

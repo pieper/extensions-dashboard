@@ -1,0 +1,166 @@
+{
+ "purpose": "TissueSegmentation (module Tis_Seg) segments thigh and abdomen tissues (fat/water MRI) into label maps and color segmentations inside 3D Slicer, for researchers doing body-composition analysis. The numerical work is delegated to a third-party PyPI package, TisSegLibrary, which the module installs at runtime.",
+ "summary": "The extension is a thin Slicer GUI around the PyPI package TisSegLibrary. No data leaves the machine and no obfuscation was found, but the module silently pip-installs scikit-image, scikit-learn and TisSegLibrary every time it is opened, without asking the user, and the actual algorithm is unvetted third-party code fetched at runtime. The heavy segmentation runs on the GUI thread with no progress reporting and no exception handling, so a failure leaves the Apply button stuck at \"Working…\". Packaging is mostly fine (Apache-2.0 LICENSE, CMake installs the one imported script), but stale Python 3.6 __pycache__ binaries are committed and the test is a no-op. Needs fixes before offering to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Reviewed Tis_Seg/Tis_Seg.py in full and searched the repository for network, subprocess, eval/exec, pickle and torch usage: none found, and no image or identifier is transmitted. The concern is that the core algorithm is downloaded and executed from PyPI at runtime (slicer.util.pip_install('TisSegLibrary')) with no consent and no verified publisher."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Tis_Seg/Tis_Seg.py:426-438 installs scikit-image, scikit-learn and TisSegLibrary via slicer.util.pip_install from enter() (line 143), i.e. every time the module is opened, without user confirmation. Those packages can pull/upgrade numpy and scipy that Slicer bundles, affecting users who never open the module."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs Tis_Seg.py plus the icon and .ui file, which covers everything the module imports locally; EXTENSION_DEPENDS \"NA\" matches build_dependencies []. However Tis_Seg/__pycache__/ contains three committed Python 3.6 .pyc binaries, two of which (funciones, TisSegLibrary) have no corresponding source in the repository."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "An Apache-2.0 LICENSE file is present, permitting distribution of the extension itself, but the copyright placeholder is unfilled (LICENSE:189 'Copyright [yyyy] [name of copyright owner]'). The license of the runtime-downloaded TisSegLibrary package, which contains the actual algorithm, could not be verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read Tis_Seg.py and Tis_Seg.ui: the module follows ScriptedLoadableModule structure and uses a parameter node, but segmentation runs synchronously on the GUI thread with no progress and no try/except (lines 370-404), so an exception leaves the Apply button disabled with text 'Working...'. Several smaller bugs exist (wrong '_r' suffix for the left thigh at line 558, mutation of the user's ROI segmentation geometry at line 478)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md gives step-by-step usage with screenshots, but there is no sample data, the registered test only calls delayDisplay (lines 673-686), the help text still points to the placeholder 'https://github.com/organization/projectname#Tis_Seg' (line 25), and there is no clinical-use disclaimer or validation/provenance information for the algorithm."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Packages pip-installed into Slicer's Python on every module entry, without asking the user",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 426,
+   "line_end": 438,
+   "evidence": "  def installRequiredPythonPackages(self):\n    try: \n      import skimage as sk\n    except: \n      slicer.util.pip_install('scikit-image')",
+   "explanation": "enter() (line 143) calls installRequiredPythonPackages() every time the user opens the module, so scikit-image, scikit-learn and TisSegLibrary are installed into Slicer's shared Python environment with no confirmation dialog. scikit-image/scikit-learn declare numpy/scipy requirements, so pip can upgrade or downgrade the numpy/scipy that Slicer bundles, breaking Slicer or other extensions for that user. The bare `except:` also swallows genuine import errors (e.g. a broken install) and re-runs pip on every entry.",
+   "suggestion": "Ask the user before installing (slicer.util.pip_install with an explicit confirmation dialog, as other extensions do), install only what is missing, catch ImportError instead of bare except, and pin nothing that Slicer bundles.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Core algorithm is unvetted third-party code downloaded from PyPI at runtime",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 435,
+   "line_end": 438,
+   "evidence": "    try: \n      from tisseglibrary import tisseglibrary\n    except: \n      slicer.util.pip_install('TisSegLibrary')",
+   "explanation": "All segmentation logic (ThighSegmentation, AbdomenSegmentation, ColorSegmentation) lives in the PyPI package 'TisSegLibrary', which is fetched and executed with the user's privileges the first time the module is opened. Nothing in the repository pins a version, hash or source URL, so the code that actually runs is whatever PyPI serves at that moment; the package's publisher identity, license and contents could not be verified from this repository. A compromised or typosquatted package would run arbitrary code inside Slicer on every user's machine.",
+   "suggestion": "Vendor the algorithm in the extension repository (or pin an exact version with a hash and document the source repository), and state the package's license and provenance in the README.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Long segmentation runs on the GUI thread with no progress and no error handling",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 374,
+   "line_end": 387,
+   "evidence": "    self.ui.applyButton.text = 'Working...'\n    self.ui.applyButton.setEnabled(False)\n    slicer.app.processEvents()\n\n    logic = Tis_SegLogic()",
+   "explanation": "onApplyButton/onApplyButtonAbdo call logic.process/processAbdo synchronously; the only concession to responsiveness is a single processEvents(). Slicer freezes for the whole run with no progress bar or cancel. If tisseglibrary raises (bad input, missing package, ROI without visible segments), the exception propagates out of the slot and the lines that restore the button never run, leaving the Apply button permanently disabled and labelled 'Working...' until the module is reloaded.",
+   "suggestion": "Wrap the call in try/except/finally that restores the button state and reports the error with slicer.util.errorDisplay, and run the computation in a CLI or worker thread with progress reporting.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Left thigh color segmentation uses the right-side suffix",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 558,
+   "line_end": 558,
+   "evidence": "              tisseglibrary.ColorSegmentation(outputVolume_l, '_r', Segmentation_l)",
+   "explanation": "In the branch where the left thigh is incomplete and processing is forced, the left output volume is color-segmented with the '_r' suffix, unlike the other branches which use '_l' for the left side (lines 545, 569). The resulting segment names/colors for the left thigh will be wrong in that case.",
+   "suggestion": "Pass '_l' for the left thigh.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Abdomen processing rewrites the geometry of the user's input ROI segmentation node",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 476,
+   "line_end": 481,
+   "evidence": "        referenceVolumeNode = inputVolumeF_Abdo\n        labelmapVolumeNode = slicer.mrmlScene.AddNewNodeByClass(\"vtkMRMLLabelMapVolumeNode\")\n        inputVolumeROI.SetReferenceImageGeometryParameterFromVolumeNode(referenceVolumeNode)",
+   "explanation": "The user's own ROI segmentation node is modified in place to take the fat volume's geometry before export. If the user drew the ROI on a different master volume, their segmentation node is silently re-referenced, which can change how it is displayed and saved. There is also no check that the ROI segmentation has any visible segment, so an empty ROI yields an empty label map with no message to the user.",
+   "suggestion": "Export to a temporary segmentation node (or check geometry first and warn) instead of mutating the input node, and report when the ROI contains no visible segments.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Whole volume pulled from Slicer on every GUI change",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 285,
+   "line_end": 290,
+   "evidence": "    if self.ui.inputSelectorFat.currentNodeID==\"\" or self.ui.inputSelectorWater.currentNodeID==\"\" :\n     \n      return\n    \n    else:\n      self.changeRangeWidgetMaximum(self.ui.inputSelectorFat.currentNodeID, self.ui.RangeWidget)",
+   "explanation": "updateParameterNodeFromGUI is connected to every slider/selector change and calls changeRangeWidgetMaximum, which does sitkUtils.PullVolumeFromSlicer on the full fat volume just to read its size. On large MR volumes this makes the sliders sluggish. Setting RangeWidget.maximum inside this handler can also re-emit maximumValueChanged and re-enter the handler.",
+   "suggestion": "Read the size from the MRML node (GetImageData().GetDimensions()) and only update the range when the input node actually changes.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Stale Python 3.6 __pycache__ binaries committed, including for sources that no longer exist",
+   "file": "Tis_Seg/__pycache__/TisSegLibrary.cpython-36.pyc",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "Tis_Seg/__pycache__/ contains TisSegLibrary.cpython-36.pyc, Tis_Seg.cpython-36.pyc and funciones.cpython-36.pyc. Two of these correspond to modules (funciones.py, TisSegLibrary.py) that are not in the repository, so the committed bytecode is orphaned build residue. They are not installed by CMake, so they do not break loading, but they bloat the repository and can confuse users or scanners about what code actually runs.",
+   "suggestion": "Remove Tis_Seg/__pycache__ from the repository and add it to .gitignore.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Registered test does nothing and help text points to a placeholder URL",
+   "file": "Tis_Seg/Tis_Seg.py",
+   "line_start": 673,
+   "line_end": 686,
+   "evidence": "    self.delayDisplay(\"Starting the test\", 10000)\n    self.delayDisplay('Test passed', 10000)",
+   "explanation": "Tis_Seg/CMakeLists.txt registers this unittest via slicer_add_python_unittest, but the test only shows two message boxes, so CI gives no signal about whether the module or the downloaded library still works. Separately, helpText (line 25) links to 'https://github.com/organization/projectname#Tis_Seg', which is a template placeholder, so users get no documentation from the module panel.",
+   "suggestion": "Add at least a smoke test that runs the logic on a small synthetic volume, and point helpText at the real README.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No clinical-use disclaimer or algorithm validation/provenance information",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 25,
+   "evidence": "TissueSegmentation is a 3D Slicer extension designed to provide access to tools for segmenting different tissues of the thigh and abdomen",
+   "explanation": "The README describes usage but gives no statement that the output is for research use and not for clinical decisions, and no reference to validation of the segmentation accuracy or to the data the algorithm was developed on. Users applying this to patient MRIs have no basis to judge its reliability.",
+   "suggestion": "Add a research-use-only disclaimer and a short validation/provenance section (training data, reported accuracy, publication).",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "README references an image that is not in the repository listing",
+   "file": "README.md",
+   "line_start": 25,
+   "line_end": 25,
+   "evidence": "![alt text](https://github.com/MarinaSandonis/SlicerTissueSegmentation/blob/main/images/SlicerCapture.gif?raw=true)",
+   "explanation": "The file listing of images/ contains Outputs.png, SegmentEditor.png, abdomen_segmenattion.png, inputs.png, module.png and thigh_segmenattion.png, but no SlicerCapture.gif, so this README image link is likely broken. Low impact, documentation only.",
+   "suggestion": "Commit the GIF or remove the reference.",
+   "confidence": "low"
+  }
+ ],
+ "not_checked": [
+  "Contents, license, version history and dependency tree of the PyPI package TisSegLibrary (the actual algorithm) — no network access; could not confirm it does not pull torch or pin numpy/scipy.",
+  "Whether the PyPI name 'TisSegLibrary' is controlled by the extension authors (typosquat/supply-chain check).",
+  "The committed .pyc files could not be read (binary), so their contents were not compared with the Python sources.",
+  "images/SlicerCapture.gif (6 MB) was not readable and does not appear in the directory listing.",
+  "No build or runtime test was performed; the module was not loaded in Slicer, so the UI wiring and the sitkUtils calls were assessed by reading only.",
+  "The catalog entry's scm_revision is the branch 'main', not the commit 2da4acb; the reviewed source is the snapshot provided, and later commits on main are not covered."
+ ],
+ "questions_for_author": [
+  "What is the source repository, license and version of the TisSegLibrary PyPI package, and can the algorithm be vendored into this extension instead of being pip-installed at runtime?",
+  "Can the package installation be moved behind an explicit user confirmation dialog, and limited to packages that do not upgrade numpy/scipy bundled with Slicer?",
+  "Is the segmentation output intended for research use only, and where is its validation documented?"
+ ]
+}

@@ -1,0 +1,229 @@
+{
+ "purpose": "SlicerPRISMRendering exposes the PRISM framework for customizable GPU volume rendering: it lets a Slicer user pick from several advanced volume-rendering effects (Outline, Sphere Carving, Echo Volume, ChromaDepth, Opacity Peeling, Plane Intersecting) or write their own fragment-shader replacements, with parameter widgets and sample data. It targets researchers and developers exploring non-standard volume rendering, not routine clinical use.",
+ "summary": "No malicious behavior found: no pip installs, no torch, no telemetry, no data upload; sample data is downloaded only on user click from a GitHub Pages host with SHA256 checksums, and the only subprocess use passes an argument list (no shell). Two real problems: (1) the module deletes any scene node literally named \"Volume\" when the user toggles volume rendering or loads sample data, which can remove a user's own volume node; (2) PRISMRendering/CMakeLists.txt does not install PRISMRenderingShaders/EchoVolumeShader.py, so the documented Echo Volume shader is missing from the packaged extension. Also deprecated `imp`/`distutils` imports, a committed build/ directory, and several ordinary bugs. BSD-3 license permits distribution.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Searched for pip/network/exec/pickle/subprocess usage: no package installation, no telemetry, no upload of images; sample data downloads are user-initiated with SHA256 checksums (PRISMRendering.py:72-155) and openFile uses subprocess.call with an argument list (PRISMRenderingLogic.py:179-185). However the module removes scene nodes by the generic name 'Volume' (PRISMRendering.py:466-467, 478, 609-610), which can delete a user's own volume node."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No packages installed and no sys.path/env changes at runtime (only docs/source/conf.py:5 touches sys.path, for docs builds). But PRISMRenderingLogic.__init__ hides every volume rendering display node in the scene (PRISMRenderingLogic.py:40-43) and EchoVolumeShader flips a global view-node setting (EchoVolumeShader.py:146, 202), affecting state the user did not ask the module to change."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "Catalog entry is well-formed (scm_url, branch revision 'master', build_dependencies [] matching EXTENSION_DEPENDS \"NA\" in CMakeLists.txt:13). But MODULE_PYTHON_SCRIPTS (PRISMRendering/CMakeLists.txt:5-28) omits PRISMRenderingShaders/EchoVolumeShader.py and Resources/shaderTags.json, so the installed extension lacks the Echo Volume shader that the docs advertise; a build/ directory with CMakeCache.txt is also committed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is BSD 3-Clause permitting redistribution and modification; README.md:13 states 'License: BSD'. Copyright line says 'PerkLab' (Slicer template default) rather than the listed authors, and the license of the downloaded sample volumes is not stated, but nothing prohibits distribution."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "ScriptedLoadableModule structure and parameter-node usage are conventional, but there are real defects: top-level `import imp` and `from distutils.util import strtobool` (PRISMRendering.py:9,15; PRISMRenderingLogic.py:6,12) fail on Python 3.12+, deleteNodes() references self.shaderPropertyNode and calls CustomShader.clear() on the class (PRISMRenderingLogic.py:64-72), a mis-indented elif breaks node-combobox restore (PRISMRendering.py:1121-1122), and FloatParam.setValue drops out-of-range values (FloatParam.py:37-45)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Purpose is clear and documented (README.md, docs/source/tutorials.md, per-shader tooltips and descriptions) with five registered sample datasets; but there are no active automated tests (PRISMRendering/Testing/Python/CMakeLists.txt:2 is commented out) and no clinical-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Module deletes any scene node named 'Volume', including the user's own volume",
+   "file": "PRISMRendering/PRISMRendering.py",
+   "line_start": 466,
+   "line_end": 467,
+   "evidence": "        if slicer.mrmlScene.GetFirstNodeByName('Volume'):\n            slicer.mrmlScene.RemoveNode(slicer.mrmlScene.GetFirstNodeByName('Volume'))",
+   "explanation": "The same name-based removal is repeated at lines 478 and 609-610 (onSampleDataButtonClicked and onVolumeRenderingCheckBoxToggled). 'Volume' is a very common default node name in Slicer (e.g. a file loaded as Volume.nrrd, or a node created by another module). Toggling the volume-rendering checkbox or pressing the sample-data button therefore removes the first node with that name from the scene without confirmation, discarding any unsaved in-scene work that referenced it. The intent is only to remove the module's own test volume created in createTestVolume (line 442, nodeName = \"Volume\").",
+   "suggestion": "Keep a reference/ID to the test volume node the module creates and remove exactly that node (or give it a unique name such as 'PRISMTestVolume'), never a node looked up by a generic name.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Scene-close handler removes the first scalar volume node and uses undefined attributes",
+   "file": "PRISMRendering/PRISMRenderingLogic/PRISMRenderingLogic.py",
+   "line_start": 64,
+   "line_end": 72,
+   "evidence": "      node = slicer.util.getNodesByClass(\"vtkMRMLScalarVolumeNode\")\n      if node:\n        slicer.mrmlScene.RemoveNode(node[0])\n        slicer.mrmlScene.RemoveNode(self.shaderPropertyNode)",
+   "explanation": "deleteNodes() runs on every scene EndCloseEvent (observer added in __init__, line 58, never removed) and unconditionally removes the first scalar volume node in the scene, regardless of whether the module created it. It then dereferences self.shaderPropertyNode, which is never set on the logic object, and calls CustomShader.clear() on the class rather than an instance, so the handler raises AttributeError/TypeError partway through. Because a new logic instance is created each time the widget is set up, observers accumulate and the handler runs several times.",
+   "suggestion": "Track the nodes the module creates and remove only those; guard the handler, and remove the scene observer in the widget's cleanup().",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "EchoVolumeShader.py is not installed by CMake, so the Echo Volume shader is missing from the packaged extension",
+   "file": "PRISMRendering/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 28,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  PRISMRenderingLogic/__init__.py\n  PRISMRenderingLogic/PRISMRenderingLogic.py\n  PRISMRenderingShaders/__init__.py\n  PRISMRenderingShaders/ChromaDepthShader.py",
+   "explanation": "The list installs ChromaDepthShader, CustomShader, OpacityPeelingShader, OutlineShader, PlaneIntersectingShader and SphereCarvingShader but not PRISMRenderingShaders/EchoVolumeShader.py. CustomShader.GetAllShaderClassNames() discovers shaders by walking the installed PRISMRenderingShaders directory (CustomShader.py:90-100), so in an installed extension the 'Echo Volume' entry silently disappears from the shader combobox even though it is documented (docs/source/images/tutorials/allShaders/EchoVolume/). Resources/shaderTags.json is likewise not listed in MODULE_PYTHON_RESOURCES.",
+   "suggestion": "Add PRISMRenderingShaders/EchoVolumeShader.py (and Resources/shaderTags.json if it is meant to ship) to the CMake lists, and prefer an explicit shader registry over directory walking so omissions fail loudly.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Build artifacts committed to the source repository",
+   "file": "PRISMRendering/build/CMakeCache.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "PRISMRendering/build/CMakeCache.txt  (14195 bytes)",
+   "explanation": "PRISMRendering/build/ contains CMakeCache.txt, CMakeConfigureLog.yaml and compiler-identification sources (CMakeCCompilerId.c, CMakeCXXCompilerId.cpp) generated by a local configure. These are machine-specific artifacts that leak local paths and add noise to the extension source; .gitignore does not exclude build/.",
+   "suggestion": "Remove PRISMRendering/build/ from the repository and add 'build/' to .gitignore.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Opening the module hides all volume-rendering display nodes in the user's scene",
+   "file": "PRISMRendering/PRISMRenderingLogic/PRISMRenderingLogic.py",
+   "line_start": 40,
+   "line_end": 43,
+   "evidence": "      renderingDisplayNodes = slicer.util.getNodesByClass(\"vtkMRMLVolumeRenderingDisplayNode\")\n      for displayNode in renderingDisplayNodes:\n          displayNode.SetVisibility(False)",
+   "explanation": "The logic constructor runs when the user first opens the module and switches off volume rendering for every volume in the scene, including renderings set up by the user or by other modules. This is a scene-wide side effect the user did not request and is not undone when the module is closed.",
+   "suggestion": "Only hide display nodes the module itself created, or ask/limit the change to the currently selected volume.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Echo Volume shader changes a global view-node setting",
+   "file": "PRISMRendering/PRISMRenderingShaders/EchoVolumeShader.py",
+   "line_start": 146,
+   "line_end": 146,
+   "evidence": "    slicer.mrmlScene.GetFirstNodeByClass(\"vtkMRMLViewNode\").SetVolumeRenderingSurfaceSmoothing(True)",
+   "explanation": "Selecting the Echo Volume shader turns on volume-rendering surface smoothing for the first view node in the scene (and resetVolumeProperty at line 202 turns it off again), which changes rendering of all volumes in that view, not just the one being edited. The original value is not saved/restored, so a user's prior setting can be lost.",
+   "suggestion": "Save the previous value and restore it in resetVolumeProperty, or avoid touching the view node.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Top-level imports of removed standard-library modules (imp, distutils) break loading on newer Python",
+   "file": "PRISMRendering/PRISMRendering.py",
+   "line_start": 9,
+   "line_end": 15,
+   "evidence": "import imp\nimport shutil\nimport textwrap\nimport importlib.util\nimport inspect\nfrom pathlib import Path\nfrom distutils.util import strtobool",
+   "explanation": "`imp` was removed in Python 3.12 and `distutils` is no longer bundled from 3.12 on; the same imports appear in PRISMRenderingLogic.py:6 and :12. On a Slicer build using Python 3.12+ the module fails at import time, so the extension does not load at all. Neither symbol appears to be used in the code.",
+   "suggestion": "Delete the unused `imp` and `distutils.util.strtobool` imports (and the other unused imports) so the module imports cleanly on current Slicer versions.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Mis-indented elif prevents restoring the volume selector from the parameter node",
+   "file": "PRISMRendering/PRISMRendering.py",
+   "line_start": 1121,
+   "line_end": 1122,
+   "evidence": "        elif widgetClassName == \"qMRMLNodeComboBox\":\n            w.setCurrentNodeID(parameterNode.GetNodeReferenceID(w.name))",
+   "explanation": "This elif is attached to `if value != ''` (line 1068) instead of the widgetClassName chain, so the node combobox is only restored when the parameter value is empty, and the branch is unreachable for the intended case. Saved volume selection is therefore not restored reliably when the scene is reopened.",
+   "suggestion": "Move the qMRMLNodeComboBox branch into the widgetClassName if/elif chain.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Duplicate method definition and missing call parentheses",
+   "file": "PRISMRendering/PRISMRendering.py",
+   "line_start": 686,
+   "line_end": 688,
+   "evidence": "            if self.ui.imageSelector.currentNode is not None:\n                self.ui.viewSetupCollapsibleButton.show()\n                self.ui.volumeRenderingCheckBox.show()",
+   "explanation": "`currentNode` is a method, so the test is always true and the view-setup widgets are shown even with no volume selected. In addition, onEnableRotationCheckBoxToggled is defined twice (lines 545 and 647), the second definition silently replacing the first, and onApplyButton (line 720) references self.ui.inputSelector/outputSelector widgets that do not exist in this module's UI.",
+   "suggestion": "Call currentNode(), remove the duplicated slot, and delete the leftover template onApplyButton code.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "FloatParam.setValue discards out-of-range values instead of clamping",
+   "file": "PRISMRendering/PRISMRenderingParams/FloatParam.py",
+   "line_start": 37,
+   "line_end": 45,
+   "evidence": "    if value < self.minValue:\n      value = self.minValue\n    elif value > self.maxValue:\n      value = self.maxValue\n    else:\n      self.value = value",
+   "explanation": "Only the else branch assigns self.value, so a value outside [min, max] leaves the parameter at its previous value while the local variable is clamped and discarded. Restoring parameters from a saved scene with values outside the slider range silently keeps stale values.",
+   "suggestion": "Assign self.value = clamped value in all branches (as IntParam does).",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Every .py file in the shaders directory is executed at module open",
+   "file": "PRISMRendering/PRISMRenderingShaders/CustomShader.py",
+   "line_start": 90,
+   "line_end": 100,
+   "evidence": "        for dirpath, _, filenames in os.walk(csPath):\n            for filename in filenames:\n                filename, file_extension = os.path.splitext(filename)\n                if file_extension == \".py\":",
+   "explanation": "GetAllShaderClassNames() imports and executes every Python file found in the installed PRISMRenderingShaders directory via importlib.util.spec_from_file_location/exec_module. The directory is part of the installed extension, so this is not user-controlled input, but it means any file dropped there (by the user or another process) runs with Slicer privileges when the module is opened.",
+   "suggestion": "Use an explicit list of shader modules to import rather than executing everything in the directory.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No active automated tests",
+   "file": "PRISMRendering/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The only test registration is commented out and there is no ModuleTest file, so the extension ships with no automated coverage of shader setup, parameter-node round-tripping or sample-data loading, which is where most of the fragile code lives.",
+   "suggestion": "Add at least a smoke test that opens the module, selects a volume and each shader, and verifies the parameter node round-trip.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer and no stated provenance/license for the sample volumes",
+   "file": "README.md",
+   "line_start": 17,
+   "line_end": 23,
+   "evidence": "The goal of the PRISM Rendering module is to provide a set of examples of advanced volume rendering techniques not implemented in the standard volume rendering module.",
+   "explanation": "The module is research/visualization oriented and the README does not state that it is not for clinical use, nor where the sample volumes (MRI_Head.mnc, CTA_Brain.mnc downloaded from ets-vis-interactive.github.io) come from or under what terms they may be redistributed.",
+   "suggestion": "Add a short research-use disclaimer and document the origin and license of the sample datasets.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Malformed documentation URLs in CMake metadata and README",
+   "file": "CMakeLists.txt",
+   "line_start": 7,
+   "line_end": 7,
+   "evidence": "set(EXTENSION_HOMEPAGE \"https://githubcomets-vis-interactiveslicerprismrendering.readthedocs.io\")",
+   "explanation": "Dots were stripped from the URL, so the extension homepage link is broken; README.md:25 has the same malformed link. This is descriptive metadata only and does not affect building or loading.",
+   "suggestion": "Use https://ets-vis-interactive.github.io/SlicerPRISM/ (as in PRISMRendering.py:52) or the readthedocs URL with dots restored.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "License copyright holder is the Slicer template default (PerkLab)",
+   "file": "LICENSE.txt",
+   "line_start": 1,
+   "line_end": 4,
+   "evidence": "BSD 3-Clause License\n\nCopyright (c) 2018, PerkLab\nAll rights reserved.",
+   "explanation": "The BSD-3 text permits distribution, but the copyright line still names PerkLab from the extension template rather than the ÉTS authors listed in README.md and CMakeLists.txt, which makes the provenance of the license grant ambiguous for downstream redistributors.",
+   "suggestion": "Update the copyright holder line to the actual authors/institution.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry pins the branch 'master'; I inspected the snapshot provided (commit 38dec396ab67a673ffffef9b12a0553352cbbc75) but could not verify it against the remote repository.",
+  "The .ui file (PRISMRendering/Resources/UI/PRISMRendering.ui) and the icon files were not read, so widget names used by the code were not cross-checked.",
+  "The large tutorial GIFs and other binary documentation images were not readable.",
+  "Whether Resources/shaderTags.json and Resources/Template are used anywhere (no code reference found, but usage outside the inspected files was not excluded).",
+  "Runtime behaviour: I could not run Slicer, so shader compilation, the Echo Volume shader, and the parameter-node round-trip were not executed.",
+  "The hosting, integrity and licensing of the sample volumes at ets-vis-interactive.github.io/SlicerPRISMRenderingDatabase were not verified beyond the SHA256 checksums in the code.",
+  "CI/build status for this revision and behaviour on specific Slicer/Python versions (relevant to the imp/distutils finding) were not available.",
+  "The remaining shader files (ChromaDepthShader.py, OpacityPeelingShader.py, PlaneIntersectingShader.py) were not read in full."
+ ],
+ "questions_for_author": [
+  "Why does the module remove scene nodes by the generic name 'Volume' (PRISMRendering.py:466-467, 478, 609-610) instead of tracking the test volume it created?",
+  "Is PRISMRenderingShaders/EchoVolumeShader.py intentionally left out of MODULE_PYTHON_SCRIPTS in PRISMRendering/CMakeLists.txt, or is the Echo Volume shader missing from the packaged extension by mistake?",
+  "Which Slicer/Python versions are targeted? The top-level `import imp` and `from distutils.util import strtobool` fail on Python 3.12+.",
+  "Under what terms are the sample volumes (MRI_Head.mnc, CTA_Brain.mnc) hosted on ets-vis-interactive.github.io redistributed?"
+ ]
+}

@@ -1,0 +1,138 @@
+{
+ "purpose": "A thin 3D Slicer ScriptedLoadableModule that exports a selected T1w volume to a temporary folder and runs a locally installed nnU-Net v2 (nnUNetv2_predict, five-fold, CPU) with user-selected pretrained checkpoints, then loads the predicted lesion mask back into the scene. It is for researchers doing chronic ischemic stroke lesion segmentation in Slicer.",
+ "summary": "I found no malicious or network behavior: inference is local, uses subprocess without a shell, and cleans up its temp folder. The main problems are functional and documentation-level. The module expects trainer folder nnUNetTrainerImprovedLossCheckpoints, but the README tells users to create nnUNetTrainerBCEDice, so the documented setup fails the model check. The predict script path is Linux-specific, inference blocks the GUI thread, and the model's availability and licensing are described inconsistently. I'd call this needs fixes, not a safety rejection.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read SlicerStrokeSegmentator.py in full: no network calls, no downloads, no eval/pickle; subprocess.run uses an argument list (no shell), and the temp dir is removed in finally. Data stays local, as README line 19 says. Only the repo's own files were inspected, not the nnunetv2 package or the HF weights."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "The module does not install packages or change global state itself. README lines 86-97 ask users to manually copy a custom trainer into Slicer's site-packages nnunetv2 tree, which modifies the shared Python environment by hand. The extension does not declare PyTorch via PyTorchUtils, which the index policy expects for torch."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Root CMakeLists.txt (lines 11, 16) and SlicerStrokeSegmentator/CMakeLists.txt call slicerMacroBuildScriptedModule with SlicerStrokeSegmentator.py and the icon, both present. The catalog entry has empty build_dependencies, consistent with EXTENSION_DEPENDS \"NA\". The scm_revision is 'main' (a branch), so the exact commit is unverified. I did not build it."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "Apache-2.0 full text is in LICENSE.txt, which is acceptable for the code. README lines 228-230 say the Apache license should not be assumed for the model weights, and no license for the weights is stated. The weights are not bundled, but their distribution terms are unclear for users."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The trainer name in the code does not match the documented setup (details in findings). Inference runs synchronously via subprocess.run on the GUI thread (lines 362-367), so Slicer freezes during a CPU run. The predict script path (lines 313-319) assumes the Linux layout."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "README gives install and usage steps and a research-only disclaimer (lines 204-210). There are no tests or sample data. The model-availability message is inconsistent: JSON says 'available upon request', helpText says 'distributed separately to authorised users', and README says publicly available on Hugging Face. The README also says to use the NNUNet extension for model selection, while this module has its own interface."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Hard-coded trainer name does not match the documented model directory, so the documented setup cannot pass the model check",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 20,
+   "line_end": 28,
+   "evidence": "TRAINER = \"nnUNetTrainerImprovedLossCheckpoints\"\nPLANS = \"nnUNetPlans\"\nCONFIGURATION = \"3d_fullres\"",
+   "explanation": "The code requires a folder named after TRAINER = nnUNetTrainerImprovedLossCheckpoints (MODEL_SUBDIR), and inference passes -tr with that name. README instructs users to rename the checkpoint folder to nnUNetTrainerBCEDice__nnUNetPlans__3d_fullres and to install nnUNetTrainerBCEDice.py. With that layout, missingModelFiles() reports the model as incomplete. Even if the user forces the path, nnUNetv2_predict -tr nnUNetTrainerImprovedLossCheckpoints would fail because that trainer class is not the one documented. Users following the README cannot run segmentation.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "README model table and step 4 disagree with the code on the trainer",
+   "file": "README.md",
+   "line_start": 103,
+   "line_end": 115,
+   "evidence": "The checkpoint metadata identifies the trainer as `nnUNetTrainerBCEDice`.\n\nAfter downloading the model, rename the local trainer directory only from:\nnnUNetTrainer__nnUNetPlans__3d_fullres\n\nto:\nnnUNetTrainerBCEDice__nnUNetPlans__3d_fullres",
+   "explanation": "The README configuration table and step 4 name nnUNetTrainerBCEDice, while the module and its UI logic use nnUNetTrainerImprovedLossCheckpoints. The documentation and code describe different models, so users cannot tell which trainer and folder are correct.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Long CPU inference runs synchronously on the GUI thread",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 362,
+   "line_end": 367,
+   "evidence": "result = subprocess.run(\n                cmd,\n                env=env,\n                capture_output=True,\n                text=True\n            )",
+   "explanation": "subprocess.run blocks until nnUNetv2_predict finishes five folds on CPU (-device cpu, line 351). Only one processEvents() call precedes it, so Slicer's UI will freeze for the entire run, with no progress, no cancel option, and possibly a 'not responding' prompt from the OS. Running it with QProcess or a worker thread with progress reporting would avoid this.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "nnUNetv2_predict path assumes the Linux Slicer layout",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 313,
+   "line_end": 319,
+   "evidence": "predictScript = os.path.join(\n                os.path.dirname(slicerBinDir),\n                \"lib\",\n                \"Python\",\n                \"bin\",\n                \"nnUNetv2_predict\"\n            )",
+   "explanation": "predictScript is built as <Slicer root>/lib/Python/bin/nnUNetv2_predict. This layout is typical of Linux; on Windows, pip console scripts live under lib/Python/Scripts, and the bin directory may not exist. On those platforms the module will show the 'not found' error even when nnunetv2 is installed. The README says Windows and macOS are not verified (line 48), but the code does not handle the case.",
+   "suggestion": "",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "Model weights' availability and terms are stated inconsistently and have no license",
+   "file": "README.md",
+   "line_start": 226,
+   "line_end": 230,
+   "evidence": "The separate SlicerStrokeSegmentator extension source code is released under the Apache License, Version 2.0, as specified in its source repository. That license should not automatically be assumed to apply to the pretrained model weights.",
+   "explanation": "The catalog-facing JSON says the weights are 'available upon request', and helpText says they are 'distributed separately to authorised users'. README says they are publicly available on Hugging Face and that Apache-2.0 should not be assumed for them. No license for the weights is given. Users cannot tell whether they may download or use the weights, and the extension's description implies a restricted access model that the README contradicts.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Conflicting model-access descriptions between the in-repo metadata and the module help",
+   "file": "SlicerStrokeSegmentator/SlicerStrokeSegmentator.py",
+   "line_start": 50,
+   "line_end": 54,
+   "evidence": "\"Model weights are distributed separately to authorised users.\"",
+   "explanation": "SlicerStrokeSegmentator.json says 'Model weights are available upon request', and self.parent.helpText says they are 'distributed separately to authorised users'. README says the weights are publicly available on Hugging Face. Users reading the module help will be misled about whether they can obtain the model.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Manual copy of a custom trainer into Slicer's shared nnunetv2 install",
+   "file": "README.md",
+   "line_start": 86,
+   "line_end": 97,
+   "evidence": "Copy the trainer into the `nnunetv2/training/nnUNetTrainer/` directory of the Python environment used by the Slicer NNUNet extension.",
+   "explanation": "README steps 3 direct users to copy nnUNetTrainerBCEDice.py into the nnunetv2 package inside Slicer's bundled Python site-packages. This edits Slicer's shared environment by hand, and it can be overwritten by NNUNet extension updates or reinstalls. The module itself does not check for or install the trainer, so a missing trainer only fails late during inference.",
+   "suggestion": "",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Catalog revision is a moving branch and the source repo has a stale legacy metadata file",
+   "file": "SlicerStrokeSegmentator.json",
+   "line_start": 1,
+   "line_end": 15,
+   "evidence": "\"scmrevision\": \"main\",\n  \"depends\": \"\",\n  \"description\": \"Automated chronic ischemic stroke lesion segmentation on T1-weighted MRI registered to MNI152 1 mm isotropic space. Model weights are available upon request.\"",
+   "explanation": "scm_revision is 'main', so the reviewed content can change without review. The source repo also has SlicerStrokeSegmentator.json in a legacy format (scmurl, depends, status), with a different description ('weights available upon request') from the README. This makes the metadata harder to maintain and can confuse index tooling that reads a file with the same name.",
+   "suggestion": "",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The live scm_url revision 'main' was not resolved; the exact commit reviewed is unknown beyond the given fe24232 reference.",
+  "I did not build or load the extension in Slicer, and I did not run inference or test the model.",
+  "The Hugging Face model repository, its checkpoints, the custom trainer file, and its license were not accessible or inspected.",
+  "The nnunetv2 package and the NNUNet extension's install logic were not inspected.",
+  "The screenshot and icon binaries were not examined.",
+  "Whether the predict-script path works on macOS or Windows was not verified."
+ ],
+ "questions_for_author": []
+}
