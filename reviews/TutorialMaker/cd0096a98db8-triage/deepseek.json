@@ -1,0 +1,191 @@
+{
+ "purpose": "TutorialMaker is a 3D Slicer extension for tutorial authors: it runs a Python \"tutorial script\" that drives Slicer, automatically captures annotated screenshots of the Slicer GUI, lets the author add arrows/text boxes in a separate annotator window, and exports the result as HTML/Markdown tutorials (with multi-language text dictionaries). It targets Slicer documentation/training authors rather than clinical users.",
+ "summary": "A substantial, well-documented tutorial-authoring tool (README in 3 languages, sample tutorials, CI workflows, MIT license, no telemetry, no pip installs, no PyTorch). The main problems are not malice but risky mechanics: the module test silently downloads and installs another extension (MONAIAuto3DSeg) into the user's Slicer, a developer-mode button downloads Python files from GitHub and then imports/executes them with no revision pinning or integrity check, and all outputs (screenshots, annotations, generated tutorials) are written into the installed extension directory instead of a user or temporary folder. Also `slicer.mrmlScene.Clear()` before capture destroys the user's scene (warned, with an optional save). Needs fixes before offering to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No telemetry, no uploads, no secrets, no eval/exec of untrusted blobs; but TutorialMaker.py:571-595 downloads .py files from GitHub and TutorialMaker.py:627 imports/executes them, and TutorialMaker.py:666 installs another extension without asking. Scene clearing (TutorialMaker.py:336) is warned about in a dialog and the README."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "No pip installs, no torch, no bundled Qt/VTK, no sys.path or logging monkey-patching at import. However TutorialMakerTest.setUp calls extensionsManager.downloadAndInstallExtensionByName(\"MONAIAuto3DSeg\") and also resizes the main window and changes the global app font, and the module test is registered as a build-time ctest (TutorialMaker/CMakeLists.txt:92)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "Every Lib/*.py and Testing/*.py imported by the module is listed in MODULE_PYTHON_SCRIPTS and the referenced UI/icon resources exist; EXTENSION_DEPENDS \"NA\" matches build_dependencies []. But the shipped test requires the MONAIAuto3DSeg extension, which is not declared anywhere, and ~10 MB of DOCS media is committed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is a standard MIT license (\"Copyright (c) 2024 SoniaPujolLab\") permitting redistribution. Bundled icons and the Slicer logo are not separately attributed, and the tutorial datasets are pulled from third-party Dropbox links whose terms are not stated."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read TutorialMaker.py, Lib/TutorialUtils.py, Lib/Annotations.py, Lib/GitTools.py, Lib/TutorialAnnotator.py, Lib/CreateTutorial.py. Structure follows ScriptedLoadableModule, but parameter-node methods are empty stubs, state is passed through os.environ, network work runs on the GUI thread, and outputs are written into the installed extension directory."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents install, capture, annotate and generate steps with screenshots and GIFs, four sample tutorials ship in Testing/, GitHub Actions build/lint/codespell workflows exist, and the module is honestly described as experimental (tier 1). No clinical-use claim is made."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Developer-mode button downloads Python files from GitHub and then imports/executes them, unpinned",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 585,
+   "line_end": 595,
+   "evidence": "for TutorialRoot in files.dir(\"Tutorials\"):\n                    for TutorialFile in files.dir(f\"Tutorials/{TutorialRoot}\"):\n                        if TutorialFile.endswith(\".py\"):\n                            try:\n                                with slicer.util.tryWithErrorDisplay(_(\"Failed to fetch {TutorialFile} from {repo}\".format(TutorialFile=TutorialFile, repo=repo))):\n                                    pyRaw = files.getRaw(f\"Tutorials/{TutorialRoot}/{TutorialFile}\")\n                                    fd = open(f\"{modulePath}/Testing/{TutorialFile}\", \"w\", encoding='utf-8')",
+   "explanation": "loadTutorialsFromRepos() fetches raw .py files from https://api.github.com/repos/SoniaPujolLab/SlicerTestTutorial (GitTools.py:39-79) and writes them into the installed module's Testing/ folder. Those files are later executed: runTutorialTestCases() writes Outputs/CurrentParsedTutorial.py and calls importlib.import_module(\"Outputs.CurrentParsedTutorial\") (TutorialMaker.py:627), and the tutorial code itself runs arbitrary Slicer/Python calls. There is no revision pin, no hash/signature check, and no review of the fetched content, so anyone who can push to that repository (or compromise it) gets code execution on every user's machine that clicks \"Fetch from GitHub\". Mitigations present: the button is hidden unless Developer/DeveloperMode is on (TutorialMaker.py:137-140) and the user must confirm a dialog. Still, download-and-execute of unpinned remote code is a concrete path to harm.",
+   "suggestion": "Pin the tutorial repository to a specific commit (or a signed release asset), verify a checksum before writing, and show the user the list of files/commit being fetched. Better: ship tutorials as extension data and drop the runtime fetch, or make the fetched scripts data-only (no import/exec).",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Module test silently installs another extension (MONAIAuto3DSeg) into the user's Slicer",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 660,
+   "line_end": 666,
+   "evidence": "slicer.util.mainWindow().resize(1920, 1080)\n\n        appFont = slicer.app.font()\n        appFont.setPointSize(14)\n        slicer.app.setFont(appFont)\n        extensionsManager = slicer.app.extensionsManagerModel()\n        extensionsManager.downloadAndInstallExtensionByName(\"MONAIAuto3DSeg\")",
+   "explanation": "TutorialMakerTest.setUp() downloads and installs the MONAIAuto3DSeg extension with no confirmation, and the test is registered both as a build-time ctest (TutorialMaker/CMakeLists.txt:92) and as a user-runnable module test (Testing menu). Consequences: (a) any user who runs the TutorialMaker self-test gets a large third-party extension installed into their Slicer without being asked; (b) the extension build/CI can fail or hang on platforms where MONAIAuto3DSeg is unavailable, because EXTENSION_DEPENDS is \"NA\" (CMakeLists.txt:21) and build_dependencies is empty; (c) the test also permanently changes the application font and main-window size for the session.",
+   "suggestion": "Remove the install call from setUp and skip the AI-based tutorial when MONAIAuto3DSeg is not installed (or declare it in EXTENSION_DEPENDS/build_dependencies and let the extension manager handle it). Restore the font/window size in tearDown.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "All outputs are written into the installed extension directory, not a user or temporary folder",
+   "file": "TutorialMaker/Lib/TutorialUtils.py",
+   "line_start": 382,
+   "line_end": 396,
+   "evidence": "basePath = get_module_basepath(\"TutorialMaker\") + \"/Outputs/\"\n        if not os.path.exists(basePath):\n            os.mkdir(basePath)\n            os.mkdir(basePath + \"Raw\")\n            os.mkdir(basePath + \"Annotations\")\n            os.mkdir(basePath + \"Translation\")",
+   "explanation": "Screenshots, annotations, generated HTML/Markdown and newly created tutorial scripts (CreateTutorial.py:60 writes into <module>/Testing/) all go under the extension's own installation folder. On macOS/Linux the extension directory is frequently not writable by the user, so capture/save fails with a raw exception; and on every extension update the folder is replaced, silently destroying the author's annotations and generated tutorials. Slicer convention is to write to a user-selected or temporary directory.",
+   "suggestion": "Store outputs under a user-writable location (e.g. slicer.app.defaultScenePath / a folder chosen with qt.QFileDialog, or a subfolder of the user settings directory) and keep only read-only resources in the module directory.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Capture unconditionally clears the user's MRML scene",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 333,
+   "line_end": 336,
+   "evidence": "def _applyPreCaptureSettings(self, options):\n        \"\"\"Apply preparation settings: clear scene, maximize window, close console.\"\"\"\n        # Always clear the scene before tutorial capture\n        slicer.mrmlScene.Clear()",
+   "explanation": "Clicking \"Capture Screenshots\" destroys the current scene. The preparation dialog (TutorialUtils.py:429-431) and README warn about this and offer an optional \"Save current scene data\" checkbox, so the user is informed; but the save is opt-in (default off) and the cancel-detection heuristic at TutorialMaker.py:314-327 only asks again if the scene was modified, so an unmodified-but-loaded scene is discarded without a second prompt. Impact is limited to unsaved scene state, not files on disk.",
+   "suggestion": "Default the \"Save current scene data\" option to on, or require an explicit confirmation when the scene is non-empty.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Network fetching runs synchronously on the GUI thread",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 237,
+   "line_end": 243,
+   "evidence": "slicer.util.infoDisplay(_(\"Fetching tutorials from GitHub.\\n\" \n        \"The window may appear unresponsive but the process is running in the background.\\n\" \n        \"This process will take some minutes.\\n\" \n        \"Click on \\\"OK\\\" to continue.\"), _(\"Please wait\"))\n        self.logic.loadTutorialsFromRepos()",
+   "explanation": "loadTutorialsFromRepos() performs recursive GitHub API requests (GitTools.py:39-79, one request per directory, no timeout) directly in the button handler, so Slicer freezes for minutes and the message claiming the process runs \"in the background\" is inaccurate. There is no timeout on requests.get, so a stalled connection blocks the UI indefinitely.",
+   "suggestion": "Move the fetch to a worker thread (or use a CLI node / qt.QTimer-driven loop) with progress reporting, and pass a timeout to requests.get.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "`except e:` is not a valid exception handler and will raise NameError",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 444,
+   "line_end": 447,
+   "evidence": "try:\n            currentTutorial = os.environ[\"TUTORIAL_CURRENT_SELFTEST\"]\n        except e:\n            pass",
+   "explanation": "`except e:` evaluates the name `e`, which is undefined, so if the environment variable is missing the handler itself raises NameError instead of being skipped. In practice the variable is usually set, so this is latent, but it is a real bug in the Generate() path.",
+   "suggestion": "Use `except KeyError:` (or `os.environ.get(...)`).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Tutorial output cleanup deletes files with a self-acknowledged unsafe pattern",
+   "file": "TutorialMaker/Lib/TutorialUtils.py",
+   "line_start": 993,
+   "line_end": 1006,
+   "evidence": "# TODO:Unsafe, there should be a better method to do this, at least add some conditions\n    def clearTutorial(self):\n        outputPath = get_module_basepath(\n            \"TutorialMaker\") + f\"/Outputs/Raw/{os.environ['TUTORIAL_CURRENT_SELFTEST']}/\"",
+   "explanation": "clearTutorial() recursively removes everything under Outputs/Raw/<TUTORIAL_CURRENT_SELFTEST>/. The path segment comes from an environment variable that is set from the selected tutorial name (TutorialMaker.py:227, 449) and can be empty, in which case the path collapses to Outputs/Raw// and the whole Raw tree is deleted. The blast radius is the extension's own output folder, so no user documents are at risk, but the author's own comment flags it as unsafe.",
+   "suggestion": "Validate that the tutorial name is a plain identifier and that the resolved path is inside Outputs/Raw before deleting; use shutil.rmtree on a checked path.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Tutorial datasets are downloaded from unverified third-party Dropbox links and extracted",
+   "file": "TutorialMaker/Testing/AIBasedSegmentationIn3DSlicer.py",
+   "line_start": 202,
+   "line_end": 218,
+   "evidence": "zip_url = \"https://www.dropbox.com/scl/fi/6wblo2a3gmxngbd0h4ums/SlicerData.zip?rlkey=bkp7g1pofcyd2zo7v3erihsl0&st=kxwp96l9&dl=1\"\n        zip_path = os.path.join(slicer.app.temporaryPath, \"SlicerData.zip\")\n        extract_path = os.path.join(slicer.app.temporaryPath, \"SlicerData\")",
+   "explanation": "The shipped tutorials pull medical-image archives from personal Dropbox share links (also VisualizationTutorial.py:61) with no checksum or size verification, then extract them with zipfile.extractall into the Slicer temporary path (AIBasedSegmentationIn3DSlicer.py:217-218, VisualizationTutorial.py:103-104). Modern Python sanitizes '..' and absolute member names, so zip-slip is largely mitigated, but the content is unauthenticated and its provenance/licence is undocumented; a changed or replaced archive silently changes what users load.",
+   "suggestion": "Host the datasets on SlicerTestingData/MIDAS-style infrastructure with a published SHA256, verify the hash before extraction, and document the dataset licence.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Shipped test depends on an extension that is not declared",
+   "file": "CMakeLists.txt",
+   "line_start": 21,
+   "line_end": 21,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\") # Specified as a list or \"NA\" if no dependencies",
+   "explanation": "The catalog entry has build_dependencies [] and EXTENSION_DEPENDS is \"NA\", which is consistent with each other, but TutorialMakerTest.runTest runs AIBasedSegmentationIn3DSlicer.py, which needs MONAIAuto3DSeg (imported at AIBasedSegmentationIn3DSlicer.py:245 and installed at TutorialMaker.py:666). The build-time ctest registered at TutorialMaker/CMakeLists.txt:92 therefore depends on an undeclared extension and on network access.",
+   "suggestion": "Either declare MONAIAuto3DSeg in EXTENSION_DEPENDS/build_dependencies, or make the test skip gracefully when it is absent.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Parameter-node API is stubbed out; state lives in os.environ instead",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 174,
+   "line_end": 192,
+   "evidence": "def initializeParameterNode(self):\n        \"\"\"\n        Ensure parameter node exists and observed.\n        \"\"\"\n        return",
+   "explanation": "initializeParameterNode/setParameterNode/updateGUIFromParameterNode are empty, and the current tutorial is instead passed through the process-wide environment variable TUTORIAL_CURRENT_SELFTEST (TutorialMaker.py:227, 449, 512, 621; TutorialUtils.py:882, 996, 1078). This leaks state across module reloads and other code, and means the module does not follow the Slicer parameter-node convention it advertises in its own docstrings.",
+   "suggestion": "Store the selected tutorial in a parameter node (or a plain logic attribute) and pass it explicitly to the helpers instead of os.environ.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "~10 MB of documentation media committed to the repository",
+   "file": "README.md",
+   "line_start": 91,
+   "line_end": 91,
+   "evidence": "<p align=\"center\"><img src=\"DOCS/README_18_02_2026/1.gif\" alt=\"Capture Screenshots: preparation dialog\"></p>",
+   "explanation": "DOCS/ contains large GIFs (e.g. DOCS/Img_es/InstalarMac.gif 21 MB, DOCS/Img_es/Anotaciones.gif 8 MB) referenced from the READMEs. This bloats every clone and the extension source archive; it does not affect the installed extension because DOCS is not installed by CMake.",
+   "suggestion": "Move the large GIFs to the GitHub wiki or a release asset and link them, or compress them.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Bundled Slicer logo and third-party tutorial data are not attributed",
+   "file": "LICENSE.txt",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "MIT License\n\nCopyright (c) 2024 SoniaPujolLab",
+   "explanation": "The MIT license covers the extension code, but TutorialMaker/Resources/Icons/3DSlicer.png (168 KB) and the datasets downloaded by the sample tutorials come from third parties whose terms are not stated in the repository. This is a documentation gap rather than a distribution blocker.",
+   "suggestion": "Add a short NOTICE/third-party section listing the origin and licence of bundled images and downloaded datasets.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "Could not verify the exact source revision: the catalog entry pins scm_revision \"main\" (a moving branch), so the reviewed code is the snapshot provided at commit cd0096a98db81a258ad1c06586624bb416962112, not necessarily the current tip.",
+  "Did not read TutorialMaker/Lib/TutorialPainter.py (37 KB), TutorialMaker/Lib/TutorialExporter.py (51 KB) or the remaining ~840 lines of TutorialMaker/Lib/TutorialAnnotator.py; a targeted search of TutorialExporter.py for requests/urllib/socket/http/telemetry/upload/post found no matches, but the res",
+  "Did not read the remaining ~380 lines of TutorialMaker/Lib/TutorialUtils.py (lines 545-600) or the full Testing/*.py tutorials (WelcomeTutorial.py, FourMinuteTutorial.py, the rest of AIBasedSegmentationIn3DSlicer.py and VisualizationTutorial.py).",
+  "Did not inspect the binary resources (PNG/UI .ui files were listed but not opened) or the large DOCS media flagged by the text scan.",
+  "Did not verify that the extension actually builds or that CI passes; no build logs or CI results were available.",
+  "Did not verify the licence or availability of the Dropbox-hosted datasets, nor the terms of the SoniaPujolLab/SlicerTestTutorial repository used by the fetch feature."
+ ],
+ "questions_for_author": [
+  "Why does the module self-test install MONAIAuto3DSeg into the user's Slicer instead of declaring it as a dependency or skipping when absent?",
+  "Can the GitHub tutorial fetch be pinned to a specific commit and checksum-verified, or replaced with tutorials shipped in the extension?",
+  "Would you consider writing Outputs/ (screenshots, annotations, generated tutorials) to a user-writable folder instead of the installed extension directory, which is replaced on every extension update?",
+  "Where do the Dropbox-hosted tutorial datasets come from and under what licence are they distributed?"
+ ]
+}

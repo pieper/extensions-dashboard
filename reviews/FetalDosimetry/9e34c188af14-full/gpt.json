@@ -1,0 +1,114 @@
+{
+ "purpose": "FetalDosimetry estimates fetal radiation dose from PET and CT images using uterine dose as a surrogate. It is intended for research and education users who work with nuclear medicine images and segmentations.",
+ "summary": "The code and data have stated distribution terms, and CMake lists the inspected module files. Computing results can overwrite or remove an unrelated existing scene table with a matching name; this is a blocking data-loss risk. Several non-blocking report and calculation issues also merit correction. 🔴 Do not merge yet: fix the table data loss and verify the catalog source and revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "I inspected computation, scene-table output, PDF export, sample-data registration, DICOM access and repository-wide searches for network and execution APIs. Result tables are selected solely by name and can be destructively replaced or removed; PDF export also leaves an image in a fixed temporary file."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I inspected module imports, startup sample registration, CMake files and repository searches for installation and process-execution APIs. I found no package installation or shared-environment modification in the inspected runtime code."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Both CMake files and the repository file list were inspected; scripts and resources listed in the module CMake file exist, and declared extension dependencies agree with the supplied entry. Network access and build execution are unavailable, so the catalog branch, exact source revision, and build could not be verified."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "README.md and LICENSE.txt state Apache 2.0 for code, while the bundled F-18 table explicitly states CC BY-SA 4.0 and attributes OpenDose. The README also describes the research/education limitation associated with those data; external source terms were not independently fetched."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "I traced computation, parameter changes, DICOM metadata, table output and PDF reporting. There are reproducible code paths for mismatched report metadata, missing single-component PDF exports, and incorrectly excluding a single-slice target."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md provides an illustrated tutorial, synthetic data, limitations, citations and a research-only disclaimer; unit and synthetic-phantom tests are included. The report and calculation issues reduce reliability, and clinical validation was not established."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Computing results can destroy an existing scene table selected only by name",
+   "file": "FetalDosimetry/FetalDosimetryLib/logic.py",
+   "line_start": 445,
+   "line_end": 454,
+   "evidence": "        for result, name, headers, rows in ((pet, self.PET_TABLE, self.PET_HEADERS, self.petRows),\n                                            (ct, self.CT_TABLE, self.CT_HEADERS, self.ctRows)):\n            if result is None:\n                old = slicer.mrmlScene.GetFirstNodeByName(name)\n                if old is not None and old.IsA(\"vtkMRMLTableNode\"):\n                    slicer.mrmlScene.RemoveNode(old)\n                out.append(None)\n                continue\n            node = self._getOrCreateTable(name)\n            self._fillTable(node, headers, rows(result))",
+   "explanation": "If a scene already contains a table with either fixed result name, a computation for that component finds and clears its columns in _fillTable. Computing only the other component removes the matching table entirely. This can erase unrelated or previously saved analysis data without confirmation, including results from a prior patient.",
+   "suggestion": "Track module-owned output nodes with parameter-node references; create new outputs or ask before replacing existing data, and do not remove nodes merely because their names match.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "PDF export leaves a patient image in a predictable temporary file",
+   "file": "FetalDosimetry/FetalDosimetryLib/logic.py",
+   "line_start": 527,
+   "line_end": 534,
+   "evidence": "        flat = np.ascontiguousarray(rgb[::-1]).reshape(-1, 3)   # VTK origin is bottom-left\n        image.GetPointData().SetScalars(numpy_support.numpy_to_vtk(flat, deep=True))\n        path = os.path.join(slicer.app.temporaryPath, \"FetalDosimetry_central_slice.png\")\n        writer = vtk.vtkPNGWriter()\n        writer.SetFileName(path)\n        writer.SetInputData(image)\n        writer.Write()\n        q = qt.QImage(path)",
+   "explanation": "Exporting a CT-containing PDF writes the fused patient slice to a fixed temporary PNG, and this function does not remove it. The image may remain accessible to other local users or applications that can read the temporary directory, beyond the user-selected report location.",
+   "suggestion": "Convert the image in memory, or use a uniquely named private temporary file and delete it in a finally block.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Reports combine previously computed doses with current input metadata",
+   "file": "FetalDosimetry/FetalDosimetry.py",
+   "line_start": 1154,
+   "line_end": 1162,
+   "evidence": "    def reportMeta(self):\n        nuclide = self.nuclideCombo.currentText\n        mass = self.phantomMasses.get(mird.normalize_name(self.targetEntry() or \"\"))\n        sources = sorted({e for e in self.sourceMap().values()})\n        meta = {\n            \"Date\": datetime.datetime.now().strftime(\"%Y-%m-%d %H:%M\"),\n            \"PET\": self.logic.volumeLabel(self.petSelector.currentNode()),\n            \"CT\": self.logic.volumeLabel(self.ctSelector.currentNode()),\n            \"Radionuclide\": f\"{nuclide}, T½ = {self.halfLifeMin():.6g} min (ICRP 107)\",",
+   "explanation": "After a successful computation, changing the selected volume, radionuclide or source settings does not invalidate the stored lastPet/lastCt results or disable export. The PDF uses those old results with metadata read from the current controls, so it can attribute a previous patient's dose or different radionuclide's calculation to the newly selected inputs.",
+   "suggestion": "Snapshot all report metadata together with the results, and invalidate or disable results and exports whenever a calculation input changes.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "PDF can call an incomplete CT calculation below threshold without warning",
+   "file": "FetalDosimetry/FetalDosimetryLib/logic.py",
+   "line_start": 684,
+   "line_end": 692,
+   "evidence": "            cards = card(f\"{only} · {'INTERNAL (MIRD)' if hasPet else 'EXTERNAL (SSDE)'}\",\n                         f\"{total:.2f} mGy\", \"35%\") + card(\"NOT COMPUTED\", missing, \"34%\")\n            totalTitle = f\"FETAL DOSE · {only} ONLY\"\n            partial = (f\"<p class='warn'>Partial estimate: only the {only} component was computed. \"\n                       f\"The {missing} dose is not included.</p>\")\n        verdict = (\"below the ~100 mGy threshold for deterministic effects\" if total < 100 else\n                   \"<font color='#b00000'>at or above the ~100 mGy threshold for deterministic \"\n                   \"effects</font>\")\n        warnHtml = partial + \"\".join(f\"<p class='warn'>⚠ {w}</p>\" for w in warnings)",
+   "explanation": "A covering acquisition with an unset zero CTDIvol is allowed and gets a warning in the results panel, but this warning is not added to the PDF's warnings. The report can therefore present a zero or underestimated dose as below the threshold even though a required CT dose input was missing; the same verdict is generated for explicitly partial estimates.",
+   "suggestion": "Reject missing or nonpositive CTDIvol for covering acquisitions, propagate input completeness warnings to exports, and suppress threshold interpretations for incomplete estimates.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "A target on one CT slice is treated as outside every acquisition",
+   "file": "FetalDosimetry/FetalDosimetryLib/logic.py",
+   "line_start": 232,
+   "line_end": 238,
+   "evidence": "        mask = self.segmentMaskOnVolume(segmentationNode, targetSegmentId, ctVolumeNode)\n        slices = np.where(mask.any(axis=(1, 2)))[0]\n        if slices.size == 0:\n            raise ValueError(\"The target segment does not intersect the CT volume\")\n        sCoords = self.sliceSCoordinates(ctVolumeNode)\n        zs = sCoords[slices]\n        targetRange = (float(zs.min()), float(zs.max()))",
+   "explanation": "When the target intersects exactly one CT slice, both targetRange endpoints are identical. The overlap function returns zero for that range, and computeCt marks every acquisition as non-covering even when its scan range contains the slice, yielding zero CT dose.",
+   "suggestion": "Represent slice extent using slice boundaries or explicitly handle a single-slice target, and add a regression test.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Single-component PDF export fails when the other volume is absent",
+   "file": "FetalDosimetry/FetalDosimetry.py",
+   "line_start": 1158,
+   "line_end": 1162,
+   "evidence": "        meta = {\n            \"Date\": datetime.datetime.now().strftime(\"%Y-%m-%d %H:%M\"),\n            \"PET\": self.logic.volumeLabel(self.petSelector.currentNode()),\n            \"CT\": self.logic.volumeLabel(self.ctSelector.currentNode()),\n            \"Radionuclide\": f\"{nuclide}, T½ = {self.halfLifeMin():.6g} min (ICRP 107)\",",
+   "explanation": "reportMeta calls volumeLabel for both selectors before dropping unused metadata. volumeLabel dereferences the node when modality is absent, so a CT-only workflow with no PET, or PET-only workflow with no CT, raises an exception instead of exporting the advertised PDF.",
+   "suggestion": "Build metadata only for computed components, or make volumeLabel handle None.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not access the remote catalog repository or resolve main to the supplied commit; the exact revision of the supplied checkout cannot be independently verified.",
+  "Could not run Slicer, build the extension, execute tests, or inspect CI results.",
+  "Could not independently retrieve OpenDose licensing terms or validate the numerical data and medical methodology against external references.",
+  "Binary test data and generated example PDF were not inspected."
+ ],
+ "questions_for_author": [
+  "Can the catalog branch main be resolved to the supplied commit and the extension build verified by available CI?"
+ ]
+}

@@ -1,0 +1,162 @@
+{
+ "purpose": "Provides a 3D Slicer module that runs the whitematteranalysis (WMA) tractography parcellation pipeline with the ORG atlas, for diffusion researchers. It installs WMA via pip, downloads a large atlas, and runs external WMA scripts on user-selected fiber bundles.",
+ "summary": "The extension will not build as submitted. The module CMake file names AnatomcalTractParcellation.py, but the actual script is AnatomicalTractParcellation.py, so slicerMacroBuildScriptedModule fails. Beyond that, the code has several concerns: it modifies the user's global git config, pip-installs WMA unpinned from GitHub HEAD, and runs os.system(\"rm -rf ...\") with unquoted user-chosen paths. It also has an undefined variable that breaks atlas download, and it depends on the SlicerDMRI fibertractmeasurements module without declaring it. I did not inspect the build_subdirectory \"inner-build\" or the source revision, so those remain unverified.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No exfiltration or obfuscation seen. Concerns are unpinned pip install from a GitHub HEAD (line 527), global git config changes (lines 524-526), and os.system rm -rf with unquoted user paths (lines 1199-1210). Inspected the full module .py file."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "installWMA runs 'git config --global' twice (lines 524-526) and pip-installs whitematteranalysis into Slicer's shared Python environment (line 527). The install is behind a user confirmation dialog, which mitigates it partly."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "AnatomicalTractParcellation/CMakeLists.txt sets MODULE_NAME to AnatomcalTractParcellation and lists ${MODULE_NAME}.py, but the file in the repo is AnatomicalTractParcellation.py. The script list therefore references a missing file. The EXTENSION_DEPENDS and build_dependencies match ('NA' and []), but the WMA and SlicerDMRI runtime dependencies are not declared."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "License.txt is the 3D Slicer BSD-style contribution/software license, which permits distribution. The WMA package license and the ORG atlas (about 4 GB, downloaded at runtime) terms are not stated in the repo."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "downloadAtlas uses an undefined name 'location' (line 537), so the atlas download path fails. Line 1123 relies on slicer.modules.fibertractmeasurements without a dependency declaration. Lines 943-944 and 987-988 compute importlib lookups and then overwrite them, so the first lookup can raise IndexError. Several other issues are minor."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README gives a usage tutorial, but the test in AnatomicalTractParcellation/Testing/Python/CMakeLists.txt is commented out, so there are no automated tests. Clinical-use disclaimer is absent; the Slicer license says research-only."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "Module CMake references a script file name that does not exist",
+   "file": "AnatomicalTractParcellation/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 6,
+   "evidence": "set(MODULE_NAME AnatomcalTractParcellation)\n\nset(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )",
+   "explanation": "MODULE_NAME is misspelled 'AnatomcalTractParcellation', and the script list is built from it. The actual file is AnatomicalTractParcellation.py, so slicerMacroBuildScriptedModule will fail at configure time (and the resource list references the misspelled UI/icon names, which do exist). The extension cannot be built or loaded as submitted.",
+   "suggestion": "Rename the script to match MODULE_NAME, or set MODULE_NAME to AnatomicalTractParcellation and make the UI/icon names consistent. Re-check slicer_add_python_unittest on line 27.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Changes user's global git configuration",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 521,
+   "line_end": 527,
+   "evidence": "subprocess.run([\"git\", \"config\", \"--global\", \"http.version\", \"HTTP/1.1\"])\n        # Modify the http.postBuffer configuration\n        subprocess.run([\"git\", \"config\", \"--global\", \"http.postBuffer\", \"524288000\"])",
+   "explanation": "Clicking 'Install WMA' runs 'git config --global' to change http.version and http.postBuffer for the user's entire git setup, not only for this extension. This persists after the module is used and affects other git operations on the machine.",
+   "suggestion": "Pass the settings per command via environment (GIT_CONFIG_* variables) or only in the process that needs them; do not write to the global config, or ask the user first.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Unpinned pip install of WMA from GitHub HEAD into Slicer's Python",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 527,
+   "line_end": 527,
+   "evidence": "slicer.util.pip_install('git+https://github.com/SlicerDMRI/whitematteranalysis.git')",
+   "explanation": "WMA is installed from the moving master branch of a GitHub repository with no version pin or hash. Whatever is at HEAD is executed in Slicer's Python, and its dependencies can change or downgrade packages Slicer bundles. The user confirms via a dialog, but the dialog does not disclose the source or version.",
+   "suggestion": "Pin to a tagged release or commit, and check that its requirements do not downgrade Slicer-bundled packages (numpy, vtk, etc.).",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Shell commands with unquoted user-chosen paths delete files",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1197,
+   "line_end": 1210,
+   "evidence": "os.system(f\"rm -rf {outputFolderPath}/TractRegistration/*/output_tractography/*vtk\")\n        os.system(f\"rm -rf {outputFolderPath}/TractRegistration/*/iteration*\")\n        os.system(f\"rm -rf {outputFolderPath}/FiberClustering/InitialClusters/*\")",
+   "explanation": "Cleanup builds 'rm -rf' commands with string formatting and runs them via os.system (a shell). outputFolderPath comes from a user-selected folder. Paths containing shell metacharacters (for example '$', ';', backticks, or quotes) can break the command or run unintended commands; the space-to-underscore replacement only applies in one browse handler and does not cover directory-mode subfolders. The wildcard deletions also depend on the path being correct.",
+   "suggestion": "Use shutil.rmtree / glob with Python path operations rather than os.system; never build shell strings from user paths.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Atlas download references undefined variable and always fails",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 535,
+   "line_end": 543,
+   "evidence": "wm_download_anatomically_curated_atlas = os.path.join(os.path.dirname(pythonSlicerExecutablePath), '..', 'lib', 'Python', location, 'wm_download_anatomically_curated_atlas.py')",
+   "explanation": "In downloadAtlas, 'location' is only defined inside Mainoperation, not in this function. The os.path.join call raises NameError, which the except block only logs. The next line then uses the undefined name, so the download cannot start and the user is told the download failed or sees a traceback.",
+   "suggestion": "Define location (os.name == 'nt' -> 'Scripts', else 'bin') inside downloadAtlas, and handle the missing-script case by stopping instead of continuing.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Depends on SlicerDMRI's FiberTractMeasurements module without declaring it",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1123,
+   "line_end": 1123,
+   "evidence": "FiberTractMeasurementsCLI = slicer.modules.fibertractmeasurements.path #find and store the path of cli-module \"FiberTractMeasurements\"",
+   "explanation": "The pipeline calls slicer.modules.fibertractmeasurements.path, which exists only if the SlicerDMRI extension is installed. The extension declares no dependencies in CMake (EXTENSION_DEPENDS 'NA') or in the catalog entry (build_dependencies []), so users get an AttributeError at the diffusion-measurement stage after the expensive registration and clustering steps have already run.",
+   "suggestion": "Declare SlicerDMRI in EXTENSION_DEPENDS and build_dependencies (and self.parent.dependencies), or check for the module before starting the pipeline.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead importlib lookups overwritten; the first can crash",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 943,
+   "line_end": 944,
+   "evidence": "wm_register_to_atlas_new = [str(p) for p in importlib.metadata.files('whitematteranalysis') if \"wm_register_to_atlas_new.py\" in str(p)][0]\n      wm_register_to_atlas_new = os.path.join(os.path.dirname(pythonSlicerExecutablePath), '..', 'lib', 'Python', location, 'wm_register_to_atlas_new.py')",
+   "explanation": "Several steps first compute a script path by indexing into importlib.metadata.files(...)[0], which raises IndexError if the file is missing. The result is then overwritten by a hard-coded path, so the lookup is pointless and the import-time crash is a hazard.",
+   "suggestion": "Remove the dead lookups, or use the lookup result consistently; validate the script exists before launching.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unassigned variable on Windows/POSIX core-count failure, and literal placeholder in message",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1119,
+   "line_end": 1119,
+   "evidence": "print(\"ERROR: Appending clusters into anatomical tracts failed. There should be 73 resulting fiber clusters, but only $numfiles generated.\")",
+   "explanation": "available_cores is only set if the wmic output contains a digit line; otherwise line 353 raises NameError when building the thread slider. The error message on line 1119 contains a literal '$numfiles' because the f-prefix is missing.",
+   "suggestion": "Initialize available_cores with a default (e.g., os.cpu_count()), and use an f-string on line 1119.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests; unit test commented out",
+   "file": "AnatomicalTractParcellation/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The only test hook is commented out, so the pipeline and the Qt UI have no automated coverage; regressions like the undefined 'location' and the missing file would not be caught.",
+   "suggestion": "Add at least a smoke test that loads the module and checks the WMA/atlas status helpers without network access.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Licenses for WMA and ORG atlas not stated",
+   "file": "License.txt",
+   "line_start": 1,
+   "line_end": 10,
+   "evidence": "3D Slicer Contribution and Software License Agreement (\"Agreement\")\nVersion 1.0 (December 20, 2005)",
+   "explanation": "The repo license is the 3D Slicer BSD-style agreement, which allows redistribution. The WMA package and the ~4 GB ORG atlas that the module downloads at runtime have no license statement in the repo; users should be told the terms.",
+   "suggestion": "Document the terms of WMA and the ORG atlas in the README and the module help text.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "The catalog entry's build_subdirectory 'inner-build' was not present in the provided file list; I could not confirm it exists in the source repo.",
+  "scm_revision 'main' is a moving branch; I did not resolve it or inspect the commit actually built.",
+  "The .ui file and icons were not read; I only confirmed their names exist.",
+  "Runtime behavior of WMA scripts, the atlas server, and the SlicerDMRI CLI was not verified; nothing was executed.",
+  "The WMA package source on GitHub was not inspected.",
+  "Slicer API behavior (e.g., slicer.util.loadScene clearing the scene) was not verified against the target Slicer version."
+ ],
+ "questions_for_author": []
+}

@@ -1,0 +1,142 @@
+{
+ "purpose": "DeCA (Dense Correspondence Analysis) is a SlicerMorph extension for biologists doing 3D geometric morphometrics: it builds a dense-correspondence atlas from a set of surfaces plus homologous landmarks, propagates dense semi-landmarks to every specimen (DeCAL), optionally runs an asymmetry analysis, and visualizes per-specimen shape/asymmetry heat maps.",
+ "summary": "Reviewed the catalog entry, CMake files, LICENSE, README, docs and the 2109-line DeCA/DeCA.py. No malicious or concealed behavior, no telemetry, no eval/exec/pickle, no bundled binaries or model weights; BSD-2-Clause license permits distribution. Main issues are non-blocking: an unguarded `slicer.util.pip_install('scipy')` fallback that can modify Slicer's bundled scipy, an `EXTENSION_DEPENDS \"SlicerMorph\"` / `build_dependencies: []` mismatch, a `generateNewAtlas` error path that returns None and is unpacked by callers, hardcoded developer absolute paths in an unused function, and `os.makedirs` without `exist_ok` in the subsetting handler. Recommend merge with these fixed opportunistically.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched DeCA/DeCA.py for network, subprocess, eval/exec, pickle, torch and environment access: the only hits are two documentation URLs, two shutil.rmtree calls on temp folders the module itself created inside its own timestamped output folder (lines 666-667), and one pip_install (rated under environment). No telemetry, no uploads, no obfuscation, no reviewer-directed text in any file I read."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "DeCA/DeCA.py:1926 calls slicer.util.pip_install('scipy') as a fallback; scipy is bundled with Slicer, so this would install an unpinned PyPI scipy over the bundled one. All other heavy imports (scipy, json, MergeMarkups) are inside functions; numpy is imported at module top but ships with Slicer."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs DeCA.py and the icon via slicerMacroBuildScriptedModule, and the module imports nothing else from the repo, so loading should work; however CMakeLists.txt:13 declares EXTENSION_DEPENDS \"SlicerMorph\" while the catalog entry has \"build_dependencies\": []."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard BSD 2-Clause text (Copyright (c) 2025, SlicerMorph Project) permitting redistribution; no third-party code, weights or datasets are bundled, and the only runtime dependency (scipy) is BSD-licensed."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions with progress callbacks, batch scene state, node cleanup and a re-entrancy guard; but generateNewAtlas returns None on alignment failure while callers unpack its result, denseCorrespondenceCPD contains hardcoded /Users/sararolfe paths, and onSubsetApplyButton calls os.makedirs without exist_ok."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README documents the three modules, links three SlicerMorph tutorials and two peer-reviewed citations, and docs/KD-fast-correspondence-eval.md documents the opt-in fast correspondence method with data and figures; the module registers a unittest via slicer_add_python_unittest in DeCA/CMakeLists.txt:25."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unpinned `slicer.util.pip_install('scipy')` fallback can overwrite Slicer's bundled scipy",
+   "file": "DeCA/DeCA.py",
+   "line_start": 1924,
+   "line_end": 1927,
+   "evidence": "        except ImportError:\n          try:\n            slicer.util.pip_install('scipy')\n            from scipy.spatial import cKDTree",
+   "explanation": "When the user ticks \"Compute fast correspondences\" and `from scipy.spatial import cKDTree` raises ImportError, the module silently installs the latest scipy from PyPI into Slicer's shared Python environment without asking. scipy is bundled with Slicer, so this path would replace/downgrade the bundled build (and can pull a numpy incompatible with Slicer's VTK/numpy), affecting every other module and extension for that user. The path is unlikely to trigger on a stock Slicer (scipy is present), which is why I rate it minor rather than blocking, but the fallback should not modify the shared environment.",
+   "suggestion": "Drop the pip_install and just log the warning and fall back to the exact vtkCellLocator path (which the code already does when cKDTree stays None); or ask the user for explicit confirmation before installing anything.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "EXTENSION_DEPENDS \"SlicerMorph\" does not match the catalog entry's empty build_dependencies",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "set(EXTENSION_DEPENDS \"SlicerMorph\") # Specified as a space separated string, a list or 'NA' if any",
+   "explanation": "The extension source declares a build dependency on SlicerMorph, but the catalog entry has \"build_dependencies\": [] and DeCA.py sets `self.parent.dependencies = []` (line 30). The build system uses the catalog entry to order/install dependencies, so the two disagree about whether SlicerMorph is required. In practice the only SlicerMorph use is `import MergeMarkups` inside runMergeLandmarks (line 1185), which is guarded and degrades gracefully, so this is a metadata inconsistency rather than a broken build.",
+   "suggestion": "Either add \"SlicerMorph\" to the entry's build_dependencies (and keep EXTENSION_DEPENDS), or drop EXTENSION_DEPENDS and document SlicerMorph as an optional runtime dependency for the merge step.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "generateNewAtlas returns None on alignment failure but callers unpack its result",
+   "file": "DeCA/DeCA.py",
+   "line_start": 659,
+   "line_end": 661,
+   "evidence": "    except ValueError as errorText:\n      log.appendPlainText(str(errorText))\n      return",
+   "explanation": "When runAlign raises ValueError (e.g. mismatched mesh/landmark sets), generateNewAtlas logs the message and returns None. Both call sites then do `self.atlasModel, self.atlasLMs = self.generateNewAtlas(...)` (lines 634 and 733), which raises `TypeError: cannot unpack non-iterable NoneType object` instead of showing the intended error. The user sees a Python traceback in the Slicer console and the run aborts without the logged explanation being the last thing they see.",
+   "suggestion": "Return `(None, None)` and have callers check for None and return early, or raise and catch at the call site.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Hardcoded developer absolute paths in denseCorrespondenceCPD",
+   "file": "DeCA/DeCA.py",
+   "line_start": 1866,
+   "line_end": 1871,
+   "evidence": "        plyWriterSubject.SetFileName(\"/Users/sararolfe/Dropbox/SlicerWorkspace/SMwSML/Data/UBC/DECAOutCPD/\" + str(i) + \".ply\")",
+   "explanation": "This function writes error-check meshes to a fixed path on the original author's machine. On any other computer the directory does not exist, so the PLY writes fail (or, worse, silently write nowhere) whenever this code path is used; it also leaks the developer's local directory layout into the distributed source. The active pipeline uses denseSurfaceCorrespondencePair with self.errorCheckPath instead, so this looks like dead code, but it is reachable if anything calls denseCorrespondenceCPD.",
+   "suggestion": "Delete denseCorrespondenceCPD, or route its output through the user-selected errorChecking folder like denseSurfaceCorrespondencePair does.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Subsetting handler creates its output folder without exist_ok and without error handling",
+   "file": "DeCA/DeCA.py",
+   "line_start": 850,
+   "line_end": 856,
+   "evidence": "    topDir = os.path.dirname(self.DCLLandmarkDirectory.currentPath)\n    lmDirectorySubset = os.path.join(topDir, \"DeCALSubset\")\n    os.makedirs(lmDirectorySubset)",
+   "explanation": "Running \"Run subsetting\" a second time on the same DeCAL output raises FileExistsError, which is not caught, so the click produces an unhandled exception in the GUI instead of a message. The handler also does not set the shared self._busy guard used by the other three run handlers, and it assigns the (None) return value of runSubsetLandmarks back into lmDirectorySubset, which is harmless but shows the flow was not exercised.",
+   "suggestion": "Use `os.makedirs(lmDirectorySubset, exist_ok=True)` inside a try/except that reports failures to the user, and set/clear self._busy around the work.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Long computations run on the GUI thread and pump the event loop",
+   "file": "DeCA/DeCA.py",
+   "line_start": 520,
+   "line_end": 527,
+   "evidence": "      progressBar.setFormat(f\"{message}: {current}/{total}\")\n      slicer.app.processEvents()",
+   "explanation": "Atlas building and dense correspondence run synchronously in the button handler and call slicer.app.processEvents() to keep the progress bar alive. The author added a self._busy re-entrancy guard (lines 51-56) for the three main handlers, which mitigates the classic re-entrancy hazard, but the GUI still blocks for hours on large datasets and the guard is not applied to onSubsetApplyButton or onGetPointNumberButton.",
+   "suggestion": "Consider a cliLogic/worker-thread or slicer.cli.run-based design so long runs do not depend on processEvents(); at minimum apply the _busy guard to every handler that touches shared state.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Bare except blocks hide failures",
+   "file": "DeCA/DeCA.py",
+   "line_start": 511,
+   "line_end": 512,
+   "evidence": "    except:\n      logging.debug('Result directory failed: Could not create output folder')",
+   "explanation": "setUpDeCADir swallows every exception (including permission errors and disk-full) at debug level and returns an empty dict; the caller then only says 'Output folders could not be created'. Similar bare `except:` blocks around loadModel/loadMarkups (lines 622, 722) and onSubjectIDSelect (line 567) discard the underlying reason, making user-side diagnosis hard.",
+   "suggestion": "Catch OSError explicitly and surface the exception text in the module log panel.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No automated module test is registered",
+   "file": "DeCA/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The Testing/Python CMakeLists is entirely commented out, so no dedicated module test is built; the only test hook is slicer_add_python_unittest on DeCA.py in DeCA/CMakeLists.txt:25. For a research tool whose outputs feed published morphometrics, a small end-to-end test on a couple of sample meshes would catch regressions such as the ones noted above.",
+   "suggestion": "Add a minimal test with two or three tiny meshes/landmark sets exercising runAlign + runDeCAL and asserting point counts and file outputs.",
+   "confidence": "medium"
+  }
+ ],
+ "not_checked": [
+  "DeCA/DeCA.py lines 1000-1044, 1310-1860 and 2011-2109 were not read in full (runMirroring, runAlign, runDCAlign, runMean, importLandmarks/importMeshes, procrustesImposition, the unittest class at the end), so those functions were only assessed indirectly.",
+  "The two GitHub Actions workflows (.github/workflows/claude.yml, claude-code-review.yml) were not inspected; they run in the extension's own repository, not in Slicer, but I cannot rule out that they expose secrets or execute PR-supplied code.",
+  "The exact source revision could not be resolved: the catalog entry pins scm_revision \"main\" (a moving branch), so the reviewed code is the working tree provided, not a verified commit 52cdb49.",
+  "No build or load test was possible (no Slicer, no CMake run), so I could not confirm the extension actually builds or that the module loads from the catalog entry.",
+  "docs/data/*.csv and docs/figures/*.png were not opened; I did not verify whether the per-specimen CSVs contain any identifying information.",
+  "The claim in docs/KD-fast-correspondence-eval.md that the fast method is off by default and bit-identical when unchecked was verified only at the UI level (fastCorrespondenceCheckBoxDCL.checked = False, line 352) and by reading _closestPointsToMesh; the numerical results were not reproduced."
+ ],
+ "questions_for_author": [
+  "Why does the fast-correspondence path call slicer.util.pip_install('scipy') at all, given scipy ships with Slicer? Would you accept removing it and falling back to the exact vtkCellLocator path?",
+  "Should SlicerMorph be listed in the catalog entry's build_dependencies, or is it intended as an optional runtime dependency only for the merge step?",
+  "Is denseCorrespondenceCPD (with the /Users/sararolfe/... paths) still used anywhere, or can it be deleted?"
+ ]
+}

@@ -1,0 +1,238 @@
+{
+ "purpose": "A Slicer module that parcellates subject diffusion-MRI tractography into anatomical white-matter tracts by driving the external `whitematteranalysis` (WMA) command-line tools and the ORG-800FC-100HCP atlas, then loads the resulting tracts back into Slicer. It is aimed at diffusion-MRI researchers doing automated tract parcellation.",
+ "summary": "The extension's purpose is legitimate and I found no data exfiltration, telemetry, obfuscation, or reviewer-directed text. However the catalog entry cannot produce a working module: `AnatomicalTractParcellation/CMakeLists.txt` sets `MODULE_NAME AnatomcalTractParcellation` (typo) while the only script is `AnatomicalTractParcellation.py`, so the build references a nonexistent file and the class name would not match the registered module name. There are also real safety/soundness problems: unquoted `os.system(\"rm -rf ...\")` on a user-chosen path, deletion of any scene node whose name starts with `cluster`, an unpinned `pip_install` from a git branch plus `git config --global` changes, and a Linux/Windows core-count probe that raises during widget setup.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No network transmission of images/identifiers, no telemetry, no eval/exec/pickle, and no reviewer-directed text (searched the whole repo). But `os.system(f\"rm -rf {outputFolderPath}/...\")` at lines 1199-1210 interpolates a user-chosen path into a shell command, and lines 1213-1217 delete every scene node whose name starts with 'cluster'."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "`installWMA()` runs `slicer.util.pip_install('git+https://github.com/SlicerDMRI/whitematteranalysis.git')` (unpinned moving branch) into Slicer's shared Python, and also rewrites the user's global git config (`git config --global http.version/postBuffer`, lines 524-526). Installation is user-initiated behind a confirmation dialog, so it is not an import-time side effect, but the dependency set of WMA (and any numpy/scipy downgrades it may force) is not pinned or declared."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "`AnatomicalTractParcellation/CMakeLists.txt` line 2 sets `MODULE_NAME AnatomcalTractParcellation`, so `MODULE_PYTHON_SCRIPTS` points at `AnatomcalTractParcellation.py`, which does not exist in the repository (the file is `AnatomicalTractParcellation.py`); the module class is also named `AnatomicalTractParcellation`, so the module would not load even if the file were renamed. Icon/screenshot URLs in the top-level CMakeLists are malformed (`...SlicerTractParcellation%20/main/image.png`)."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "`License.txt` is the 3D Slicer BSD-style license, which permits distribution of the extension itself, and Part B item 4 states the research-only/no-FDA-approval disclaimer. The repository does not state the terms of the third-party WMA package it pip-installs or of the ~4 GB ORG atlas it downloads, while README lines 44-45 say 'The contents of this repository are released under a Slicer license'."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Widget setup probes CPU count with `sysctl -n hw.ncpu` on any posix system (fails on Linux) and `wmic` on Windows (removed in recent Windows), raising during `setup()`; `run_registration` (line 961) and `location` (line 537) are undefined names; `exit()` is called inside library code; all heavy work runs on the GUI thread with errors only printed to the console. No automated tests are enabled."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents the workflow and there is a PowerPoint tutorial in releases, but there is no sample data, no enabled tests (`Testing/Python/CMakeLists.txt` has the test commented out), no validation/provenance information for the ORG atlas, and the README refers to a 'TractParcellation' module that does not match the actual module name."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "MODULE_NAME typo makes the build reference a nonexistent Python file",
+   "file": "AnatomicalTractParcellation/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 7,
+   "evidence": "set(MODULE_NAME AnatomcalTractParcellation)\n\n#-----------------------------------------------------------------------------\nset(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )",
+   "explanation": "The module directory contains `AnatomicalTractParcellation.py`, but CMake sets `MODULE_NAME` to `AnatomcalTractParcellation` (missing 'i'). `MODULE_PYTHON_SCRIPTS` therefore resolves to `AnatomcalTractParcellation.py`, which does not exist, so CMake configuration of the extension fails (cannot find source file) and no module is produced. The catalog entry is therefore not mechanically usable.",
+   "suggestion": "Set `MODULE_NAME` to `AnatomicalTractParcellation` (and rename the icon/UI resources accordingly, or keep the resource names consistent with the module name).",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Module class name does not match the registered module name",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 21,
+   "line_end": 21,
+   "evidence": "class AnatomicalTractParcellation(ScriptedLoadableModule):",
+   "explanation": "Slicer's scripted-module loader instantiates the class whose name equals the module name. The script defines `class AnatomicalTractParcellation(ScriptedLoadableModule)` and `class AnatomicalTractParcellationWidget`, while the module is registered as `AnatomcalTractParcellation`; even after fixing the file name, the module would fail to load with 'no module class found'.",
+   "suggestion": "Make the CMake `MODULE_NAME`, the script file name, the UI file name and the Python class names all identical.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Unquoted `rm -rf` shell command built from a user-chosen path",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1197,
+   "line_end": 1210,
+   "evidence": "    if not CleanMode:\n        print(\"<wm_apply_ORG_atlas_to_subject> Clean files using maximal removal.\")\n        os.system(f\"rm -rf {outputFolderPath}/TractRegistration/*/output_tractography/*vtk\")\n        os.system(f\"rm -rf {outputFolderPath}/TractRegistration/*/iteration*\")\n        os.system(f\"rm -rf {outputFolderPath}/FiberClustering/InitialClusters/*\")",
+   "explanation": "Cleanup is done with `os.system` on an f-string containing `outputFolderPath`, which comes from the output-folder selector. A path containing shell metacharacters (`;`, `$(...)`, backticks, spaces) is executed by the shell, and the deletion targets directories inside whatever folder the user picked (e.g. a pre-existing `FiberClustering` tree in that folder is removed without a per-file confirmation). On Windows `rm -rf` does not exist, so the cleanup silently fails and multi-GB intermediates are left behind.",
+   "suggestion": "Use `shutil.rmtree`/`os.remove` on explicit, validated paths (no shell), refuse to run when the output folder is empty, and implement the Windows path separately.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Deletes unrelated scene nodes whose name starts with 'cluster'",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1212,
+   "line_end": 1217,
+   "evidence": "    scene = slicer.mrmlScene\n    for node in scene.GetNodesByClass('vtkMRMLNode'):\n        # Check whether the node name starts with \"cluster\"\n        if node.GetName().startswith('cluster'):\n            # Remove nodes from the scene\n            scene.RemoveNode(node)",
+   "explanation": "After processing, the code iterates all MRML nodes and removes every node whose name starts with `cluster`, regardless of whether the extension created it. A user who has loaded their own node named e.g. 'cluster_tracts' loses it from the scene without confirmation; the node is also removed while iterating the scene's node collection.",
+   "suggestion": "Track the node IDs created by this run and remove only those, or skip the removal entirely.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip install from a git branch plus global git config changes",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 521,
+   "line_end": 527,
+   "evidence": "  def installWMA():\n    if os.name == 'posix':\n      # Modify the http.version configuration\n      subprocess.run([\"git\", \"config\", \"--global\", \"http.version\", \"HTTP/1.1\"])\n      # Modify the http.postBuffer configuration\n      subprocess.run([\"git\", \"config\", \"--global\", \"http.postBuffer\", \"524288000\"])\n    slicer.util.pip_install('git+https://github.com/SlicerDMRI/whitematteranalysis.git')",
+   "explanation": "`installWMA()` installs `git+https://github.com/SlicerDMRI/whitematteranalysis.git` (branch tip, no version/hash) into Slicer's shared Python, so every user gets whatever code is on that branch at install time and the result is not reproducible; WMA's own dependencies (numpy/scipy/dipy etc.) are installed into the same environment and may conflict with or downgrade packages Slicer bundles. The same function also permanently rewrites the user's global git configuration (`http.version`, `http.postBuffer`) outside Slicer.",
+   "suggestion": "Pin a released WMA version (or a commit hash), show the user the resolved requirements before installing, and avoid modifying the user's global git config (use `-c` options on the single git invocation instead).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "CPU-count probe raises during widget setup on Linux and recent Windows",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 336,
+   "line_end": 353,
+   "evidence": "      if os.name == 'posix':\n        command = \"sysctl -n hw.ncpu\"\n        output = subprocess.check_output(command, shell=True)\n        # Decode the bytes output to string and get the available CPU core count\n        available_cores = int(output.decode().strip())",
+   "explanation": "`setup()` runs `sysctl -n hw.ncpu` for every posix system; on Linux that key does not exist, so `subprocess.check_output` raises `CalledProcessError` and the module widget fails to build. On Windows, `wmic` is deprecated/removed in recent Windows 11 builds, giving the same failure, and `available_cores` is left unbound if neither branch matches. The module is therefore unusable on Linux out of the box.",
+   "suggestion": "Use `os.cpu_count()` (or `qt.QThread.idealThreadCount()`) with a fallback default, and wrap the probe in try/except.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Undefined names `run_registration` and `location`",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 956,
+   "line_end": 962,
+   "evidence": "    elif RegMode == \"affine + nonlinear\":\n        RegTractography = os.path.join(RegistrationFolder, caseID+\"_reg\", \"output_tractography\", caseID+\"_reg_reg.vtk\")\n        if not os.path.isfile(RegTractography):\n            if input_tractography_path:\n                commandLine = [pythonSlicerExecutablePath, wm_register_to_atlas_new, \"-mode\", \"affine\", input_tractography_path, os.path.join(RegAtlasFolder, \"registration_atlas.vtk\"), RegistrationFolder]\n                registration_output = run_registration(commandLine)",
+   "explanation": "In the 'affine + nonlinear' branch, `registration_output = run_registration(commandLine)` calls a function that is never defined, so that registration mode always raises `NameError` after the first affine step. In `downloadAtlas()`, `location` is undefined on line 537; the resulting `NameError` is swallowed by the broad `except`, leaving the metadata-derived path in place, which hides the defect and makes the behaviour accidental.",
+   "suggestion": "Remove the undefined call (use `launchConsoleProcess`/`logProcessOutput` like the other steps) and define `location` before use in `downloadAtlas()`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "`exit()` called inside library code",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 758,
+   "line_end": 780,
+   "evidence": "    if not os.path.isdir(inputDirectory):\n        print(\"Error: Input directory\", inputDirectory, \"does not exist.\")                \n        exit()",
+   "explanation": "`python_harden_transform` calls `exit()` on missing input directory, missing transform file, etc. In Slicer's embedded interpreter this raises `SystemExit` from a Qt slot, which can terminate the application instead of reporting the problem to the user.",
+   "suggestion": "Raise a normal exception or return an error and show it with `slicer.util.errorDisplay`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "'Save intermediate result' checkbox does not preserve intermediates",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1197,
+   "line_end": 1210,
+   "evidence": "    else:\n        print(\"<wm_apply_ORG_atlas_to_subject> Clean files using minimal removal.\")\n        os.system(f\"rm -rf {outputFolderPath}/FiberClustering/InitialClusters\")\n        os.system(f\"rm -rf {outputFolderPath}/FiberClustering/TransformedClusters\")",
+   "explanation": "`CleanMode` is set from the checkbox labelled 'Save intermediate result', but both branches of the cleanup delete `FiberClustering/InitialClusters` and `FiberClustering/TransformedClusters`; only the extra deletions differ. Checking the box therefore still destroys the intermediate clustering results the user asked to keep.",
+   "suggestion": "Skip all deletions when the user asked to keep intermediates, and fix the inverted naming.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Multi-hour processing on the GUI thread; failures only printed",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 972,
+   "line_end": 975,
+   "evidence": "    if not os.path.isfile(RegTractography):\n        print(\"\")\n        print(\"ERROR: Tractography registration failed. The output registered tractography data can not be found.\")\n        print(\"\")",
+   "explanation": "`launchConsoleProcess` + `logProcessOutput` block the main thread for the whole registration/clustering pipeline (the dialogs themselves warn 'Slicer will be freezing'), and every failure path (registration, clustering, outlier removal, measurements) only prints to the Python console rather than showing an error dialog or progress bar, so a user can end up with an incomplete result and no visible error.",
+   "suggestion": "Run the pipeline in a `cli`/`qt.QTimer`-driven worker with progress reporting, and surface failures with `slicer.util.errorDisplay`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Blanket `os.rename` over the output folder can overwrite files",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 1235,
+   "line_end": 1239,
+   "evidence": "        for filename in os.listdir(AnatomicalTractsFolder):\n          file_path = os.path.join(AnatomicalTractsFolder, filename)\n          new_filename = filename.replace(\"&\", \"_\")\n          new_file_path = os.path.join(AnatomicalTractsFolder, new_filename)\n          os.rename(file_path, new_file_path)",
+   "explanation": "Every file in `AnatomicalTractsFolder` is renamed with '&' replaced by '_', including non-.vtp files; on POSIX `os.rename` silently overwrites an existing target, so a pre-existing file with the normalized name is destroyed.",
+   "suggestion": "Only rename .vtp files and skip when the target already exists.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Apply button enabled by default; `onSelect` references a nonexistent widget",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 431,
+   "line_end": 432,
+   "evidence": "  def onSelect(self):\n    self.applyButton.enabled = self.inputSelector.currentNode() and self.outputSelector.currentNode()",
+   "explanation": "`onSelect` uses `self.outputSelector`, which is never created, and it is never connected to any signal, so the Apply button stays enabled from the start. Clicking Apply with no input mode selected silently does nothing, and with no output folder selected the run writes into the current working directory and then fails in `os.makedirs('')`.",
+   "suggestion": "Validate loadmode, input and output folder in `onApplyButton` and report a clear message; remove or fix `onSelect`.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Malformed icon/screenshot URLs pointing at a different repository",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 12,
+   "evidence": "set(EXTENSION_ICONURL \"https://raw.githubusercontent.com/JoshuaKening/SlicerTractParcellation%20/main/image.png\")\nset(EXTENSION_SCREENSHOTURLS \"https://raw.githubusercontent.com/JoshuaKening/SlicerTractParcellation%20/main/Screenshot.png\")",
+   "explanation": "The icon and screenshot URLs contain an encoded space in the repository name (`SlicerTractParcellation%20/main/...`) and point to `JoshuaKening/SlicerTractParcellation` rather than the catalog's `SlicerDMRI/SlicerTractParcellation`, so the extension manager will not display the icon/screenshots.",
+   "suggestion": "Point the URLs at the canonical SlicerDMRI repository without the stray `%20`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "4 GB atlas downloaded into the extension's install directory",
+   "file": "AnatomicalTractParcellation/AnatomicalTractParcellation.py",
+   "line_start": 542,
+   "line_end": 545,
+   "evidence": "    atlasBasepath = os.path.join(os.path.abspath(os.path.dirname(__file__)), \"Resources\")\n    commandLine = [pythonSlicerExecutablePath, wm_download_anatomically_curated_atlas, atlasBasepath, '-atlas', 'ORG-800FC-100HCP']",
+   "explanation": "`downloadAtlas()` passes the extension's own `Resources` folder as the destination, i.e. inside the Slicer installation. For system-wide or read-only installs the download fails, and the data is not in a user-chosen or per-user location; the atlas is also not cleaned up or versioned by the extension.",
+   "suggestion": "Download into a user-writable location (e.g. `slicer.app.cachePath` or a user-selected folder) and let the user choose it.",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Third-party WMA and ORG atlas terms not documented",
+   "file": "README.md",
+   "line_start": 44,
+   "line_end": 45,
+   "evidence": "# License\nThe contents of this repository are released under a [Slicer license](https://github.com/Slicer/Slicer/blob/main/License.txt).",
+   "explanation": "The repository ships the Slicer BSD license and README states 'The contents of this repository are released under a Slicer license', but the extension installs the third-party `whitematteranalysis` package from GitHub and downloads the ~4 GB ORG-800FC-100HCP atlas at runtime; neither the WMA license nor the atlas usage terms are reproduced or referenced in the repository, so users are not told what terms apply to the data they download.",
+   "suggestion": "State the license of whitematteranalysis and the terms of use for the ORG atlas (with a link) in the README and in the download confirmation dialog.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests and no sample data",
+   "file": "AnatomicalTractParcellation/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "\n#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "`Testing/Python/CMakeLists.txt` has the only test registration commented out, and `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)` expects a test class in the module script that does not exist, so nothing verifies that the pipeline runs. There is no sample tractography dataset, and the tutorial exists only as a PowerPoint in releases.",
+   "suggestion": "Add a minimal test (e.g. widget creation plus a small synthetic tractography run) and a small sample dataset.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision b00b37f293c698e028a0b399d82f4eec9b1eb9c3 could not be resolved or diffed; I reviewed the files as provided in the repository snapshot.",
+  "The `whitematteranalysis` package itself (installed at runtime from a git branch) was not inspected: its dependency list, whether it pins/downgrades numpy/scipy, and its license are unknown.",
+  "The ORG-800FC-100HCP atlas contents and its terms of use (dmri.slicer.org/atlases) were not accessible.",
+  "No build or Slicer run was performed, so the CMake failure and the Linux `sysctl` failure are inferred from the source, not observed.",
+  "Binary assets (Screenshot.png, image.png, icon files) were not inspected beyond their sizes."
+ ],
+ "questions_for_author": [
+  "Is the `AnatomcalTractParcellation` spelling in CMakeLists.txt intentional, and how is the module expected to load given the script is named `AnatomicalTractParcellation.py`?",
+  "Which version/commit of `whitematteranalysis` is supported, and what are its license and dependency constraints?",
+  "What are the terms of use for the ORG atlas that the module downloads, and where should it be stored for non-admin Slicer installs?",
+  "Why is cleanup implemented with `os.system('rm -rf ...')` rather than Python file APIs, and how is it supposed to work on Windows?"
+ ]
+}

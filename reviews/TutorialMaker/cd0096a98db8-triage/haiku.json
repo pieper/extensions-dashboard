@@ -1,0 +1,113 @@
+{
+ "purpose": "TutorialMaker is a Slicer scripted module that lets researchers record, screenshot-annotate and export illustrated 3D Slicer tutorials, with optional fetching of tutorial scripts from a GitHub repository. It is aimed at Slicer users who write or present tutorials.",
+ "summary": "I read the catalog entry, the top-level and module CMakeLists, TutorialMaker.py, GitTools.py, parts of TutorialUtils.py, CreateTutorial.py, TutorialEditor.py, Annotations.py and the Testing scripts. I found no malicious or concealed behaviour. Concerns are: tutorial sources fetched from GitHub are written into the module's Testing folder and then executed via importlib after AST-free regex rewriting; tests download data from Dropbox with no checksum; and the catalog pins \"main\" rather than a commit. Entry packaging looks plausible but I did not build it. Recommend fixes before wider release, not rejection.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "GitTools.ParseRepo/getRaw fetch .py tutorial files from SoniaPujolLab/SlicerTestTutorial (TutorialMakerLogic.TutorialRepos, TutorialMaker.py ~L272-274, L578-595) and write them to Testing/; runTutorialTestCases then rewrites and imports them via importlib (TutorialMaker.py L622-627). Clicking 'Fetch from GitHub' therefore executes remote code with no hash pinning or confirmation beyond an info dialog. Not a malicious finding, but a download-and-execute path. Testing scripts also download Dropbox zips without integrity checks (AIBasedSegmentationIn3DSlicer.py L198-208, VisualizationTutorial.py L61-91)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I saw no pip installs, no torch, no sys.path or global logging changes in the inspected files. The only environment use is the SampleData import in GitTools.downloadRepoZip (L82). The 'requests' import in GitTools.py is a Slicer-bundled package."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "TutorialMaker/CMakeLists.txt lists the Lib and Testing python files; I did not verify that every module-imported file (e.g. Lib/TutorialExporter.py and TutorialUtils.py are listed, Lib/GitTools.py is listed) is covered, and it references Resources/UI/TutorialMaker.ui and other .ui files I did not confirm exist. EXTENSION_DEPENDS is \"NA\" and build_dependencies is [], which is consistent with no PyTorch or other extension dependency. TutorialMaker.py ~L108 loads UI/TutorialMaker.ui and TutorialEditor.py loads UI/TutorialEditor.ui, both in the resource list."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the standard MIT license, copyright SoniaPujolLab 2024, and it permits distribution. Bundled icons and screenshots are in the repo under the same terms; I did not check third-party assets individually."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several robustness issues in what I read: CreateTutorial.py writes user input into generated Python source without escaping (L63-65); TutorialEditor.py L31 and L169 call resourcePath() which is not imported in that module's namespace besides the function defined at L191, so it works, but Lib/TutorialUtils.clearTutorial (L994-1006) deletes files in Outputs/Raw without confirmation; Generate() uses 'except e:' (TutorialMaker.py L446), which is a NameError when triggered. Several TutorialMaker.py paths use broad bare except clauses that swallow errors."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The repository has README files in three languages, a tutorial template, Testing examples and a CI build_test workflow. The module is marked experimental (tier 1, EXTENSION_DESCRIPTION). Its test runTest only exercises one tutorial and depends on external downloads."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Fetches and executes remote tutorial Python from GitHub without pinning or confirmation",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 571,
+   "line_end": 623,
+   "evidence": "self.TutorialRepos = [\n            \"SoniaPujolLab/SlicerTestTutorial\"\n        ]",
+   "explanation": "TutorialMakerLogic.loadTutorialsFromRepos downloads every .py under Tutorials/ of SoniaPujolLab/SlicerTestTutorial (default branch, unpinned) into the module Testing folder. runTutorialTestCases later imports the rewritten file via importlib and runs it inside Slicer. A compromise or change in that repository gives arbitrary code execution for users who press the button. The user is only shown an info dialog.",
+   "suggestion": "Require explicit user confirmation that names the repo and commit, pin to a commit SHA, verify checksums, or run the downloaded code only after the user has reviewed it. Document the trust model in the README.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test scripts download external zips without integrity checks",
+   "file": "TutorialMaker/Testing/AIBasedSegmentationIn3DSlicer.py",
+   "line_start": 202,
+   "line_end": 218,
+   "evidence": "zip_url = \"https://www.dropbox.com/scl/fi/6wblo2a3gmxngbd0h4ums/SlicerData.zip?rlkey=bkp7g1pofcyd2zo7v3erihsl0&st=kxwp96l9&dl=1\"\n        zip_path = os.path.join(slicer.app.temporaryPath, \"SlicerData.zip\")",
+   "explanation": "AIBasedSegmentationIn3DSlicer.py and VisualizationTutorial.py fetch archives from Dropbox and extract them into slicer.app.temporaryPath. There is no hash check, and the zip is only checked for existence in one path. A tampered download would be extracted and loaded.",
+   "suggestion": "Add a SHA-256 check and use a verified extraction path. Prefer SampleData or the Slicer testing data host.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "NameError in Generate() exception handler",
+   "file": "TutorialMaker/TutorialMaker.py",
+   "line_start": 444,
+   "line_end": 447,
+   "evidence": "try:\n            currentTutorial = os.environ[\"TUTORIAL_CURRENT_SELFTEST\"]\n        except e:\n            pass",
+   "explanation": "The handler references an undefined name 'e'. Any path that reaches the except clause will raise NameError instead of continuing, which breaks the TUTORIAL_CURRENT_SELFTEST restore logic.",
+   "suggestion": "Change to 'except KeyError:'.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unconfirmed recursive deletion of captured outputs",
+   "file": "TutorialMaker/Lib/TutorialUtils.py",
+   "line_start": 993,
+   "line_end": 1006,
+   "evidence": "# TODO:Unsafe, there should be a better method to do this, at least add some conditions\n    def clearTutorial(self):",
+   "explanation": "clearTutorial removes every file and subdirectory under Outputs/Raw/<tutorial> without a prompt. It is called when a capture starts, so earlier screenshots and metadata for that tutorial are lost. The code itself says it is unsafe.",
+   "suggestion": "Limit deletion to known file types, or move old outputs aside, and confirm with the user before deleting.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Tutorial name written into generated Python source without escaping",
+   "file": "TutorialMaker/Lib/CreateTutorial.py",
+   "line_start": 63,
+   "line_end": 65,
+   "evidence": "Tutorial = utils.Tutorial(\"{title_text}\", \"{author_text}\", \"{formatted_date}\", \"{description}\")",
+   "explanation": "CreateTutorial interpolates the user-entered author and title into a generated Python file. Quotes or backslashes in the author field produce syntax errors in the new tutorial script, and the title is not validated as a safe identifier.",
+   "suggestion": "Escape the values with repr() or validate them before writing.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog pins a moving branch",
+   "file": "TutorialMaker/../TutorialMaker.json",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "scm_revision is 'main', so the index builds whatever is on main at build time, and the reviewed source is not fixed. This is allowed but means the approved code can change without a new review.",
+   "suggestion": "Pin to the reviewed commit SHA cd0096a98db81a258ad1c06586624bb416962112 or document the decision.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Did not read Lib/TutorialAnnotator.py, Lib/TutorialPainter.py, Lib/TutorialExporter.py or most of Lib/TutorialUtils.py beyond lines 1-200, 380-400, 600-730 and 990-1010.",
+  "Did not read the .ui files or confirm that every resource and python file referenced in CMakeLists exists and is installed.",
+  "Did not inspect the external SlicerTestTutorial repo, the Dropbox datasets, or any upstream build results. Did not run or build the extension.",
+  "Did not check the three bundled 'Large files' GIFs (8 MB, 21 MB, 3 MB) or the binary icons and presentations for licensing.",
+  "The catalog entry's own file (TutorialMaker.json) was not in the provided file list; the path I cited in the info finding is inferred from the catalog snippet, not read."
+ ],
+ "questions_for_author": []
+}
