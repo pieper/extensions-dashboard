@@ -1,0 +1,87 @@
+{
+ "purpose": "RedBrick lets annotators open locally exported RedBrick tasks in 3D Slicer, edit segmentations using the project taxonomy, and export changes for reimport. It is intended for teams using RedBrick to manage and review medical-image annotations.",
+ "summary": "The offline workflow and MIT license are clear, and the module’s Python files are listed for installation. However, recovery writes can be redirected outside the checkout, and an interrupted multi-file export can leave existing checkout data inconsistent. The catalog’s moving branch and the supplied source commit could not be independently resolved here. 🔴 Do not merge yet: address the data-loss risks and verify the catalog source and revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "I inspected the local path validation, recovery snapshot writes and deletion, and export/rollback logic in annotations.py and scene.py. Recovery directory symlinks can redirect automatic writes, and a crash during sequential replacement can leave a partially overwritten checkout."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I inspected the module imports, CMake files, and runtime source. No package installation, PyTorch dependency, or startup environment modification is apparent in the provided code."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Both CMake files list the module and its imported Python files, and the declared empty extension dependencies are consistent with the entry. I could not independently resolve the catalog’s main branch, verify its relationship to the supplied commit, or run a build."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "The repository LICENSE grants MIT distribution rights, and I found no separately bundled model weights or third-party source in the listed files."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "I inspected checkout loading, change detection, recovery, and export. Besides the safety issues, reverting edits to the saved state can leave an obsolete recovery snapshot, and full-volume change detection runs after label events."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents the workflow, supported formats, and recovery behavior; the listed repository has no automated tests or sample checkout. I could not verify the end-to-end RedBrick integration or maintenance history."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "A symlinked recovery directory can overwrite another task’s backup",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 108,
+   "line_end": 111,
+   "evidence": "        arrays[\"document\"] = np.array(json.dumps(document))\n        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+   "explanation": "The recovery directory is not checked for symlinks. A crafted workspace can point .slicer-recovery at another checkout’s recovery directory and reuse its checkoutId; after the user edits the task, the automatic backup replaces that other checkout’s same-named snapshot. Discarding or exporting can also unlink it. This can destroy another task’s unexported work and redirect label data outside the chosen task folder.",
+   "suggestion": "Reject symlinked recovery directories and verify the resolved destination stays inside the task folder before every read, write, and deletion; use directory-relative no-follow operations where race resistance is required.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "A crash during export can leave original checkout files partially overwritten",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 503,
+   "line_end": 511,
+   "evidence": "                for state, path in staged:\n                    backup = self.directory / (\n                        str(state[\"entry\"][\"seriesIndex\"]) + \".backup\"\n                    )\n                    exists = state[\"output\"].exists()\n                    if exists:\n                        shutil.copyfile(state[\"output\"], backup)\n                    backups.append((state[\"output\"], backup if exists else None))\n                    os.replace(path, state[\"output\"])",
+   "explanation": "Masks are replaced one at a time, before task.json, and rollback only runs for caught exceptions. If Slicer or the machine terminates between replacements, old masks can be overwritten while task.json still describes the old labels; on reopening, mask validation can reject newly introduced values, preventing normal opening and recovery. Temporary rollback copies are not automatically replayed on restart.",
+   "suggestion": "Use a durable transaction journal and restart-time rollback or completion, retaining original files until the entire export is committed and recoverable.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Reverting edits leaves an obsolete recovery snapshot",
+   "file": "RedBrick/RedBrick.py",
+   "line_start": 206,
+   "line_end": 211,
+   "evidence": "    def backupLabels(self):\n        if self._cleaned or self._opening or not self.checkout:\n            return\n        try:\n            if self.checkout.has_unsaved_changes():\n                self.checkout.backup()",
+   "explanation": "After a backup is made, a user can undo all edits back to the exported state. The timer then skips backup(), so its saved-state cleanup is never called; closing without unsaved changes leaves the stale snapshot, which is offered as a recovery on the next open.",
+   "suggestion": "Clear any existing recovery snapshot when the current labels return to the saved signature, including before a clean close.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Every label change hashes every full-size segment on the GUI thread",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 379,
+   "line_end": 382,
+   "evidence": "                binary = slicer.util.arrayFromSegmentBinaryLabelmap(\n                    node, segment_id, referenceVolumeNode=state[\"reference\"]\n                )\n                mask = np.ascontiguousarray(binary != 0, dtype=np.uint8)",
+   "explanation": "The zero-delay label-change timer invokes change detection, which converts and hashes full-grid masks for every segment in every series. With large volumes or many labels, repeated edits can make the interface unresponsive; periodic backups repeat similar work.",
+   "suggestion": "Debounce changes and avoid scanning unchanged segments, or move suitable work off the GUI thread with progress reporting.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "No network access was available to independently resolve the catalog’s main branch, confirm the supplied commit, or inspect the index PR and CI results.",
+  "Could not run Slicer, build the extension, reproduce the failure scenarios, or validate interoperability with RedBrick.",
+  "The external monorepo release scripts and workflow mentioned in RELEASING.md were not included and could not be inspected."
+ ],
+ "questions_for_author": []
+}

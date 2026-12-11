@@ -1,0 +1,190 @@
+{
+ "purpose": "A 3D Slicer extension for texture analysis of (bone) images: one main scripted module (\"Bone Texture\") whose GUI drives seven SlicerExecutionModel CLI tools built against the ITK remote modules ITKTextureFeatures (GLCM/GLRLM) and ITKBoneMorphometry (bone morphometry), plus CSV/labelmap/vector-image helper CLIs. It computes per-voxel feature maps, region-level feature tables, and supports batch (\"serializer\") processing of whole folders.",
+ "summary": "No network access, telemetry, packaged-code installs, eval/exec, or obfuscation in the sources I read; the only external code is fetched at build time from InsightSoftwareConsortium GitHub repos at pinned SHAs (ITKTextureFeatures, ITKBoneMorphometry). Licensing is Apache-2.0 (LICENSE.txt), and the catalog entry (scm_url, build_subdirectory \"inner-build\", EXTENSION_DEPENDS \"NA\" == build_dependencies []) is mechanically usable, so the three admission requirements appear met: 🟢 Recommend merge of the index entry. Non-blocking: batch mode computes BM features with the GLRLM CLI, duplicate `cleanup()` drops observer cleanup, and several smaller correctness/robustness issues should be fixed soon.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched for eval/exec/pickle/subprocess/urllib/requests/socket/pip_install/torch and found no matches; BoneTexture.py only touches local files chosen by the user, and superbuild fetches only pinned InsightSoftwareConsortium commits."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, sys.path changes, or global logging/warning changes; BoneTexture.py imports only Slicer core modules (qt, slicer, vtk, SegmentStatistics, VectorToScalarVolume) at top level."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs BoneTexture.py plus UI/icon resources and all ten subdirectories exist; catalog build_subdirectory inner-build matches EXTENSION_BUILD_SUBDIRECTORY. Minor: a ~23 MB tutorial PDF is committed, MODULE_INCLUDE_DIRECTORIES points at a nonexistent ../include, and the Python test registration is commented out."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Root LICENSE.txt is the full Apache License 2.0 and all C++ files carry Apache-2.0 headers; CLI XML <license> elements are empty, and the Apache-2.0 terms of the fetched ITK remote modules could not be verified without network access."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The module follows the ScriptedLoadableModule/parameterNodeWrapper pattern, but batch mode calls the GLRLM CLI for BM features (BoneTexture.py:814), the observer cleanup is shadowed by a second no-op cleanup() (1109-1110), and parameter packs are converted by mutating their __dict__ in place."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README links to an ITK/Insight Journal background and a tutorial PDF, and there is a widget test class registered via slicer_add_python_unittest; the per-CLI Testing/Cxx/CMakeLists.txt files are all empty and no sample data or clinical-use disclaimer is present."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Batch (serializer) mode computes BM features with the GLRLM CLI",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 814,
+   "line_end": 814,
+   "evidence": "                        FeatureType.GLRLM,",
+   "explanation": "When BM features are requested in serializer mode, computeSingleFeature is called with FeatureType.GLRLM instead of FeatureType.BM, so the ComputeGLRLMFeatures CLI runs. Its outputVector (10 values) is then written under the 5 BM header columns of the output CSV, so batch users silently get wrong feature values and a column/header mismatch in results used for downstream quantitative analysis, with no error shown.",
+   "suggestion": "Pass FeatureType.BM (and check that the returned parameter group index matches the BM CLI output).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Observer cleanup is shadowed by a second empty cleanup()",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1109,
+   "line_end": 1110,
+   "evidence": "    def cleanup(self):\n        pass",
+   "explanation": "The widget defines cleanup() twice; the first (line 236-238) calls self.removeObservers(), the second (line 1109-1110) just passes and overrides it. The MRML-scene observers added in setup (StartCloseEvent, EndCloseEvent, NodeRemovedEvent) and on the parameter node are therefore never removed when the widget is destroyed (module reload, application close), leaving callbacks into a dead widget object that touches self._parameterNode.",
+   "suggestion": "Delete the second definition so cleanup() calls self.removeObservers().",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "onNodeRemoved dereferences a possibly-None parameter node",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 296,
+   "line_end": 297,
+   "evidence": "        if node.IsA('vtkMRMLDiffusionWeightedVolumeNode'):\n            if node.GetName() in self._parameterNode.computedTextureFeatureMaps:",
+   "explanation": "During scene close, onSceneStartClose sets the parameter node to None, after which NodeRemoved events still fire for scene nodes. The handler then evaluates self._parameterNode.computedTextureFeatureMaps, raising AttributeError inside a VTK observer callback.",
+   "suggestion": "Return early when self._parameterNode is None.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "GLRLM serializer mode sets the intensity range on a stale parameters dict",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1033,
+   "line_end": 1035,
+   "evidence": "                parameters['pixelIntensityMin'] = minIntensityValue\n                parameters['pixelIntensityMax'] = maxIntensityValue\n                parameters = self.logic.convertParameterPackToDict(self.logic.getParameterNode().GLRLMFeaturesValue)",
+   "explanation": "In ComputeTextureMapsSerializerMode the per-image pixelIntensityMin/Max are assigned to the previous (GLCM) parameters dict and are then overwritten by a fresh dict in the next statement, so GLRLM maps in batch mode always use the default 0..4000 range instead of the computed image range (the opposite of the documented behavior of the serializer mode).",
+   "suggestion": "Move the two assignments after the parameters dict is created (as done for GLCM at lines 1021-1023).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Parameter packs converted by mutating their __dict__ and reused as CLI parameter dict",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1211,
+   "line_end": 1215,
+   "evidence": "        feature_dict = featureParameterPack.__dict__\n        feature_dict.pop('_observedPackValues')\n        for key_old in list(feature_dict.keys()):\n            key_new = key_old.split('_')[2]\n            feature_dict[key_new] = feature_dict.pop(key_old)",
+   "explanation": "convertParameterPackToDict returns the parameter pack instance's own __dict__ after renaming keys, and callers then write CLI keys (inputVolume, inputMask, outputVolume) into that same dict, i.e. into attributes of the parameterNodeWrapper pack object. This relies on undocumented internals, breaks if a key lacks the expected underscore layout (key_old.split('_')[2] raises IndexError), and risks writing unexpected attributes back to the node.",
+   "suggestion": "Build and return a new plain dict instead of mutating the pack object's __dict__.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Feature table may fail to display values",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 882,
+   "line_end": 882,
+   "evidence": "self.ui.displayFeaturesTableWidget.item(i,1).setText(self.computedFeatures[FeatureType.GLCM.name][i])",
+   "explanation": "DisplayFeatures passes raw float values from the parsed feature list to QTableWidgetItem.setText, which expects a string in PythonQt; the feature table is likely to stay empty or raise a TypeError instead of showing results (inferred from the API, not executed).",
+   "suggestion": "Pass str(value) (or use setData with Qt.DisplayRole).",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Existing CSV results are truncated without confirmation",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 741,
+   "line_end": 741,
+   "evidence": "        with open(output_csv, \"w+\") as file:",
+   "explanation": "Batch mode opens the user-specified output file with mode \"w+\" (and SaveTableAsCSV opens with 'w'), so re-running with the same file name silently destroys previously saved results; there is no overwrite check even though the path is composed from a free-text file name field.",
+   "suggestion": "Ask for confirmation or refuse to overwrite an existing file, and write via a temporary file plus rename.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Batch/texture-map CLIs block the GUI thread",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1028,
+   "line_end": 1028,
+   "evidence": "                    inputLabelMap, wait_for_completion=True",
+   "explanation": "In single/async paths the CLI is launched asynchronously, but in serializer mode and in castVolumeToFloat every CLI run uses wait_for_completion=True on the main thread, so long texture computations freeze the Slicer UI and the progress bar cannot repaint; write failures or cancellations surface only after completion.",
+   "suggestion": "Process the folder from a worker (e.g. slicer.cli.run with observer callbacks, or a Python worker), or call slicer.app.processEvents() between cases.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "A ~23 MB tutorial PDF is committed to the source repository",
+   "file": "README.md",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "A tutorial of how to use this module can be found in [pdf](./Docs/BoneTextureExtensionTutorial_2017.pdf).",
+   "explanation": "README.md links Docs/BoneTextureExtensionTutorial_2017.pdf, a 23 MB binary that is committed rather than downloaded on demand; it bloats the extension source clone used by the build system. I could not read it, so its content is unverified.",
+   "suggestion": "Host the tutorial externally or compress/link it; keep the repository lean.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Each CLI is configured with a nonexistent ../include directory",
+   "file": "ComputeBMFeatures/CMakeLists.txt",
+   "line_start": 38,
+   "line_end": 38,
+   "evidence": "    ${CMAKE_CURRENT_SOURCE_DIR}/../include",
+   "explanation": "All eight CLI CMakeLists set MODULE_INCLUDE_DIRECTORIES to ${CMAKE_CURRENT_SOURCE_DIR}/../include, but no top-level include/ directory exists in the repository, and MODULE_SRCS is empty, so these settings are dead configuration.",
+   "suggestion": "Remove the include-directory entry or add the missing directory.",
+   "confidence": "high"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Python module test registration is commented out",
+   "file": "BoneTexture/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The Testing/Python CMakeLists only contains a commented-out slicer_add_python_unittest line for a ModuleTest.py that does not exist, and all per-CLI Testing/Cxx/CMakeLists.txt files are empty, so the CTest suite only exercises the generic scripted-module test and no CLI behaviour.",
+   "suggestion": "Add a real ModuleTest.py with baseline images for at least one GLCM/GLRLM/BM CLI, or document why tests are unavailable.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "CLI metadata is empty or points at the wrong module",
+   "file": "ComputeBMFeatures/ComputeBMFeatures.xml",
+   "line_start": 7,
+   "line_end": 7,
+   "evidence": "<license></license>",
+   "explanation": "The CLI XML files declare an empty <license> element, and ComputeBMFeatures.xml documents itself with the ComputeGLRLMFeatures URL, which misleads users of the standalone CLI in Slicer's CLI module list.",
+   "suggestion": "Fill in \"Apache-2.0\" in <license> and correct the documentation-url for the BM CLIs.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Network access was unavailable, so I could not resolve scm_url/scm_revision or confirm that the reviewed snapshot corresponds to commit 3410506efaa404131f7b02aa70769f537b1f2b3d; the catalog entry uses the moving branch `master`.",
+  "The Apache-2.0/other license terms of the two build-time fetched repos (ITKBoneMorphometry @7d4314f…, ITKTextureFeatures @7643fb3…) could not be inspected, so their redistribution terms are unverified.",
+  "BoneTexture/Resources/UI/BoneTexture.ui and Resources/Icons/BoneTexture.png were not read (widget names referenced from Python were not cross-checked).",
+  "Docs/BoneTextureExtensionTutorial_2017.pdf (23 MB) and BoneTextureExtension.png were not readable, so tutorial content and screenshot are unverified.",
+  "No build or CTest run was possible; compile-level issues (ITK 4.9/5.3 factory-registration branches, superbuild install dirs) are unverified.",
+  "The remainder of BoneTexture/BoneTexture.py after line 1367 (the test body) and the truncated tail of SaveVectorImageAsCSV.cxx were not read."
+ ],
+ "questions_for_author": [
+  "In serializer mode, BM features are requested from the GLRLM CLI (BoneTexture.py:814) — was that intentional, and which column layout should batch CSV output use?",
+  "Why is there a second, empty cleanup() at the end of BoneTextureWidget, overriding the removeObservers() call?",
+  "Is the tutorial PDF expected to remain in the source repository, or can it be hosted outside so the clone stays small?"
+ ]
+}

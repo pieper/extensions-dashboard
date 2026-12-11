@@ -1,0 +1,201 @@
+{
+ "purpose": "AnglePlanes is a Slicer scripted module for measuring the angle between two planes (either Slicer slice planes or planes defined by three landmarks on a model), reporting pitch/yaw/roll angles and their complements, and saving/loading plane positions. It targets dental/craniofacial shape analysis users (tier 1, DCBIA-OrthoLab).",
+ "summary": "Reviewed the full source at the catalog revision (AnglePlanes.py, both .ui files, CMake files, LICENSE, README). No telemetry, no package installation, no obfuscation, Apache-2.0 license present, and CMake installs every file the module loads. Main problems are soundness and one safety issue: \"Load planes\" deserializes a user-chosen file with pickle (arbitrary code execution from a shared file), the bundled test downloads models over plain HTTP, and several GUI-thread/observer bugs (time.sleep in a point-modified callback, RemoveObservers wiping other modules' observers, KeyError when adding a landmark before any plane exists). Documentation is thin and the module help text still says it \"can't be used\".",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "readPlanes() calls pickle.load on a user-selected file (AnglePlanes.py:1582-1583), which executes arbitrary code from a shared 'planes' file; the bundled test downloads models over plain HTTP without integrity checks (AnglePlanes.py:1631-1639). No telemetry, credentials, eval/exec, or network servers found in the module code."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip/light-the-torch installs, no sys.path or environment changes, no global logging/warning suppression; imports are limited to stdlib plus numpy/vtk/qt/ctk/slicer (AnglePlanes.py:1-12). Nothing runs at Slicer startup."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "AnglePlanes/CMakeLists.txt installs AnglePlanes.py and both .ui files plus the icon, matching what the code loads; build_dependencies [] matches the empty EXTENSION_DEPENDS. Minor issues: cmake_minimum_required(VERSION 2.8.9) (CMakeLists.txt:1) is rejected by CMake 4.x, committed .DS_Store binaries, and a registered unittest that appears broken."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full Apache License 2.0 text and README.md points to it; no bundled third-party code, weights or datasets. The only external payload is test data downloaded from slicer.kitware.com, whose terms are not stated."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected the whole module: time.sleep(0.08) inside the point-modified observer (AnglePlanes.py:1066) blocks the GUI thread, nodeRemovedCallback calls RemoveObservers on the whole event (line 209) wiping other modules' observers, updateAllLandmarkComboBox indexes planeControlsDictionary with a possibly empty key (lines 1107-1109), and onCloseScene removes nodes by name (lines 516-517). Errors are mostly swallowed by bare excepts."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md is 13 lines with no tutorial, screenshots or sample data; the module help text still says 'This is an alpha version of the module. It can't be used for the moment.' (AnglePlanes.py:28-29) and there is no clinical-use disclaimer for a measurement tool. A test exists but is not usable as written."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Plane files are loaded with pickle.load, allowing code execution from a shared file",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1578,
+   "line_end": 1591,
+   "evidence": "            fileObj = open(filename, \"rb\")\n            tempDictionary = pickle.load(fileObj)",
+   "explanation": "The 'Load planes' button (connected at line 142) opens any file the user picks and unpickles it. A .p file received from a colleague, a course or a data-sharing site can execute arbitrary Python with the user's privileges as soon as it is opened; the saved content is only a dict of 4x4 matrices, so pickle is not needed. The UI even describes the format as a text file ('Save the positions of the red/green/yelow planes as a txt file', AnglePlanes.ui:493), which makes users less suspicious of the binary file they are asked to open.",
+   "suggestion": "Serialize the matrices as JSON (json.dump/json.load) and keep the .json/.txt extension; if legacy .p files must be read, refuse them or warn explicitly that pickle files can run code.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test downloads model data over plain HTTP without integrity check",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1628,
+   "line_end": 1642,
+   "evidence": "            ('http://slicer.kitware.com/midas3/download?items=213632', '01.vtk', slicer.util.loadModel),\n            ('http://slicer.kitware.com/midas3/download?items=213633', '02.vtk', slicer.util.loadModel),",
+   "explanation": "AnglePlanesTest.downloaddata() fetches two .vtk models over unencrypted HTTP into slicer.app.temporaryPath and loads them with slicer.util.loadModel. A network attacker (or a compromised/repurposed midas item) can substitute the payload that is parsed by the VTK reader during CI and on any developer machine running the test. Impact is limited to test data, but there is no checksum or HTTPS.",
+   "suggestion": "Use https:// URLs and verify a SHA256 of each downloaded file before loading, or ship a tiny synthetic model in the test instead of downloading.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "time.sleep(0.08) inside the point-modified observer freezes the GUI and can lose the observer",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1048,
+   "line_end": 1069,
+   "evidence": "        time.sleep(0.08)\n        # Add the observer again\n        PointModifiedEventTag = obj.AddObserver(obj.PointModifiedEvent, self.onPointModifiedEvent)",
+   "explanation": "Every landmark drag fires onPointModifiedEvent, which removes its own observer, does surface projection and ROI recomputation on the GUI thread, then sleeps 80 ms before re-adding the observer. Dragging a landmark therefore stutters the 3D view, and if any call in between raises (e.g. projectOnSurface on a model without polydata, or findROI on a missing hardenModelID) the observer is never re-added and landmark editing silently stops working for the rest of the session.",
+   "suggestion": "Do not sleep in the callback; guard the body with try/finally so the observer is always restored, and debounce with a QTimer.singleShot(0, ...) or a short QTimer instead of blocking.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "nodeRemovedCallback removes all DisplayModifiedEvent observers of a model node",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 205,
+   "line_end": 210,
+   "evidence": "            callData.RemoveObservers(callData.DisplayModifiedEvent)",
+   "explanation": "When any model node is removed from the scene, this callback strips every observer of DisplayModifiedEvent on that node, not just the one added at line 201. Other loaded modules (and Slicer internals) that observe display changes on that node lose their callbacks, which can leave other extensions in an inconsistent state. The same pattern is used for the scene-level observers added directly with AddObserver at line 144, which cleanup() never removes.",
+   "suggestion": "Store the observer tag returned by AddObserver and remove it with RemoveObserver(tag); register the scene observer through VTKObservationMixin.addObserver so cleanup() removes it.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Adding a landmark before any plane exists raises KeyError in updateAllLandmarkComboBox",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1099,
+   "line_end": 1112,
+   "evidence": "        key = self.interface.selectPlaneForMidPoint.currentText\n        plane = self.interface.planeControlsDictionary[key]",
+   "explanation": "onPointAddedEvent (line 1027) calls updateAllLandmarkComboBox for every new landmark. If no plane has been created yet, selectPlaneForMidPoint is empty and planeControlsDictionary[''] raises KeyError inside a VTK observer callback, so the landmark bookkeeping (landmarkDescription) is left half-updated and the user sees a Python error in the console. The same unguarded lookup exists in onChangeMiddlePointFiducialNode (lines 272-275).",
+   "suggestion": "Return early when the combo box text is empty or the key is not in planeControlsDictionary.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "onCloseScene removes model nodes by name instead of the internal harden copies",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 509,
+   "line_end": 517,
+   "evidence": "            hardenModel = slicer.mrmlScene.GetNodesByName(model.GetName()).GetItemAsObject(0)\n            slicer.mrmlScene.RemoveNode(hardenModel)",
+   "explanation": "The internal copies are named 'SurfaceRegistration_<name>_hardenCopy_<pid>' (line 806), so GetNodesByName(model.GetName()) returns the user's own model (or another node that happens to share the name), and that node is removed. The intended harden copies are never cleaned up, and a user model that shares a name with another node can be deleted. Impact is limited because this runs on EndCloseEvent, but the logic is inverted.",
+   "suggestion": "Track the harden copy node IDs (or use a dedicated name prefix) and remove exactly those nodes; do not look nodes up by the source model's name.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Hidden harden copies are added to the scene and saved with it",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 798,
+   "line_end": 814,
+   "evidence": "        hardenModel.HideFromEditorsOn()\n        slicer.mrmlScene.AddNode(hardenModel)",
+   "explanation": "createIntermediateHardenModel deep-copies every visible model into a hidden node that is not marked SetSaveWithScene(False) (contrast with the helper volumes at line 472). These duplicates are written into the .mrml scene, roughly doubling scene size and confusing users who inspect the saved file. Line 811 also calls AddNode on a node that may already be in the scene when the copy was found by name.",
+   "suggestion": "Call hardenModel.SetSaveWithScene(False) and only AddNode when the node is not already in the scene.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "acos() called without clamping the normalized dot product",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1232,
+   "line_end": 1236,
+   "evidence": "        angle = acos(scalar_product / (norm1 * norm2))",
+   "explanation": "For nearly parallel or antiparallel normals, floating-point error can push the ratio slightly outside [-1, 1] and math.acos raises ValueError, aborting the angle computation with a traceback instead of reporting 0 or 180 degrees. The per-axis blocks below (lines 1256, 1280, 1306) only guard the upper bound with 'inter >= [[0.99999]]' and do not guard the lower bound.",
+   "suggestion": "Clamp with min(1.0, max(-1.0, value)) before acos, and use plain floats instead of 1x1 numpy matrices for the comparison.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "JSON stored in node attributes is corrupted by naive quote replacement",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1601,
+   "line_end": 1610,
+   "evidence": "        encodedString = json.dumps(input)\n        encodedString = encodedString.replace('\\\"', '\\'')",
+   "explanation": "encodeJSON/decodeJSON swap double quotes for single quotes and back. Any landmark label or attribute value containing an apostrophe (e.g. a patient or operator name typed into a markup label) produces a string that json.loads cannot parse, raising an exception inside the point-added/modified observers and leaving the landmark bookkeeping inconsistent.",
+   "suggestion": "Store the JSON string unmodified (json.dumps output is already a valid attribute string) and drop the quote replacement.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "cmake_minimum_required(VERSION 2.8.9) is rejected by CMake 4.x",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "cmake_minimum_required(VERSION 2.8.9)",
+   "explanation": "CMake 4.0 removed compatibility with cmake_minimum_required values below 3.5, so configuring this extension fails outright on any build machine with a current CMake. Even on CMake 3.x it emits deprecation warnings. The rest of the entry (scm_url, build_subdirectory '.', empty build_dependencies) is consistent and the referenced files exist.",
+   "suggestion": "Raise the minimum to at least 3.5 (Slicer's own minimum) in both CMakeLists.txt files.",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Registered unittest appears unable to run",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1649,
+   "line_end": 1657,
+   "evidence": "        widget = slicer.modules.AnglePlanesWidget\n\n        self.delayDisplay('Saving planes')\n        widget.logic.savePlanes(\"test.p\")",
+   "explanation": "AnglePlanes/CMakeLists.txt:28 registers this class with slicer_add_python_unittest, but the test uses the widget class object rather than a widget instance, so widget.logic (an instance attribute set in setup()) is not available and the test errors out. It also writes 'test.p' into the current working directory instead of a temporary directory. The test therefore does not provide the CI signal it appears to provide.",
+   "suggestion": "Instantiate the widget (slicer.util.selectModule / widgetRepresentation) or test AnglePlanesLogic directly, and write temporary files under slicer.app.temporaryPath.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Help text says the module cannot be used; no tutorial, sample data or disclaimer",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 23,
+   "line_end": 30,
+   "evidence": "            This is an alpha version of the module.\n            It can't be used for the moment.",
+   "explanation": "The module help shown to users states the module is unusable, which contradicts the working UI and discourages use, while README.md (13 lines) gives no workflow, no sample data and no statement that the computed angles are not a validated clinical measurement. For a quantification tool used in craniofacial analysis this leaves users without guidance on correctness or limitations.",
+   "suggestion": "Update the help text to describe the actual workflow, add a short tutorial with sample data, and add a research-use-only disclaimer.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Committed .DS_Store files and duplicated icon binaries",
+   "file": "AnglePlanes/.DS_Store",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "AnglePlanes/.DS_Store and AnglePlanes/Resources/.DS_Store (6148 bytes each) are macOS metadata committed to the repository, and AnglePlanes.png / AnglePlanesExtension.png duplicate Resources/Icons/AnglePlanes.png. Resources/Icons/MarkupsAddFiducial.png is not installed by CMake and is not referenced by the module code. None of this affects loading, but it is repository noise.",
+   "suggestion": "Remove the .DS_Store files, add them to .gitignore, and drop the unused icon or install it if it is meant to be used.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not verify the exact source revision e3428a7e0d4f86c43e39ffa4c759cb79f6783 against the upstream repository (no network access); the review is based on the file contents provided for that revision.",
+  "Could not run the extension or its test in Slicer, so runtime behaviour (e.g. whether the registered unittest actually fails, and whether the KeyError path is reached in practice) is inferred from reading the code.",
+  "Could not check CI/build results for this extension or the license/terms of the test data hosted at slicer.kitware.com/midas3 (items 213632, 213633).",
+  "Could not inspect the binary PNG icons or .DS_Store files for embedded content."
+ ],
+ "questions_for_author": [
+  "Why are plane positions stored with pickle rather than JSON, and can the format be changed to JSON (or at least refuse to unpickle files) before users start exchanging these files?",
+  "Is the registered unittest (AnglePlanesTest) actually executed in CI, and does it pass? It appears to use the widget class instead of an instance.",
+  "Should the hidden 'SurfaceRegistration_*_hardenCopy_*' nodes be excluded from the saved scene (SetSaveWithScene(False))?",
+  "Can the test data be fetched over HTTPS with a checksum, or replaced by a small synthetic model?"
+ ]
+}

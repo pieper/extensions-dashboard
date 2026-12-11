@@ -1,0 +1,187 @@
+{
+ "purpose": "A 3D Slicer module for virtual surgical planning of mandibular reconstruction with a vascularized fibula free flap, including AI-assisted head/leg CT segmentation and generation of patient-specific cutting and drilling guides. It targets surgeons and clinical engineers preparing mandibulectomy/fibula flap cases.",
+ "summary": "Well-structured, actively maintained surgical planning extension with BSD-3-Clause licensing, checksummed sample data and a dependency test. Two environment problems need fixing: matplotlib is pip-installed into Slicer's shared Python without asking (helperFunctions.py:1841-1844), and the AI-install path upgrades Slicer-bundled pydicom and clears sys.modules (MOOSEHelper.py:61-84). Soundness concerns: AI inference blocks the GUI with a non-updating progress dialog, and some helpers are quadratic in model size. Packaging gaps are minor (BRPLib/__init__.py and three sample-data thumbnails not installed). No malicious or deceptive behavior found.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No eval/exec/pickle, no network servers, no credential access; sample data is downloaded from the project's GitHub releases with SHA256 checksums, the VESPA install is behind a confirmation dialog (BoneReconstructionPlanner.py:914-919), and the only outbound reporting is Slicer's opt-in logUsageEvent with method names (helperFunctions.py:760-769)."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "helperFunctions.py:1841-1844 pip-installs matplotlib into Slicer's Python on first use without confirmation, and MOOSEHelper.py:61-84 calls MOOSE's install_all_dependencies (which the comment says upgrades bundled pydicom 2.x to 3.x) and then deletes pydicom/dicom2nifti/moosez from sys.modules."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "EXTENSION_DEPENDS matches the catalog build_dependencies and all imported BRPLib modules are installed, but BRPLib/__init__.py is missing from MODULE_PYTHON_SCRIPTS and three sample-data thumbnails referenced in code are absent from MODULE_PYTHON_RESOURCES."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE is BSD-3-Clause and the bundled OpenSans font ships with OpenSans-Bold_LICENSE.txt installed by CMake; licenses of the runtime-downloaded model weights and of the committed publisher PDF were not verifiable."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "AI inference runs synchronously on the GUI thread with a progress dialog that is never updated (BoneReconstructionPlanner.py:3786-3793, DentalSegmentatorHelper.py:132), stopSegmentationAI is declared without self, and helperFunctions.py:363 builds an N x N x 3 array for whole-model point sets."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Ten registered sample datasets with checksums, a CDash dependency test (BoneReconstructionPlanner.py:8435-8491), CITATION.bib, a published paper and extensive documentation assets indicate an actively used, well-supported planning tool; README content itself was not read."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "matplotlib is pip-installed into Slicer's Python without asking the user",
+   "file": "BoneReconstructionPlanner/BRPLib/helperFunctions.py",
+   "line_start": 1841,
+   "line_end": 1844,
+   "evidence": "      logging.info(\"matplotlib is needed to create the text labels, installing it\")\n      slicer.util.pip_install(\"matplotlib\")\n      from matplotlib.textpath import TextPath",
+   "explanation": "The first time a user creates text labels on a surgical guide, the extension silently runs `pip install matplotlib` into Slicer's shared Python environment, with no confirmation dialog and no size warning. matplotlib is a large download and its dependency resolution can upgrade/downgrade numpy, which Slicer bundles; that change persists for every other module and extension in that Slicer installation, including for users who never asked for it. The policy requires user confirmation for such installs and forbids changing Slicer-bundled packages.",
+   "suggestion": "Ask the user before installing (slicer.util.confirmYesNoDisplay) and install with a constraint that keeps Slicer's numpy (e.g. `pip_install('matplotlib', '--no-deps')` plus only the packages actually needed), or avoid matplotlib entirely by using VTK/Qt text-to-path facilities.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "AI dependency install upgrades Slicer-bundled pydicom and mutates sys.modules",
+   "file": "BoneReconstructionPlanner/BRPLib/MOOSEHelper.py",
+   "line_start": 65,
+   "line_end": 71,
+   "evidence": "            print(\"Installing AI dependencies, this may take a while...\")\n            dependencyManager.install_all_dependencies()\n            # After installing/upgrading packages (e.g., pydicom 2.x → 3.x),",
+   "explanation": "The 'Install AI segmentations' button calls MOOSE's DependencyManager.install_all_dependencies(), and the author's own comment confirms this upgrades pydicom from the 2.x that Slicer bundles to 3.x. Replacing a package Slicer ships can break Slicer core modules and other extensions in the same process. The code then deletes pydicom/dicom2nifti/moosez entries from sys.modules (lines 73-84), which is a global side effect on the shared interpreter and can leave other extensions holding stale references. No confirmation dialog is shown before this install.",
+   "suggestion": "Show an explicit confirmation listing what will be installed/upgraded (including pydicom) before calling install_all_dependencies(), and avoid deleting entries from sys.modules; require a Slicer restart instead.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "AI segmentation blocks the GUI thread with a progress dialog that never updates",
+   "file": "BoneReconstructionPlanner/BoneReconstructionPlanner.py",
+   "line_start": 3786,
+   "line_end": 3793,
+   "evidence": "    progressDialog = slicer.util.createProgressDialog(\n      windowTitle = \"Running AI Workflow\", \n      labelText = \"Processing...\", \n      value = 0, \n      maximum = 100\n    )\n    dentalSegmentatorHelper.doFullAIWorkflow()",
+   "explanation": "The nnUNet inference and the MOOSE segmentation run synchronously on the GUI thread (`dentalSegmentatorLogic.waitForSegmentationFinished()` in DentalSegmentatorHelper.py:132), and the progress dialog created here is never updated or given a chance to repaint before the work starts. Slicer appears frozen for the whole inference (minutes on CPU), and the module itself states the run cannot be cancelled: 'Not possible to stop the AI segmentation once started because it runs on SlicerPython' (MOOSEHelper.py:183).",
+   "suggestion": "Run the segmentation in a worker thread or CLI node and drive the progress dialog from the reported progress, with a working cancel path.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "BRPLib/__init__.py is not installed by CMake",
+   "file": "BoneReconstructionPlanner/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 7,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  BRPLib/guiWidgets.py",
+   "explanation": "BRPLib/__init__.py exists in the repository (it re-exports helperFunctions, guiWidgets, MOOSEHelper and DentalSegmentatorHelper) but is not listed in MODULE_PYTHON_SCRIPTS, so it is not installed. The module still loads because Python 3 treats the installed BRPLib directory as a namespace package, but the package's intended initialisation never runs and any future code relying on `import BRPLib` attributes would fail only in the installed extension, not in the source tree.",
+   "suggestion": "Add BRPLib/__init__.py to MODULE_PYTHON_SCRIPTS.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Sample-data thumbnails referenced by the module are not installed",
+   "file": "BoneReconstructionPlanner/BoneReconstructionPlanner.py",
+   "line_start": 173,
+   "line_end": 174,
+   "evidence": "      thumbnailFileName=os.path.join(iconsPath, 'iconFibulaGuide.png'),",
+   "explanation": "registerSampleData() references iconFibulaGuide.png (line 174), iconMandibleGuide.png (line 188) and iconNeoMandible.png (line 202), but the MODULE_PYTHON_RESOURCES list in BoneReconstructionPlanner/CMakeLists.txt (lines 14-43) installs only iconCTFibula, iconCTFibulaCropped, iconCTMandible, iconFibulaSegmentation, iconMandibleSegmentation and iconTestPlanBRP. In an installed extension those three sample-data entries therefore point at thumbnail files that are not present, so the Sample Data module shows broken/missing thumbnails (or logs errors) for the guide and neo-mandible examples.",
+   "suggestion": "Add Resources/Icons/iconFibulaGuide.png, iconMandibleGuide.png and iconNeoMandible.png to MODULE_PYTHON_RESOURCES (or drop the thumbnailFileName arguments).",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "stopSegmentationAI is defined without self in both AI helpers",
+   "file": "BoneReconstructionPlanner/BRPLib/MOOSEHelper.py",
+   "line_start": 182,
+   "line_end": 183,
+   "evidence": "    def stopSegmentationAI():\n        print(\"Not possible to stop the AI segmentation once started because it runs on SlicerPython\")",
+   "explanation": "stopSegmentationAI is declared without `self` in both MOOSEHelper.py:182 and DentalSegmentatorHelper.py:162, so calling it on an instance raises TypeError instead of printing the message. It is a latent bug rather than a crash on the normal path, but it shows the cancellation path was never exercised.",
+   "suggestion": "Add the `self` parameter (or make it a @staticmethod) in both helper classes.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Quadratic memory/time in point-pair helpers",
+   "file": "BoneReconstructionPlanner/BRPLib/helperFunctions.py",
+   "line_start": 363,
+   "line_end": 363,
+   "evidence": "  result = points[:, np.newaxis, :] - points[np.newaxis, :, :]",
+   "explanation": "nearestPointOverLineWithTheVectorDirection materialises an N x N x 3 float array for the point set of a model; for a fibula/mandible surface with 10^5 points that is ~240 GB, which will exhaust memory. getIntersectionPointsOfEachModelByMode (lines 580-594) has the same O(N*M) nested Python loop over model points, which is very slow for high-resolution bone models. These are ordinary performance/robustness bugs, not safety issues.",
+   "suggestion": "Use a KD-tree / vtkPointLocator or chunked computation instead of full pairwise arrays.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "AI model weights are downloaded into the extension install directory",
+   "file": "BoneReconstructionPlanner/BRPLib/DentalSegmentatorHelper.py",
+   "line_start": 57,
+   "line_end": 60,
+   "evidence": "          modelDir = qt.QDir(self.DENTAL_SEGMENTATOR_AI_MODEL_DIR)\n          if modelDir.exists() and forceReinstall:\n              modelDir.removeRecursively()\n          modelDir.mkpath(\".\")",
+   "explanation": "The nnUNet weights are downloaded into `<extension dir>/Resources/ML` (BoneReconstructionPlanner.py:3750, 3773). That directory lives inside the installed extension, which is read-only for system-wide Slicer installs and is replaced on every extension update, so the download can fail or the weights are silently lost. On force reinstall the whole directory is deleted recursively without confirmation.",
+   "suggestion": "Store the weights in the user's application data directory (as the class default already does) and confirm before deleting them.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Usage events are logged through Slicer's opt-in telemetry",
+   "file": "BoneReconstructionPlanner/BRPLib/helperFunctions.py",
+   "line_start": 764,
+   "line_end": 765,
+   "evidence": "          if int(slicer.app.revision) >= PREVIEW_RELEASE_OCTOBER_6TH_2024:\n            slicer.app.logUsageEvent(\"BoneReconstructionPlanner\", method.__name__)\n          #print(\"Saved method name: \" + method.__name__)",
+   "explanation": "Fourteen logic methods are wrapped with saveExecutedMethodWithTelemetry, which reports the method name through Slicer's logUsageEvent. Only the method name is sent, no image data or identifiers, and Slicer's usage logging is off unless the user opted in via the Telemetry/application settings, so this is acceptable; it is reported for transparency because the extension also declares the Telemetry extension as a dependency.",
+   "suggestion": "Mention the usage logging in the module documentation so users know what is recorded.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Code license is clear; licenses of downloaded weights and the bundled paper PDF are unverified",
+   "file": "LICENSE",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "BSD 3-Clause License\n\nCopyright (c) 2022-2025, Mauro I. Dominguez",
+   "explanation": "The extension code is BSD-3-Clause and the bundled OpenSans font ships with its own license file (Resources/Fonts/OpenSans-Bold_LICENSE.txt, installed by CMake). Not verified: the license of the nnUNet/DentalSegmentator and MOOSE model weights downloaded at runtime, and the terms under which the publisher PDF Docs/Paper/1-s2.0-S2666964123000103-main.pdf (1.9 MB) is redistributed in the repository.",
+   "suggestion": "State the license of the downloaded model weights in the README and confirm the bundled journal PDF may be redistributed (or link to it instead).",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Startup hooks register sample data and a custom layout for every user",
+   "file": "BoneReconstructionPlanner/BoneReconstructionPlanner.py",
+   "line_start": 42,
+   "line_end": 43,
+   "evidence": "      slicer.app.connect(\"startupCompleted()\", registerSampleData)\n      slicer.app.connect(\"startupCompleted()\", addBRPLayout)",
+   "explanation": "Installing the extension adds a custom layout and ten Sample Data entries at every Slicer startup, for all users of that Slicer installation, even those who never open the module. This is a common Slicer extension pattern and not harmful, but it is a global side effect worth noting.",
+   "suggestion": "No change required; keep the startup handlers cheap and exception-safe.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Several megabytes of documentation binaries are committed",
+   "file": "Docs/Design.pptx",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The repository commits BoneReconstructionPlanner.gltf (218 KB), Docs/Design.pptx (1.3 MB), Docs/BoneReconstructionPlanner-whitepaper.pdf (1 MB) and Docs/Paper/1-s2.0-S2666964123000103-main.pdf (1.9 MB). These are documentation assets, not runtime data, so they do not break the build, but they inflate every clone and extension download.",
+   "suggestion": "Move large documentation binaries to a release asset or the project website.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "README.md (32 KB) and Docs/NOTES.md were not read, so documentation quality, tutorial and clinical-use disclaimer statements are unverified.",
+  "BoneReconstructionPlanner/BRPLib/VSPAnimation.py (122 KB) and the remaining ~12,000 lines of BoneReconstructionPlanner.py were not read; only the sample-data registration, AI install/run paths, telemetry decorator and helper library were inspected.",
+  "Resources/UI/BoneReconstructionPlanner.ui and the actual contents of Resources/Icons were not listed, so the missing-thumbnail finding is inferred from the CMake resource list versus the icon names used in code.",
+  "The internals of the SlicerMOOSE, NNUNet and DentalSegmentator extensions (what setupPythonRequirements/install_all_dependencies actually install, and whether torch is installed through PyTorchUtils) were not inspected.",
+  "Licenses of the nnUNet/DentalSegmentator and MOOSE model weights downloaded at runtime, and of the bundled journal PDF, were not verified.",
+  "The catalog entry pins scm_revision 'main' (a moving branch); the commit 0ddb42405c7d2f2b512a06550220f7a8cbedc9a6 named in the review request could not be resolved or compared, and no CI/build results were available.",
+  "No build or test was run; CMake configuration and the CDash test test_CheckDependencies were only read, not executed."
+ ],
+ "questions_for_author": []
+}

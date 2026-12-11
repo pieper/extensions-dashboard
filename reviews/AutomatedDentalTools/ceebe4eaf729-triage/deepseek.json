@@ -1,0 +1,206 @@
+{
+ "purpose": "AutomatedDentalTools bundles a large set of orthodontic/dental research tools for 3D Slicer: CBCT and intra-oral-scan segmentation, landmark detection, registration, cropping, clinical-note extraction and anonymization, plus a \"VISOR\" set of panels that drive the same tools on a remote tool server. It targets orthodontists and cranio-maxillofacial researchers working with dental imaging.",
+ "summary": "Large, actively developed research extension with good documentation and real tests, but it installs PyTorch and nnunetv2 into Slicer's shared Python outside the PyTorch/NNUNet extensions and pins numpy 1.26.4, which can break Slicer and other extensions for every user. The new VISOR/SADTCore layer adds a remote tool-server client (inert by default, opt-in URL), a background GitHub release poll, and runtime downloads of wheels, tarballs and a `uv` binary from third-party sources. Catalog entry omits NNUNet from build_dependencies although EXTENSION_DEPENDS lists it. License file present but not read; downloaded GGUF model licenses are unaddressed.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Visor/SADTCore/SADTCoreLib/config.py, client.py, release_watch.py, releases.py and tools_store.py show a remote tool-server client (default https://set-your-server.invalid, so inert until configured), a 15-minute background GitHub poll started at module load, and runtime downloads of wheels/tarballs/a uv binary from third-party hosts. ALI_CBCT_utils/brain.py and ALI_IOS.py torch.load downloaded checkpoints. No reviewer-directed text or real secrets found (API_TOKEN is the literal 'dev-token')."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "AMASSS/AMASSS.py calls slicer.util.pip_install for torch/torchvision/torchaudio via torch_install_arguments() and for nnunetv2, and force-reinstalls numpy==1.26.4 into Slicer's Python; ADT/ADTLib/env/install_pytorch.py pins torch 2.11.0+cu128 from the PyTorch index (mitigated: it runs inside the SlicerConda environment, per ADT/ADTLib/env/conda.py)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt EXTENSION_DEPENDS lists SlicerDentalModelSeg, NNUNet and SlicerConda while the catalog build_dependencies lists only SlicerDentalModelSeg and SlicerConda; AREG/CMakeLists.txt lists AREG_Method/Review.py twice. Module manifests I read (ADT, ALI, ASO, VFACE, Visor/SADTCore) list files that exist."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "A LICENSE file (10,488 bytes) exists at the repository root but I did not read its terms, and the GGUF models downloaded from HuggingFace in CNE/CNE.py (DCBIA-OrthoLab/Llama-3.1-8B-Instruct-Ortho, DCBIA-OrthoLab/Qwen-2.5-7B-Instruct-TMJ) carry their own upstream licenses that I could not inspect."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Modules follow ScriptedLoadableModule structure with parameter nodes and observer cleanup (CNE/CNE.py), and there is a substantial test suite (ADT/Testing/Python/CMakeLists.txt, Visor/SADTCore/Testing/Python/CMakeLists.txt). Weaknesses: a ~4.9 GB model download on the GUI thread with processEvents (CNE/CNE.py 552-573), and every entry point appends the extension's ADT directory to sys.path at import."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md is ~48 KB with per-module documentation and model provenance/validation notes, there is a CI workflow (.github/workflows/ci.yml) and many unit tests; the extension overlaps with DentalSegmentator/NNUNet but adds orthodontic-specific tools."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "AMASSS force-downgrades numpy in Slicer's shared Python to 1.26.4",
+   "file": "AMASSS/AMASSS.py",
+   "line_start": 74,
+   "line_end": 76,
+   "evidence": "        logger.info(f'numpy {installed_version} is incompatible with torch: reinstalling numpy=={NUMPY_PINNED_VERSION}')\n        pip_install(f'numpy=={NUMPY_PINNED_VERSION}')",
+   "explanation": "fix_numpy_version() runs after the AMASSS install step and calls slicer.util.pip_install('numpy==1.26.4') whenever numpy >= 2.0 is present. Slicer bundles numpy; replacing it with an exact pin affects every user of that Slicer, including users who never open AMASSS, and can break other extensions and Slicer's own modules. This is the exact pattern the review policy asks to block (exact pin/downgrade of a Slicer-bundled package).",
+   "suggestion": "Do not pin numpy in Slicer's Python. Install the ML stack in a separate environment (as the SlicerConda path already does) or use the NNUNet/PyTorch extensions, and let them own the numpy/torch compatibility.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "torch/torchvision/torchaudio installed into Slicer's Python with pip, not via PyTorchUtils",
+   "file": "AMASSS/AMASSS.py",
+   "line_start": 170,
+   "line_end": 174,
+   "evidence": "                        arguments = torch_install_arguments()\n                        if arguments is None:\n                          logger.info(\"the installed torch already serves this GPU\")\n                        else:\n                          pip_install(arguments)",
+   "explanation": "install_function() calls slicer.util.pip_install with CUDA-index arguments for torch, torchvision and torchaudio in Slicer's own interpreter (both the Windows and the non-Windows branch, lines 158-206). The policy requires PyTorch to be installed through the Slicer PyTorch extension (PyTorchUtils, listed in build_dependencies and EXTENSION_DEPENDS); direct pip installs of torch with index URLs and exact CUDA builds can leave Slicer's Python with a torch that other extensions cannot use.",
+   "suggestion": "Declare PyTorch as a build dependency and install through PyTorchUtils, or keep torch entirely inside the SlicerConda environment.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "nnunetv2 installed into Slicer's Python, pulling torch from PyPI",
+   "file": "AMASSS/AMASSS.py",
+   "line_start": 886,
+   "line_end": 886,
+   "evidence": "('pydicom', '3.0.2'),('einops',None),('nibabel',None),('nnunetv2', '>=2.8.0'),",
+   "explanation": "nnunetv2 is in the AMASSS requirement list and is installed with pip_install into Slicer's Python. nnunetv2 declares an unbounded torch dependency, so pip resolves torch from PyPI's default build, which is exactly the case the policy names ('for example nnunetv2; use the NNUNet extension's install logic instead'). The extension already declares NNUNet in EXTENSION_DEPENDS, so the extension's own install logic is available.",
+   "suggestion": "Use the NNUNet extension's installation path instead of pip-installing nnunetv2 into Slicer's Python.",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Exact torch pins and an unofficial pytorch3d wheel index used by the Conda environment setup",
+   "file": "ADT/ADTLib/env/install_pytorch.py",
+   "line_start": 66,
+   "line_end": 70,
+   "evidence": "TORCH_PINS = {\n    \"manylinux\": (\"2.11.0+cu128\", \"0.26.0+cu128\",\n                  \"https://download.pytorch.org/whl/cu128\"),",
+   "explanation": "install_torch() runs pip with exact torch/torchvision pins from download.pytorch.org and installs pytorch3d wheels from a personal GitHub Pages index (WHEEL_INDEX = \"https://ImageMindAnalytics.github.io/pytorch3d-wheels/simple/\", line 35). Mitigating: per ADT/ADTLib/env/conda.py this module is imported inside the SlicerConda environment, not Slicer's Python, so it does not touch Slicer's shared interpreter. Remaining risk is supply chain: wheels built by an individual account are installed and imported into an environment that processes patient scans, with no hash pinning.",
+   "suggestion": "Document the provenance of the pytorch3d wheel index, pin wheel hashes, or build pytorch3d from source in the environment; state clearly in the README that this affects only the Conda environment.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Background GitHub release poll starts at module load without user opt-in",
+   "file": "Visor/SADTCore/SADTCoreLib/release_watch.py",
+   "line_start": 27,
+   "line_end": 36,
+   "evidence": "def install() -> None:\n    \"\"\"Start the watch (idempotent: a module reload does not start a second).\"\"\"\n    if _state[\"timer\"] is not None:\n        return\n    timer = qt.QTimer()\n    timer.setInterval(_TICK_MS)",
+   "explanation": "install() starts a 60 s QTimer that calls releases.check() (GitHub info/refs and codeload URLs in releases.py) every 15 minutes, beginning 5 s after Slicer settles. No patient data is sent, but the extension contacts GitHub in the background for every user who merely loads SADTCore, without asking. Users on restricted networks or with privacy requirements get unsolicited outbound traffic.",
+   "suggestion": "Make the update check opt-in (a setting, default off) or trigger it only from the explicit 'check' button.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Runtime download of a uv binary and of GitHub tarballs",
+   "file": "Visor/SADTCore/SADTCoreLib/tools_store.py",
+   "line_start": 73,
+   "line_end": 73,
+   "evidence": "UV_URL = \"https://github.com/astral-sh/uv/releases/download/{version}/uv-{asset}\"",
+   "explanation": "tools_store.py fetches the uv executable from GitHub releases, and releases.py builds archive URLs from codeload.github.com (_ARCHIVE_URL, line 48) and reads scripts/run_tool.py from raw.githubusercontent.com (line 47). Downloading and then executing a binary or tool code at run time is a supply-chain path: whoever controls the release/tag controls code that runs on the clinician's machine. I did not read the verification (hash/signature) step, so this is reported as a concern to confirm rather than a proven defect.",
+   "suggestion": "Verify a pinned hash or signature before executing the downloaded binary, and document the trust model in the README.",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Remote tool-server client can upload scans off the machine (opt-in, inert by default)",
+   "file": "Visor/SADTCore/SADTCoreLib/config.py",
+   "line_start": 20,
+   "line_end": 21,
+   "evidence": "SERVER_URL = \"https://set-your-server.invalid\"\nAPI_TOKEN = \"dev-token\"",
+   "explanation": "SADTCoreLib/client.py uploads inputs to a tool server and downloads results. The default URL is a non-resolving .invalid placeholder and tls.py enforces https with certificate verification, so nothing leaves the machine until a user configures a server in Server Tools Settings. The token constant is a documented placeholder, not a committed secret. Worth stating explicitly in the README that scans are sent to the configured server.",
+   "suggestion": "Add a short README section on what is uploaded, to where, and that the server must be trusted by the user.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "torch.load on downloaded model checkpoints",
+   "file": "ALI_CBCT/ALI_CBCT_utils/brain.py",
+   "line_start": 168,
+   "line_end": 168,
+   "evidence": "net.load_state_dict(torch.load(model_lst[self.network_scales[n]],map_location=self.device))",
+   "explanation": "Model weights are downloaded from the project's hosting and loaded with torch.load (also ALI_IOS/ALI_IOS.py:714). torch.load unpickles, so a tampered checkpoint is arbitrary code execution. The source is the project's own release archive, so this is a moderate risk, not a demonstrated attack.",
+   "suggestion": "Use torch.load(..., weights_only=True) where the checkpoint allows it, and verify a checksum of the downloaded archive.",
+   "confidence": "medium"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "CNE overrides CC/CXX process-wide and installs from a third-party wheel index",
+   "file": "CNE/CNE.py",
+   "line_start": 50,
+   "line_end": 54,
+   "evidence": "    original_cc = os.environ.get(\"CC\")\n    original_cxx = os.environ.get(\"CXX\")\n\n    os.environ[\"CC\"] = \"gcc\"\n    os.environ[\"CXX\"] = \"g++\"",
+   "explanation": "install_function() sets CC/CXX in os.environ for the whole Slicer process (restored afterwards, but any concurrent build or subprocess sees them), and installs llama-cpp-python with '--extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu' (line 62), a third-party index, into Slicer's Python. The user is asked for confirmation first, which limits the impact.",
+   "suggestion": "Pass the compiler settings only to the pip subprocess environment, and prefer a pinned, hash-verified wheel source.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "EXTENSION_DEPENDS lists NNUNet but the catalog build_dependencies does not",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 16,
+   "evidence": "set(EXTENSION_DEPENDS \n    SlicerDentalModelSeg\n    NNUNet\n    SlicerConda)# Specified as a list or \"NA\" if no dependencies",
+   "explanation": "The catalog entry declares build_dependencies [\"SlicerDentalModelSeg\", \"SlicerConda\"], while the extension source declares NNUNet as well. The build system uses the catalog list to build dependencies first, so NNUNet will not be built before this extension even though the extension says it depends on it (AMASSS_CLI imports nnunetv2, README asks users to install the NNUNet extension).",
+   "suggestion": "Add \"NNUNet\" to build_dependencies in the catalog entry, or drop it from EXTENSION_DEPENDS if it is only a runtime dependency.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Duplicate entry in AREG module manifest",
+   "file": "AREG/CMakeLists.txt",
+   "line_start": 14,
+   "line_end": 16,
+   "evidence": "    AREG_Method/Review.py\n    AREG_Method/Progress.py\n    AREG_Method/Review.py",
+   "explanation": "AREG_Method/Review.py is listed twice in MODULE_PYTHON_SCRIPTS. Harmless for the install, but it suggests the manifest is maintained by hand and could hide a genuinely missing file elsewhere.",
+   "suggestion": "Remove the duplicate line.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Multi-gigabyte model download runs on the GUI thread",
+   "file": "CNE/CNE.py",
+   "line_start": 552,
+   "line_end": 556,
+   "evidence": "            progress_dialog = qt.QProgressDialog(dialog_text, \"Cancel\", 0, 100)\n            progress_dialog.setWindowTitle(f\"CNE - Preparing AI Model\")\n            progress_dialog.setWindowModality(qt.Qt.WindowModal)\n            progress_dialog.setMinimumDuration(0)\n            progress_dialog.show()",
+   "explanation": "getModelPath() calls urllib.request.urlretrieve with a reporthook that calls slicer.app.processEvents() (line 568) for a ~4.4-4.9 GB download. The download runs on the main thread and only stays responsive because events are pumped from the callback, which is fragile and can re-enter the UI; a failure leaves a partially written file that is removed only on exception.",
+   "suggestion": "Move the download to a background thread or a CLI node with a progress bar, and download to a temporary file renamed on success.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Every module entry point appends the extension's ADT directory to sys.path at import",
+   "file": "CNE/CNE.py",
+   "line_start": 17,
+   "line_end": 22,
+   "evidence": "_adt_root = os.path.dirname(os.path.realpath(__file__))\nwhile not os.path.isdir(os.path.join(_adt_root, \"ADT\", \"ADTLib\")) \\\n        and _adt_root != os.path.dirname(_adt_root):\n    _adt_root = os.path.dirname(_adt_root)\nif os.path.join(_adt_root, \"ADT\") not in sys.path:\n    sys.path.append(os.path.join(_adt_root, \"ADT\"))",
+   "explanation": "The same block is repeated in AMASSS.py (lines 30-35) and other entry points. It walks up from the module file until it finds ADT/ADTLib and appends that directory to the global sys.path, so a directory named ADT anywhere on the path could shadow the package, and the walk can reach the filesystem root in an unexpected layout. It is contained to the extension's own folder, hence minor.",
+   "suggestion": "Install ADTLib as a proper package (or use a single shared bootstrap module) instead of repeating a sys.path walk in every entry point.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "LICENSE terms (file exists, 10,488 bytes, not read)",
+  "Licenses of the downloaded GGUF models (DCBIA-OrthoLab/Llama-3.1-8B-Instruct-Ortho, DCBIA-OrthoLab/Qwen-2.5-7B-Instruct-TMJ) and of the nnUNet model archives",
+  "Most module bodies: ALI/ALI.py, ASO/ASO.py, AREG/AREG.py, VFACE/VFACE.py, FlexReg/FlexReg.py, GreedyReg/GreedyReg.py, Agent/Agent.py, MRI2CBCT, Medical_Data_Anonymizer_Module, BATCHDENTALSEG, AutoCrop3D, TMJ_Crop, CLIC, DOCShapeAXI, SurgMovPred",
+  "Visor/SADTCore/SADTCoreLib/{transfer,tls,worker,tools_store,releases,local_client,local_replay,digest,settings_qt,mode_switch}.py beyond the lines quoted; in particular whether downloaded uv binaries and GitHub tarballs are hash-verified before execution",
+  "Whether every Python file imported by every module is listed in its CMakeLists (Visor/SADTCore has 113 files, its manifest lists 24 scripts)",
+  "Whether the referenced commit ceebe4eaf7294428e2670edff84b9c18a4ee17d9 exists and builds (no network/command execution available)",
+  "CI results for this revision",
+  "The 2 MB Logos.psd mentioned by the text scan (not present in the file listing I received)"
+ ],
+ "questions_for_author": [
+  "Why does AMASSS pin numpy==1.26.4 and pip-install torch/torchvision/torchaudio into Slicer's Python instead of using the PyTorch and NNUNet extensions that are already declared as dependencies?",
+  "Is the pytorch3d wheel index at ImageMindAnalytics.github.io an official, maintained source, and are the wheels hash-verified before installation?",
+  "Is the 15-minute GitHub release check in SADTCoreLib/release_watch.py intended to run without user opt-in?",
+  "Are the downloaded uv binary and the SADT-VISOR release tarballs verified (hash or signature) before being executed?",
+  "Should NNUNet be added to build_dependencies in the catalog entry to match EXTENSION_DEPENDS?"
+ ]
+}

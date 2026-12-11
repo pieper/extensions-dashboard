@@ -1,0 +1,121 @@
+{
+ "purpose": "AutomatedDentalTools is a 3D Slicer extension bundling many scripted modules (CBCT/IOS landmark placement, segmentation, registration, CNE clinical-notes summarizer, Medical Data Anonymizer, and a SADT-VISOR client) for orthodontic/dental researchers and clinicians. It is installed via the Slicer Extensions Index using the catalog entry that pulls the main branch of the DCBIA-OrthoLab repository.",
+ "summary": "I inspected the top-level CMakeLists, the ADT shared-library CMake manifest, several module CMake files, and selected code: ADTLib env helpers (conda.py, install_pytorch.py, cuda.py), CNE/CNE.py dependency installer and model downloader, the Medical Data Anonymizer pip installs, and the SADT-VISOR client's config, releases and tools_store modules. Findings are mostly environment-level: many modules pip-install packages into Slicer's shared Python (including numpy pins and llama-cpp from a custom index, and a pinned torch index URL), and the SADT-VISOR client fetches and runs code from GitHub. I did not find malicious behaviour. The scope was too large to review fully, so this is an incomplete review with unresolved items.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No concealed behaviour seen, and SERVER_URL is a .invalid placeholder with TLS enforced. However the SADT-VISOR client downloads tool source archives and uv from GitHub and runs them, and several modules execute pip installs at user action. Not fully traced."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "CNE.py and Medical_Data_Anonymizer_Module.py install packages into Slicer's Python (e.g. Medical_Data_Anonymizer_Module.py:420-428), CNE.py:62 installs llama-cpp-python from an external index, and SurgMovPred.py:171 pins numpy==2.4.0, which can conflict with Slicer's bundled numpy. install_pytorch.py installs torch from a PyTorch index outside the SlicerPyTorch extension, against the rubric."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt lists EXTENSION_DEPENDS SlicerDentalModelSeg, NNUNet, SlicerConda, while the catalog build_dependencies lists SlicerDentalModelSeg and SlicerConda only, so NNUNet is not matched. Visor/ and ADT/ manifests were spot-checked and looked complete."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "LICENSE is the 3D Slicer contribution agreement, which permits distribution. Downloaded model weights (HuggingFace Llama/Qwen-derived GGUF in CNE.py:518-528) have licence terms I did not check."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Code is heavily commented and tested (ADT/Testing/CMakeLists.txt lists many tests). Long-running downloads use urlretrieve on the GUI thread in CNE.py:573 with processEvents. I did not run the code."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md is long (48 KB) and documents modules and the anonymizer; many tests are registered. Sample data is partly shipped and some modules are archived or duplicated."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "PyTorch installed outside the SlicerPyTorch extension",
+   "file": "ADT/ADTLib/env/install_pytorch.py",
+   "line_start": 66,
+   "line_end": 70,
+   "evidence": "\"https://download.pytorch.org/whl/cu128\"),\n    \"win_amd64\": (\"2.11.0+cu128\", \"0.26.0+cu128\",",
+   "explanation": "ADT/ADTLib/env/install_pytorch.py:266 and cuda.py:79-80 run pip with --index-url https://download.pytorch.org/whl/cu128 to pin torch==2.11.0+cu128 into the Conda environment. The AGENTS.md policy requires torch to come through PyTorchUtils/NNUNet install logic. A torch pin in a shared environment can also break other extensions.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Packages installed at user action into Slicer's shared Python without a size or consent gate",
+   "file": "Medical_Data_Anonymizer_Module/Medical_Data_Anonymizer_Module.py",
+   "line_start": 420,
+   "line_end": 428,
+   "evidence": "slicer.util.pip_install('presidio-analyzer')\n            slicer.util.pip_install('presidio-anonymizer')\n            slicer.util.pip_install('pandas')",
+   "explanation": "Medical_Data_Anonymizer_Module.py:420-428 pip-installs presidio, pandas, python-docx, lxml and others into Slicer's own interpreter. CNE.py:61-62 installs llama-cpp-python from an external index. These affect all extensions and the wider Slicer session. SurgMovPred.py:171 forces numpy==2.4.0, which can downgrade or change the numpy Slicer bundles.",
+   "suggestion": "",
+   "confidence": "high"
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Numpy pin in SurgMovPred forces a version Slicer may not bundle",
+   "file": "SurgMovPred/SurgMovPred.py",
+   "line_start": 171,
+   "line_end": 171,
+   "evidence": "slicer.util.pip_install(\"numpy==2.4.0\")",
+   "explanation": "SurgMovPred.py:171 calls pip_install(\"numpy==2.4.0\") unconditionally before dependency checks. This can replace the numpy Slicer ships and affect other modules, which is the kind of pin the rubric flags.",
+   "suggestion": "",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "EXTENSION_DEPENDS does not match catalog build_dependencies",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 16,
+   "evidence": "set(EXTENSION_DEPENDS \n    SlicerDentalModelSeg\n    NNUNet\n    SlicerConda)",
+   "explanation": "The top-level CMakeLists.txt declares NNUNet as an extension dependency, but the catalog entry lists only SlicerDentalModelSeg and SlicerConda. The policy requires these to match, so the index build could miss NNUNet.",
+   "suggestion": "",
+   "confidence": "medium"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Model weights downloaded over HTTPS without integrity check",
+   "file": "CNE/CNE.py",
+   "line_start": 531,
+   "line_end": 531,
+   "evidence": "model_url = f\"https://huggingface.co/{repo_id}/resolve/main/{file_name}\"",
+   "explanation": "CNE.py:531 and getModelPath (lines 517-531) fetch several GB GGUF files from HuggingFace with urlretrieve and no checksum verification. A tampered or replaced file would be loaded and run. Impact is limited, but integrity is unchecked.",
+   "suggestion": "",
+   "confidence": "medium"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Licence of downloaded model weights not verified",
+   "file": "CNE/CNE.py",
+   "line_start": 517,
+   "line_end": 528,
+   "evidence": "repo_id = \"DCBIA-OrthoLab/Llama-3.1-8B-Instruct-Ortho\"",
+   "explanation": "CNE downloads Llama-3.1 and Qwen-2.5 derived fine-tunes from HuggingFace. Their licences (Llama community licence, Qwen licence) may restrict distribution or use, and I did not check the model cards. The repository itself has no model-licence statement.",
+   "suggestion": "",
+   "confidence": "low"
+  }
+ ],
+ "not_checked": [
+  "Most module code (ALI.py, ASO.py, AREG.py, VFACE.py, MRI2CBCT, etc.) was not read beyond grep hits, so their logic, pickle/torch.load use, and subprocess behaviour were not verified.",
+  "The source revision 'main' was not resolved to a commit; the catalog entry uses scm_revision 'main', a moving branch.",
+  "SADT-VISOR client (SADTCoreLib) fetches and runs tool code from GitHub (releases.py, tools_store.py) and uv binaries; I only saw part of tools_store.py and did not verify the sha256 check or the run path.",
+  "Model weights, their licences and provenance were not inspected; no HuggingFace model cards were read.",
+  "No CI results, build logs, or the catalog schema were available; the Slicer build and load were not tested.",
+  "Medical_Data_Anonymizer_Module internals (anonymization correctness and where data goes) were not reviewed beyond the install function.",
+  "Large binary assets (Logos.psd, screenshots) were not inspected."
+ ],
+ "questions_for_author": [
+  "Why is torch installed from download.pytorch.org through ADT/ADTLib/env/install_pytorch.py instead of via the SlicerPyTorch extension, as the index policy requires?",
+  "Should NNUNet be added to build_dependencies so it matches EXTENSION_DEPENDS?",
+  "Can the numpy==2.4.0 pin in SurgMovPred.py:171 be dropped or limited to a check instead of an unconditional install?",
+  "Can model downloads in CNE be checked against a published SHA256?",
+  "Which licence terms apply to the HuggingFace model weights, and is there a redistribution statement?"
+ ]
+}
