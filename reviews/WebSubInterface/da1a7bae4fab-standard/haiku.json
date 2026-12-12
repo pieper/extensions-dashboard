@@ -1,0 +1,137 @@
+{
+ "purpose": "Slicer WebSub is a scripted Slicer module that connects Slicer to a WebSub/WebSocket messaging hub for image display, worklists, conferences and related clients. It can start a loopback-only local FastAPI hub in Slicer's Python and download and install browser client bundles (SPA clients) on user request, for clinicians, educators and developers working with DICOM-linked workflows.",
+ "summary": "I found no malicious or concealed behavior. Dependency installation is confirmed by the user and limited to web-server packages, the hub binds to 127.0.0.1, uploaded zips are validated with path-traversal and file-type checks, and the MIT license is present. The main defect is packaging: Lib/install_spa_zip.py is imported at runtime by HubServer.py but is not listed in the CMake SCRIPTS list, so the 'Download SPA clients' feature fails in an installed build. Secondary concerns are the lack of checksum verification for the downloaded SPA bundle, a cloud hub selected by default that receives user data, and the use of a branch ref as scm_revision. I did not verify the full ImageDisplayClient, the routes, or the build scripts.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected the hub launcher (HubServer.py, hub.py, env.py), python_deps.py, install_spa_zip.py, safe_zip.py, and the Anthropic helpers. The hub binds to loopback, dependency installs require confirmation, and zip extraction rejects traversal and non-static files. Residual points are an unverified SPA download without a checksum and the default cloud hub destination for user data."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Inspected Resources/requirements.txt, hub/requirements-azure.txt and python_deps.py. Packages are installed only after user confirmation (slicer.packaging.pip_ensure or a confirm dialog), and there is no torch, Qt, VTK or numpy pin. repo_paths.ensure_monorepo_import_paths appends two directories to sys.path at widget construction, which is a small global side effect."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "Compared WebSubInterface/CMakeLists.txt lines 4-14 with HubServer.py:239 (`from .install_spa_zip import install_spa_clients_from_zip`). install_spa_zip.py is not in MODULE_PYTHON_SCRIPTS, so an installed build raises ImportError when the SPA download is used. The remaining imports I checked are covered."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the MIT license, and the module acknowledgements cite the third-party components. The SPA bundles are downloaded from the author's own GitHub release, and their license terms were not inspected."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "HubServer.py runs the hub as a QProcess with a generated JWT secret and admin token, and the SPA download is cancellable with progress and error reporting. The packaging bug above breaks that feature in installed builds. Other issues are minor, such as the broad `except Exception` in the download path."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The module help text gives quick-start steps, and the README, hub docs and an offline CTest suite (Testing/Python/CMakeLists.txt) are present. The scope is large and specialised, with a clinical-data disclaimer only in the trademark and attribution text, and tier 1 is consistent with that."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "install_spa_zip.py imported at runtime but not installed by CMake",
+   "file": "WebSubInterface/CMakeLists.txt",
+   "line_start": 4,
+   "line_end": 14,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  WebSubInterface.py\n  Lib/HubServer.py\n  Lib/ImageDisplayClient.py\n  Lib/ConferenceDialog.py",
+   "explanation": "HubServer.py:239 runs `from .install_spa_zip import install_spa_clients_from_zip` inside the 'Download SPA clients' handler. The file is not listed in MODULE_PYTHON_SCRIPTS, so it is not installed. In a built extension the download succeeds and the install step then fails with ImportError. The generic `except Exception` in HubServer.py reports this as a download failure, so users cannot install the browser clients.",
+   "suggestion": "Add Lib/install_spa_zip.py to MODULE_PYTHON_SCRIPTS, and check the other Lib modules imported indirectly by ImageDisplayClient.py against the list.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Downloaded SPA bundle is installed without integrity verification",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 231,
+   "line_end": 241,
+   "evidence": "urlretrieve(SPA_CLIENTS_ZIP_URL, tmp_path, reporthook=_reporthook)\n            if cancelled[\"value\"]:\n                raise InterruptedError(\"download cancelled\")",
+   "explanation": "After the user confirms, the module downloads spa-clients.zip from a fixed GitHub release URL and extracts it into the hub folder, which is then served on loopback. There is no checksum or signature check. The install code (install_spa_zip.py) allows only static files and rejects .py and executable types, so the risk is limited to malicious JavaScript served to the local browser, not to Python execution.",
+   "suggestion": "Pin a SHA-256 for the expected archive and verify it before extraction, or document the trust model in the confirmation dialog.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Cloud hub is the default destination for user data",
+   "file": "WebSubInterface/Lib/hub_presets.py",
+   "line_start": 48,
+   "line_end": 49,
+   "evidence": "# Default to OIDC cloud (real IdP topic bind). Mock cloud remains available.\nDEFAULT_HUB_NAME = \"SLICER-HUB-CLOUD-OIDC\"",
+   "explanation": "The default hub is a third-party server (oidc.bellehumeur-engineering.com). Once the user clicks Connect and publishes, study metadata and possibly image payloads leave the machine. The help text describes this, but the default is not explicit opt-in for clinical data. The cloud hub is an author-run service, and the module does not state where data is stored or retained.",
+   "suggestion": "Show a clear data-transfer notice before the first cloud connection, and state the data-handling policy in the README.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Automatic check: ANTHROPIC_API_KEY read from environment",
+   "file": "WebSubInterface/hub/idc_nl_anthropic.py",
+   "line_start": 236,
+   "line_end": 240,
+   "evidence": "api_key = str(os.getenv(\"ANTHROPIC_API_KEY\") or \"\").strip()\n    if not api_key:\n        raise RuntimeError(",
+   "explanation": "The key is read from the process environment only when the optional IDC Claude feature is used. It is not hard-coded or logged, and the user's prompt is sent to Anthropic only when that feature is invoked. This looks like an ordinary, declared optional integration. The same pattern appears at idc_nl_anthropic.py:67 and segment_label_translate.py:109.",
+   "suggestion": "State in the docs that the key is required for the IDC Claude feature and that prompts are sent to Anthropic.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "pip installs are confirmed by the user and limited to web-server packages",
+   "file": "WebSubInterface/Lib/python_deps.py",
+   "line_start": 13,
+   "line_end": 20,
+   "evidence": "_FALLBACK_PIP_PACKAGES = (\n    (\"fastapi\", \"fastapi\"),\n    (\"uvicorn[standard]\", \"uvicorn\"),",
+   "explanation": "Installation runs only from the Start action and only after a confirmation dialog, so nothing is installed at import or startup. The packages do not include torch, Qt or VTK, and do not downgrade Slicer-bundled packages. The one auto-hint for pip_install is therefore benign.",
+   "suggestion": "None required.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Mock OAuth hub started locally, with browser-readable login endpoint",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 339,
+   "line_end": 345,
+   "evidence": "proc.setArguments([script, \"--host\", \"127.0.0.1\", \"--port\", str(port)])",
+   "explanation": "The embedded hub runs with HUB_AUTH_MODE=mock, where /oauth/login mints a token for any topic. It binds to loopback and sets CORS to localhost origins, which limits cross-origin reads. Other local processes can still mint tokens, and the module does not warn about this.",
+   "suggestion": "Mention in the UI that the local hub is a mock-auth development server for local use only.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "scm_revision points to a moving branch",
+   "file": "WebSubInterface/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The catalog entry tracks the branch 'main' instead of a fixed commit, so the built extension can change without a catalog update. Branch references are allowed by policy, but the reviewed commit (da1a7bae) is not what the index builds from.",
+   "suggestion": "Pin scm_revision to the reviewed commit, or accept that each index build will track main.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Full text of ImageDisplayClient.py, ConferenceDialog.py, and the hub routes (oauth.py, admin.py, hub_api.py, bind_ws.py, payloads.py), including authentication and input handling.",
+  "hub/scripts/*, deploy-fly.sh, publish-docker.sh and the GitHub workflows, which may publish images and SPA releases.",
+  "Licenses and contents of the spa-clients release asset and of the bundled SPA sources (OHIF, SlicerLive, Slim).",
+  "Whether the Slicer PyPI packages (fastapi, uvicorn, aiohttp, PyJWT) resolve on the target Slicer versions. No build or install was run.",
+  "The upstream source at commit da1a7bae; I relied on the file contents supplied in the prompt and the files I read with the tools.",
+  "The CTest offline test scripts and the live smoke tests."
+ ],
+ "questions_for_author": [
+  "Is Lib/install_spa_zip.py meant to be installed as a module script? If so, please add it to MODULE_PYTHON_SCRIPTS and confirm that the download path works in an installed build.",
+  "Will the spa-clients.zip release asset be published with a checksum that the module can verify?",
+  "Should the default hub be the cloud OIDC service, given that study metadata may leave the user's machine? Is there a published privacy or data-retention statement for that service?"
+ ]
+}

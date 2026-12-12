@@ -1,0 +1,140 @@
+{
+ "purpose": "WebSubInterface is a 3D Slicer scripted extension that connects Slicer to a WebSub-style messaging hub. It can start a local hub server, connect the Image Display client to a cloud or local hub for worklist, conference and scene-sharing messages, and download optional browser SPA clients. It is for radiology, teaching and conferencing workflows.",
+ "summary": "I read the Slicer module, HubServer, ImageDisplayClient, python_deps, hub_presets, the hub auth, proxy and SPA-install code, and the packaging CMake files. The Slicer-side code is mostly sound: the local hub binds to 127.0.0.1, sharing local DICOM data requires an explicit checkbox plus a confirmation dialog, the zip extractor blocks path traversal, and dependency installs ask first. The main open issues are the missing LICENSE file that the module's help text links to, hub-side SSRF via WebSub callbacks, insecure defaults in the hub (mock auth and a dev JWT secret), and an unverified SPA download. The catalog entry supplied is empty, so I could not check the scm_url, revision or dependencies against it. Overall: needs fixes, mainly the license evidence.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected HubServer.py, ImageDisplayClient.py (share-DICOM confirmation), install_spa_zip.py, safe_zip.py, hub/Lib/state.py and hub/Lib/routes/idc.py. The local hub and the data-sharing flow look opt-in, but the hub accepts client-supplied callback URLs and defaults to mock auth with a dev JWT secret."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "python_deps.py installs fastapi, uvicorn, aiohttp, psutil and PyJWT only after a user confirmation dialog, and nothing is installed at import. Lower bounds on aiohttp and others could conflict with Slicer-bundled versions. No torch, Qt or VTK bundling was seen."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "CMakeLists.txt files list the Python modules and install the hub, python_client and image_display trees. The catalog entry was supplied as {} so scm_url, revision and EXTENSION_DEPENDS vs build_dependencies could not be checked. I did not confirm that every Lib module the module imports is listed; the list appeared complete for the files I saw."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "WebSubInterface.py line 68 says the extension is MIT and links to LICENSE.txt. No LICENSE file appeared in the repository listing or in the search results. Downloaded SPA clients (OHIF, SlicerLive, slim) have third-party terms that I could not verify."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "HubServer.py starts a QProcess and kills it on stop. Observers and the process are cleaned up in cleanup(). The SPA download runs on the GUI thread with processEvents, with no checksum verification. The hub's check_subscription_request uses blocking urlopen (state.py line 141)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The module help text describes quick-start steps, the Docker option and the OIDC vs mock modes. The Testing/Python directory holds offline CTest scripts. Live smoke tests are manual. I did not review the CI reports."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "License text the module points to is not present in the repository",
+   "file": "WebSubInterface/WebSubInterface.py",
+   "line_start": 66,
+   "line_end": 68,
+   "evidence": "<b>License</b><br>\n Slicer WebSub is distributed under the\n <a href=\"https://github.com/mbellehumeur/SlicerWebSub/blob/main/LICENSE.txt\">MIT License</a>.<br><br>",
+   "explanation": "The module asserts MIT distribution terms, but no LICENSE or LICENSE.txt was found at the repository root or elsewhere in the file tree I could list. Without a license file the index cannot confirm distribution permission. This would be resolved by adding the LICENSE.txt file.",
+   "suggestion": "Add the MIT LICENSE.txt at the repository root (the build scripts already exclude it) and state the licenses of bundled SPA clients.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Hub fetches an attacker-controllable callback URL (SSRF-like)",
+   "file": "WebSubInterface/hub/Lib/state.py",
+   "line_start": 139,
+   "line_end": 141,
+   "evidence": "challenge_url = f\"{callback}?hub.challenge={secret}&hub.topic={topic}\"\n req = urllib.request.Request(challenge_url)\n with urllib.request.urlopen(req, timeout=5) as response:",
+   "explanation": "The hub server requests a URL supplied by the subscriber, and the topic and secret are inserted into the query string without encoding. If the hub is internet-facing, a subscriber could make it send requests to internal addresses. Publish fan-out also POSTs to sub['callback'] (publish.py lines 210-220). I did not confirm which unauthenticated routes reach check_subscription_request, so the reachability is uncertain.",
+   "suggestion": "Validate callback schemes and hosts (block private and link-local ranges), URL-encode the query parameters, and restrict callback use to the intended channel.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Hub defaults to mock auth and a hard-coded dev JWT secret",
+   "file": "WebSubInterface/hub/Lib/oauth_tokens.py",
+   "line_start": 20,
+   "line_end": 50,
+   "evidence": "JWT_INSECURE_DEFAULT_SECRET = \"slicer-hub-dev-secret-change-me\"\n...\ndef _resolve_auth_mode() -> str:\n    raw = os.environ.get(\"HUB_AUTH_MODE\", \"\").strip().lower()\n    ...\n    if raw in (\"mock\", \"\"):\n        return \"mock\"",
+   "explanation": "When the standalone hub or the Azure/Docker deployment is started without HUB_AUTH_MODE and HUB_JWT_SECRET set, mock login is enabled and JWTs are signed with a public default secret. Anyone can then mint tokens for any topic, which the help text acknowledges for mock cloud. The desktop launcher in HubServer.py (line 330-344) sets a random secret, so the risk is in server deployments.",
+   "suggestion": "Fail closed when HUB_JWT_SECRET is unset or left at the default, and default HUB_AUTH_MODE to oidc for non-local runs.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "SPA zip downloaded and installed without integrity verification",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 231,
+   "line_end": 241,
+   "evidence": "urlretrieve(SPA_CLIENTS_ZIP_URL, tmp_path, reporthook=_reporthook)\n ...\n install_spa_clients_from_zip(tmp_path, hub_path_str)",
+   "explanation": "The zip comes from a GitHub release over HTTPS and is then served to browsers from the local hub. There is no checksum or signature check. install_spa_zip.py does block executable suffixes and traversal, so the main risk is a compromised release serving malicious JavaScript to the local browser. The user is asked to confirm first.",
+   "suggestion": "Pin and verify a SHA-256 of spa-clients.zip, or document the trust model.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Local data sharing is opt-in with a confirmation dialog",
+   "file": "WebSubInterface/Lib/ImageDisplayClient.py",
+   "line_start": 596,
+   "line_end": 610,
+   "evidence": "share_dicom_db = self._share_dicom_db_selected()\n if share_dicom_db and not slicer.util.confirmYesNoDisplay(",
+   "explanation": "Sharing the DICOM database and the scene requires the checkbox and a confirmation. This is the expected informed opt-in. I note that the checkbox state is persisted between sessions (line 356-359), so a user who once enabled it may not notice it is still checked.",
+   "suggestion": "Consider resetting the share checkbox to unchecked on each new session.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Lower-bound pins on packages that Slicer may already bundle",
+   "file": "WebSubInterface/Resources/requirements.txt",
+   "line_start": 1,
+   "line_end": 6,
+   "evidence": "aiohttp>=3.12.0\npsutil>=5.9.0",
+   "explanation": "pip_ensure installs these into Slicer's shared Python. Packages such as aiohttp and psutil may already be present in Slicer at other versions, and a forced upgrade could affect other extensions. This is a sloppy-dependency concern rather than a pin or downgrade.",
+   "suggestion": "Check the installed versions before upgrading, or relax the bounds to what the hub code needs.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Catalog entry supplied as empty object",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The catalog entry given to the reviewer was {}, so scm_url, scm_revision and the build_dependencies match against EXTENSION_DEPENDS \"NA\" could not be verified.",
+   "suggestion": "Provide the catalog JSON so the packaging check can be completed.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry (empty), the exact scm_revision, and build_dependencies.",
+  "Whether a LICENSE.txt exists in the source repository outside the supplied file list.",
+  "hub/Lib/routes/* (except the idc.py proxy), payload_store, bind_ws, and the OIDC login flow in routes/oauth.py.",
+  "image_display/lib/* client logic beyond the Slicer-side ImageDisplayClient.py lines read.",
+  "python_client/src/hub_client, including oidc_browser.py.",
+  "The spa-clients.zip release contents and its third-party licenses.",
+  "CI reports and whether the Testing/Python scripts pass.",
+  "Whether check_subscription_request is reachable without authentication."
+ ],
+ "questions_for_author": [
+  "Is there a LICENSE.txt in the repository? If so, please confirm it is the MIT license and that it is committed at the revision being submitted.",
+  "Is the cloud hub deployment (oidc.bellehumeur-engineering.com) run with HUB_AUTH_MODE=oidc and a non-default HUB_JWT_SECRET?",
+  "Should WebSub callback URLs be restricted to public hosts, and is check_subscription_request reachable without authentication?",
+  "Is spa-clients.zip published with a checksum that can be verified by the installer?"
+ ]
+}

@@ -1,0 +1,150 @@
+{
+ "purpose": "imzDesk is a Slicer module for browsing, viewing, registering, annotating and modelling imzML mass spectrometry images, with optional foundation-model embeddings (Ostanes, DreaMS) for false-RGB and classification. It is for mass spectrometry imaging researchers who use Slicer as the viewer.",
+ "summary": "Code, CMake packaging, dependency declarations and license are generally sound: all Python files are listed in CMake, EXTENSION_DEPENDS matches build_dependencies, and the code is Apache-2.0. Main concerns: (1) torch is installed by invoking light-the-torch directly in a child process, which the review policy flags; (2) Hugging Face models are loaded with trust_remote_code=True, executing Python from Hub repositories I could not inspect (pinned to commits); (3) process-wide side effects (logging levels, an environment variable, torch internals patched at runtime). Catalog uses branch 'main' rather than a pinned commit. I did not run anything.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected ImzDesk.py, ImzDeskWidgets/foundation.py, ImzDeskLib/foundation.py, ImzDeskWidgets/rgb.py, common.py and the publish workflow. No malicious or concealed behaviour, no telemetry and no network servers found. However, models are loaded with trust_remote_code=True from Hub repos (pinned to a commit, but the repo contents were not inspected), and the HF token is kept in plaintext QSettings."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "ImzDeskWidgets/foundation.py runs 'python -m light_the_torch' directly, which the policy treats as a request-change; pip packages (transformers>=5, umap-learn, imzdesk, scikit-learn) are installed into Slicer's shared environment after user confirmation. Module import sets global logging levels for third-party loggers and runtime env/torch patches are applied."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMake SCRIPTS list in slicer/ImzDesk/CMakeLists.txt covers all 17 ImzDeskLib and 20 ImzDeskWidgets files plus both effects; EXTENSION_DEPENDS PyTorch matches build_dependencies. The catalog revision 'main' is a branch reference, so the reviewed commit is not pinned by the entry."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE.txt is Apache 2.0 and pyproject.toml declares it; bundled lucide icons carry ISC/MIT text. The licenses of the Hub model weights (aryan-f/ostanes, aryan-f/DreaMS) were not checked and are downloaded at runtime."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Background jobs, observer handling, atomic writes and error display are handled with care, and tests cover the workbench in Slicer. Minor issues: the in-function dependency checks are reasonable, but the global side effects and runtime torch patching are fragile."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Docs under docs/ (workbench, tutorials, API), a test suite (tests/, slicer/scripts/run_tests.py), tier 1, and a clear purpose. Sample data is generated synthetically by the module's tests."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "PyTorch installed by calling light-the-torch directly rather than the PyTorch extension's install path",
+   "file": "slicer/ImzDesk/ImzDeskWidgets/foundation.py",
+   "line_start": 214,
+   "line_end": 218,
+   "evidence": "command = [python, \"-m\", \"light_the_torch\", *self.args, \"--progress-bar\", \"raw\"]",
+   "explanation": "The module runs light-the-torch itself in a PythonSlicer subprocess and also imports light_the_torch._patch. The review policy requests changes for direct use of light-the-torch. It changes Slicer's shared Python environment with a torch build chosen by light-the-torch, outside the PyTorch extension's own installer. Affects all users of that Slicer, not only imzDesk users. It is user-confirmed and it is a one-time setup, so this is a policy/maintainability issue, not a demonstrated harm.",
+   "suggestion": "Use PyTorchUtils' own installTorch/installer entry point (or the NNUNet-style approach) rather than invoking light_the_torch directly, or get explicit maintainer agreement that this pattern is acceptable.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Hub model code executed with trust_remote_code=True",
+   "file": "slicer/ImzDesk/ImzDeskLib/foundation.py",
+   "line_start": 273,
+   "line_end": 273,
+   "evidence": "kw = {\"revision\": card.revision, \"trust_remote_code\": True, \"token\": token or None}",
+   "explanation": "AutoModel/AutoProcessor from_pretrained with trust_remote_code=True runs Python shipped in the Hugging Face repos on the user's machine. The revision is pinned to a commit, which limits drift, and the repos appear to belong to the author, but the code was not inspected in this review. Compromise of those repos or the author account would yield code execution in Slicer. The setup dialog (ImzDeskWidgets/foundation.py _setup_message) does not state that remote code runs.",
+   "suggestion": "Document in the workbench that model repositories contain executable code, or vendor the model code with the extension and drop trust_remote_code. Name the commits and ideally a checksum in the docs.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global logging levels changed at module import",
+   "file": "slicer/ImzDesk/ImzDesk.py",
+   "line_start": 29,
+   "line_end": 30,
+   "evidence": "for _name in (\"numba\", \"httpx2\", \"httpcore2\", \"httpx\", \"httpcore\", \"urllib3\", \"filelock\"):\n    logging.getLogger(_name).setLevel(logging.WARNING)",
+   "explanation": "Importing the module silently raises the level of seven third-party loggers for the whole Slicer process, including for other extensions. Explained in the comment and benign in effect, but it is a global side effect at import.",
+   "suggestion": "Apply these levels only while imzDesk jobs run, or drop them from module import.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Process-wide torch environment variable and runtime patching of torch internals",
+   "file": "slicer/ImzDesk/ImzDeskLib/foundation.py",
+   "line_start": 219,
+   "line_end": 226,
+   "evidence": "os.environ[\"TORCH_DISABLE_NATIVE_JIT\"] = \"1\"  # read when torch is first imported",
+   "explanation": "avoid_jit_kernels sets a process environment variable and, if torch is already imported, calls deregister_op_overrides on torch._native modules. It affects any other torch user in the same Slicer session, and the broad except Exception hides failures. This is a monkey-patch of a third-party library at runtime.",
+   "suggestion": "Scope the change, or document it; avoid patching torch internals in a running session.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unpinned pip installs into Slicer's environment after one user prompt",
+   "file": "slicer/ImzDesk/ImzDeskWidgets/foundation.py",
+   "line_start": 112,
+   "line_end": 112,
+   "evidence": "slicer.util.pip_install(list(REQUIREMENTS), requester=\"imzDesk\")",
+   "explanation": "REQUIREMENTS (transformers>=5, huggingface-hub, safetensors) and in rgb.py 'umap-learn' (line 88) are installed unpinned into Slicer's shared environment. Their dependency trees may upgrade or conflict with packages Slicer or other extensions use (e.g. numba, numpy). The user is asked once, which is acceptable, but no bounds guard the shared environment.",
+   "suggestion": "Pin upper bounds where feasible, and check the resolved changes against Slicer's bundled packages.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Hugging Face token stored in plaintext QSettings",
+   "file": "slicer/ImzDesk/ImzDeskWidgets/foundation.py",
+   "line_start": 47,
+   "line_end": 47,
+   "evidence": "set_setting(TOKEN_KEY, dialog.textValue().strip())",
+   "explanation": "The user's HF access token is written to Slicer's settings file in plaintext. It is only sent to Hugging Face by transformers when downloading models, so no leak was found, but local readers of the settings file can obtain it.",
+   "suggestion": "Prefer the HF_TOKEN environment variable or the hf auth login store, or use OS keyring storage.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry tracks a branch, not a pinned commit",
+   "file": "imzDesk.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The index entry points to 'main', so the code built may differ from the reviewed commit bfe9be938e0cb18fe1863d113ead02f4e33f59da. This is allowed by policy but the approval covers only the reviewed commit.",
+   "suggestion": "Pin scm_revision to the reviewed commit, or record it for the maintainer.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Automatic-check hit: HF_TOKEN environment read is presence-only and benign",
+   "file": "slicer/ImzDesk/ImzDeskWidgets/foundation.py",
+   "line_start": 41,
+   "line_end": 41,
+   "evidence": ").format(found=_(\" (one is set)\") if os.environ.get(\"HF_TOKEN\") else \"\")",
+   "explanation": "The code only checks whether HF_TOKEN is set to adjust the dialog text. The value is not read into a log, network request or file, so this looks like a harmless UI hint.",
+   "suggestion": "None.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Contents of the Hugging Face repos aryan-f/ostanes and aryan-f/DreaMS at the pinned revisions (including their remote code) and the licenses of the model weights.",
+  "Upstream source of the imzdesk PyPI package (>=1,<2), which the module imports and which is not in this repo's Slicer tree.",
+  "Full review of ImzDeskWidgets and ImzDeskLib files not included in the excerpts (e.g. jobs.py, modeling.py, shell.py); only targeted searches were run.",
+  "Whether the bfe9be9 commit matches what the catalog entry resolves to ('main' is a moving branch).",
+  "CI results, Slicer version compatibility and the PyTorch extension's actual installTorch signature; no commands were run.",
+  "Whether pip-installed transformers>=5 and umap-learn conflict with the Slicer version targeted."
+ ],
+ "questions_for_author": [
+  "Why is light_the_torch invoked directly instead of the PyTorch extension's installTorch entry point?",
+  "Can the model repos' remote code be documented, or be replaced by vendored code, given trust_remote_code=True?",
+  "Please pin scm_revision to a reviewed commit in the catalog entry."
+ ]
+}
