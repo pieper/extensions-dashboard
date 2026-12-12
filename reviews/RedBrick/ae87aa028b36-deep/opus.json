@@ -1,0 +1,121 @@
+{
+ "purpose": "RedBrick lets annotators who use the RedBrick AI web platform open a task exported to a local folder in 3D Slicer. They create or refine segmentation labels from the project taxonomy with the Segment Editor, then export the masks and task.json back to the same folder so RedBrick can import them.",
+ "summary": "I read every source file at the given commit. The extension does what it says and works only on local files. I found no network calls, subprocess, eval, exec, pickle, obfuscated code, package installs or text aimed at reviewers. np.load uses allow_pickle=False, and checkout paths are checked so they stay inside the task folder. CMake installs all four Python files, EXTENSION_DEPENDS is NA, which matches the empty build_dependencies, and the code is MIT-licensed. The earlier review's leads hold up, but all are minor: export can be interrupted partway, a symlinked recovery folder is not checked, labels are hashed on the GUI thread, two JSON reads lack an explicit encoding, an outdated recovery snapshot can be left behind, and there are no tests. None blocks admission. 🟢 Recommend merge.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read RedBrick.py, scene.py and annotations.py. The extension makes no network calls and has no code execution or unsafe deserialization (np.load uses allow_pickle=False). It writes only into the RedBrick task folder the user chose: labels/, task.json and .slicer-recovery/. Two edge cases are minor: export is not crash-atomic, and the recovery folder is not checked for symlinks."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "There are no pip installs. numpy and pydicom, which Slicer bundles, are imported only when the module opens a task (scene.py is imported inside openCheckout). The main-window event filter and timers are created in the widget's setup and removed in cleanup."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "RedBrick/CMakeLists.txt lists RedBrick.py and all three RedBrickLib files. EXTENSION_DEPENDS is \"NA\", which matches build_dependencies []. The README and LICENSE files that CMake references exist. scm_revision is the branch 'main', which is allowed. I could not check here that the revision resolves."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "The LICENSE file is MIT (RedBrick AI Private Limited). No third-party code, models or downloads are bundled."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The module follows Slicer conventions: observers are removed in clearCheckout, temporary folders are used, and errors go to the status label. Minor issues: export is not crash-safe, every label change hashes all masks on the GUI thread, taxonomy reads have no explicit encoding, and an outdated recovery snapshot can be left behind."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents the workflow, file format and crash recovery, and includes synthetic screenshots. The full workflow needs a commercial RedBrick account. There are no self-tests and no sample data."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Export replaces files one at a time; a crash midway can leave masks and task.json out of sync",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 503,
+   "line_end": 518,
+   "evidence": "                for state, path in staged:\n                    backup = self.directory / (\n                        str(state[\"entry\"][\"seriesIndex\"]) + \".backup\"\n                    )\n                    exists = state[\"output\"].exists()",
+   "explanation": "Masks are replaced with os.replace one by one, and task.json is replaced last. Rollback runs only for exceptions it catches, and the rollback copies live in a temporary scratch folder. If Slicer or the machine dies between replacements, new masks can sit next to the old task.json. Reopening the task can then fail mask validation because the masks contain values the old task.json does not list. The affected files are the module's own export outputs in the task folder.",
+   "suggestion": "Write a commit marker or journal next to the task folder so the batch can be completed or rolled back on the next open, or keep the previous files until task.json has been replaced.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Recovery folder is not checked for symlinks",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 109,
+   "line_end": 117,
+   "evidence": "        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+   "explanation": "In a crafted task folder, .slicer-recovery could be a symlink to another location. Backups would then be written there, and clear_recovery would unlink a <sha256>.npz file there. The file name comes from a hash of the checkoutId, so the impact is limited to recovery snapshots that share that name.",
+   "suggestion": "Before writing or deleting, resolve the recovery folder and require that it is a real folder inside the task folder.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Every label edit hashes every full-size segment on the GUI thread",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 379,
+   "line_end": 389,
+   "evidence": "                binary = slicer.util.arrayFromSegmentBinaryLabelmap(\n                    node, segment_id, referenceVolumeNode=state[\"reference\"]\n                )\n                mask = np.ascontiguousarray(binary != 0, dtype=np.uint8)",
+   "explanation": "onLabelsChanged starts a zero-delay timer that calls has_unsaved_changes, and that calls _label_signature. This extracts and SHA-256-hashes a full-grid array for every segment in every series. With large volumes or many labels the interface can lag after each stroke. The 15-second backup timer repeats similar work.",
+   "suggestion": "Debounce the check with a longer delay, track only the segments that changed, or use a modified flag.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "taxonomy.json is read with the platform default encoding",
+   "file": "RedBrick/RedBrickLib/annotations.py",
+   "line_start": 74,
+   "line_end": 74,
+   "evidence": "    taxonomy = json.loads(taxonomy_path.read_text())",
+   "explanation": "On Windows with a non-UTF-8 locale, a taxonomy that contains non-ASCII class names can fail to decode or be decoded wrongly. scene.py line 22 has the same problem. discover_checkouts already passes encoding=\"utf-8\".",
+   "suggestion": "Pass encoding=\"utf-8\", or use json.loads(path.read_bytes()).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Undoing all edits leaves an outdated recovery snapshot",
+   "file": "RedBrick/RedBrick.py",
+   "line_start": 206,
+   "line_end": 211,
+   "evidence": "    def backupLabels(self):\n        if self._cleaned or self._opening or not self.checkout:\n            return\n        try:\n            if self.checkout.has_unsaved_changes():\n                self.checkout.backup()",
+   "explanation": "backup() clears the snapshot when the labels match the saved state, but it is called only when there are unsaved changes. If a user reverts to the exported state, the old snapshot stays. Closing the task does not prompt or clear it, so the next time the task opens a pointless recovery is offered.",
+   "suggestion": "Call backup() or clear_recovery() when the labels match the saved state, or clear the snapshot on a clean close.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No automated self-tests or sample data",
+   "file": "RedBrick/CMakeLists.txt",
+   "line_start": 8,
+   "line_end": 11,
+   "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS ${MODULE_PYTHON_SCRIPTS}\n)",
+   "explanation": "The repository has no ScriptedLoadableModuleTest and no synthetic checkout, so the module cannot be tested in Slicer without a RedBrick export.",
+   "suggestion": "Add a test that builds a small synthetic task folder and runs the open, edit and export cycle.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "That scm_revision 'main' currently points to commit ae87aa0; no network access",
+  "release.json and the binary PNG resources (the PNGs are referenced only as icon and screenshots)",
+  "The RedBrick web app's export and import side, and the monorepo release scripts mentioned in RELEASING.md",
+  "Whether the extension actually builds or loads on the Slicer factory"
+ ],
+ "questions_for_author": [
+  "Could export use a journal or commit marker so an interrupted export can be detected and completed or rolled back when the task is reopened?",
+  "Would you consider adding a small synthetic task.json and taxonomy.json sample and a self-test?"
+ ]
+}

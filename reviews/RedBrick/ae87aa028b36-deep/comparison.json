@@ -1,0 +1,793 @@
+{
+ "reviewers": [
+  "astra",
+  "neon",
+  "opus"
+ ],
+ "items": [
+  {
+   "title": "Automatic recovery writes can leave the selected checkout through a linked directory",
+   "category": "safety",
+   "severity": "blocking",
+   "kind": "severity dispute",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [
+    "blocking",
+    "minor",
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 108,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "blocking",
+     "title": "Automatic recovery writes can leave the selected checkout through a linked directory",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 108,
+     "line_end": 111,
+     "evidence": "        arrays[\"document\"] = np.array(json.dumps(document))\n        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+     "explanation": "The parent is task/.slicer-recovery (lines 58–64). Unlike labels/, it is never checked for redirection. If a supplied workspace contains a directory link to a writable shared location, the 15-second timer will write the edited masks and label metadata there without a destination prompt. No existing snapshot or guessed filename is needed. If the link targets another task's recovery folder and the checkout IDs match, replace at line 117 or unlink at line 67 also affects that task's backup. The hash constrains the basename, not the directory.",
+     "suggestion": "Enforce task-local containment for all recovery operations, including existence checks, restore and discard. Reject redirected directories and linked snapshot inputs, and perform file operations against the validated directory. Add a test verifying an external sentinel directory remains untouched.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 108
+     }
+    },
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Recovery directory and snapshot path are not checked for symlinks",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 109,
+     "line_end": 111,
+     "evidence": "        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+     "explanation": "Unlike `images/`, `labels/`, `task.json`, and `taxonomy.json`, the `.slicer-recovery` directory (and recovery `.npz` target path) is not checked for symlinks or verified to remain inside `self.path.parent`. In a crafted or symlinks-containing workspace where `.slicer-recovery` points to another checkout's recovery directory (or another writable directory) with a matching `checkoutId`, `backup()` can replace a `.npz` file outside the task folder and `clear_recovery()` can unlink it. Because the filename is a fixed SHA-256 hex digest with `.npz` suffix and `np.load` uses `allow_pickle=False`, arbitrary file overwrite is bounded to `<sha256>.npz`, making this a minor local path-confinement hardening issue rather than a blocking exploit.",
+     "suggestion": "Verify that `destination.parent` is not a symlink and resolves to `self.path.parent / \".slicer-recovery\"`, and that `destination` itself is not a symlink before reading, replacing, or unlinking it.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 109
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "minor",
+     "title": "Recovery folder is not checked for symlinks",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 109,
+     "line_end": 117,
+     "evidence": "        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+     "explanation": "In a crafted task folder, .slicer-recovery could be a symlink to another location. Backups would then be written there, and clear_recovery would unlink a <sha256>.npz file there. The file name comes from a hash of the checkoutId, so the impact is limited to recovery snapshots that share that name.",
+     "suggestion": "Before writing or deleting, resolve the recovery folder and require that it is a real folder inside the task folder.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 109
+     }
+    }
+   ],
+   "suspicious": false,
+   "id": "D1",
+   "outcome": "real, minor (3 of 3)",
+   "positions": {
+    "opus": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "The behavior is real. In scene.py lines 58-64, recovery_path is built as self.path.parent / \".slicer-recovery\" / <sha256(checkoutId)>.npz. backup() (lines 109-117) calls mkdir, mkstemp and os.replace on that path, and clear_recovery() (line 67) unlinks it. The code never checks whether .slicer-recovery is a symlink or still inside the task folder. A search of RedBrick for is_symlink and resolve( shows such checks only for workspace folders, task and taxonomy files (annotations.py lines 13-23, 62-72, 140) and for the labels output (scene.py lines 249 and 352). The severity is minor, not blocking. Harm needs a workspace someone crafted with a directory link, which is not ordinary use. The data written is the user's own segmentation masks plus digests, so nothing goes over the network. The only file that can be replaced or deleted is <sha256 of the same checkoutId>.npz, which is a recovery snapshot of this module's own format, not arbitrary user data. Under the calibration, replacing data the module itself created is minor. Recommended fix: refuse a symlinked .slicer-recovery, or check that its resolved path stays inside the task folder."
+    },
+    "astra": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "blocking",
+     "rating": null,
+     "reason": "RedBrick/RedBrickLib/scene.py:58–67 constructs the path under `.slicer-recovery` and clears it with `self.recovery_path.unlink(missing_ok=True)`. `_check_checkout()` (339–363) checks the manifest, taxonomy and label outputs, not the recovery directory. Lines 109–111 are:\n        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")\nAn existing link to a writable directory is followed. Lines 97–108 and 113–117 show that the snapshot contains voxel masks and label metadata, not just a change indicator. A linked parent pointing at a synced or mounted share can therefore place new annotation data there without the user choosing that destination. No filename collision is needed for disclosure. Replacement or deletion, by contrast, affects only the exact hash-named entry; a link at the filename alone does not redirect `os.replace` or `unlink` to its referent."
+    },
+    "neon": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "Verified in RedBrick/RedBrickLib/scene.py:58-68 and 109-120. Unlike task.json, taxonomy.json, images/, and labels/ (validated in RedBrick/RedBrickLib/annotations.py:17,23,55-66,71-73 and scene.py:249,352), recovery_path (scene.py:59-64) does not check whether self.path.parent / '.slicer-recovery' is a symlink or resolves inside the task folder. In backup() (scene.py:109-120), destination.parent.mkdir(exist_ok=True) follows an existing directory symlink, tempfile.mkstemp(dir=destination.parent, suffix='.tmp') writes the compressed masks/metadata there, and os.replace(name, destination) writes <sha256(checkoutId)>.npz in the symlink target (triggered every 15s on unsaved edits by backupTimer in RedBrick/RedBrick.py:156-159,206-213). Likewise clear_recovery() (scene.py:66-68) unlinks <sha256(checkoutId)>.npz in that target directory. However, under the rubric this is minor rather than blocking: it does not occur in ordinary use (requires a crafted task folder containing a pre-existing directory symlink on .slicer-recovery that the user explicitly opens and edits), cannot overwrite or delete arbitrary user files because the basename is strictly a 64-hex SHA-256 digest plus '.npz' (with"
+    }
+   },
+   "settled_severity": "minor"
+  },
+  {
+   "title": "A terminated export can leave new masks paired with old task metadata",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "consensus",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [
+    "minor",
+    "minor",
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 508,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "minor",
+     "title": "A terminated export can leave new masks paired with old task metadata",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 508,
+     "line_end": 512,
+     "evidence": "                    if exists:\n                        shutil.copyfile(state[\"output\"], backup)\n                    backups.append((state[\"output\"], backup if exists else None))\n                    os.replace(path, state[\"output\"])\n            except Exception:",
+     "explanation": "Each replacement is atomic, but the batch is not. Task JSON is staged last. Process termination after replacing a mask can bypass rollback, leaving a mask with values not present in the old segmentMap; validation can then prevent reopening the task. This concerns the requested output files rather than unrelated files.",
+     "suggestion": "Keep a persistent transaction record and recover incomplete exports on open, or switch a complete staged generation into use in one commit.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 508
+     }
+    },
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Abrupt crash mid-export can leave masks and task.json inconsistent",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 503,
+     "line_end": 511,
+     "evidence": "                for state, path in staged:\n                    backup = self.directory / (\n                        str(state[\"entry\"][\"seriesIndex\"]) + \".backup\"\n                    )\n                    exists = state[\"output\"].exists()\n                    if exists:\n                        shutil.copyfile(state[\"output\"], backup)\n                    backups.append((state[\"output\"], backup if exists else None))\n                    os.replace(path, state[\"output\"])",
+     "explanation": "`export()` stages all mask files and `task.json` to temporary files and rolls back on caught Python exceptions, which handles ordinary filesystem errors well. However, because masks are replaced one by one before `task.json` is replaced and rollback backups live in an ephemeral temporary directory, an abrupt crash (power loss or SIGKILL) mid-loop can leave updated masks on disk alongside the old `task.json`. On reopen, `validate_mask()` will reject any newly introduced voxel values not listed in the old `task.json`, preventing the task from opening without manual repair or re-export from RedBrick.",
+     "suggestion": "Document this limitation or keep a persistent journal/backup until the final `task.json` replacement completes, and/or fsync the replaced files before cleanup.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 503
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "minor",
+     "title": "Export replaces files one at a time; a crash midway can leave masks and task.json out of sync",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 503,
+     "line_end": 518,
+     "evidence": "                for state, path in staged:\n                    backup = self.directory / (\n                        str(state[\"entry\"][\"seriesIndex\"]) + \".backup\"\n                    )\n                    exists = state[\"output\"].exists()",
+     "explanation": "Masks are replaced with os.replace one by one, and task.json is replaced last. Rollback runs only for exceptions it catches, and the rollback copies live in a temporary scratch folder. If Slicer or the machine dies between replacements, new masks can sit next to the old task.json. Reopening the task can then fail mask validation because the masks contain values the old task.json does not list. The affected files are the module's own export outputs in the task folder.",
+     "suggestion": "Write a commit marker or journal next to the task folder so the batch can be completed or rolled back on the next open, or keep the previous files until task.json has been replaced.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 503
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Checking dirty state copies and hashes every segment on the GUI thread",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "consensus",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [
+    "minor",
+    "minor",
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 379,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "minor",
+     "title": "Checking dirty state copies and hashes every segment on the GUI thread",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 379,
+     "line_end": 382,
+     "evidence": "                binary = slicer.util.arrayFromSegmentBinaryLabelmap(\n                    node, segment_id, referenceVolumeNode=state[\"reference\"]\n                )\n                mask = np.ascontiguousarray(binary != 0, dtype=np.uint8)",
+     "explanation": "This runs inside the every-series/every-segment signature loop, which also hashes each full mask at line 389. RedBrick.py:201–211 schedules that work with a zero-delay GUI timer and repeats the check at backup time, even when unchanged. Large multi-label tasks can stall interactive editing.",
+     "suggestion": "Track which segments may have changed, debounce exact comparisons and reuse the computed result for backup instead of rescanning the entire task.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 379
+     }
+    },
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Every label change hashes all full-grid segments on the GUI thread",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 379,
+     "line_end": 382,
+     "evidence": "                binary = slicer.util.arrayFromSegmentBinaryLabelmap(\n                    node, segment_id, referenceVolumeNode=state[\"reference\"]\n                )\n                mask = np.ascontiguousarray(binary != 0, dtype=np.uint8)",
+     "explanation": "`onLabelsChanged` starts a 0 ms `QTimer` that calls `updateUnsavedChanges()` -> `has_unsaved_changes()` -> `_label_signature()` on the GUI thread. Every segmentation modification converts every segment in every series to a full reference-grid numpy array and computes its SHA-256 hash. For large 3D volumes or tasks with many segments/series, this can noticeably stall interactive painting or editing on the GUI thread (and `backupLabels` repeats the work every 15 seconds).",
+     "suggestion": "Debounce `labelChangeTimer` (e.g., 250–500 ms instead of 0 ms) or track dirty state via segment modification timestamps/MTime before recomputing full-volume hashes.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 379
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "minor",
+     "title": "Every label edit hashes every full-size segment on the GUI thread",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 379,
+     "line_end": 389,
+     "evidence": "                binary = slicer.util.arrayFromSegmentBinaryLabelmap(\n                    node, segment_id, referenceVolumeNode=state[\"reference\"]\n                )\n                mask = np.ascontiguousarray(binary != 0, dtype=np.uint8)",
+     "explanation": "onLabelsChanged starts a zero-delay timer that calls has_unsaved_changes, and that calls _label_signature. This extracts and SHA-256-hashes a full-grid array for every segment in every series. With large volumes or many labels the interface can lag after each stroke. The 15-second backup timer repeats similar work.",
+     "suggestion": "Debounce the check with a longer delay, track only the segments that changed, or use a modified flag.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 379
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Undoing edits back to the saved state can leave a superseded recovery snapshot",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "consensus",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [
+    "minor",
+    "minor",
+    "minor"
+   ],
+   "file": "RedBrick/RedBrick.py",
+   "line": 48,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "minor",
+     "title": "Undoing edits back to the saved state can leave a superseded recovery snapshot",
+     "file": "RedBrick/RedBrick.py",
+     "line_start": 209,
+     "line_end": 211,
+     "evidence": "        try:\n            if self.checkout.has_unsaved_changes():\n                self.checkout.backup()",
+     "explanation": "After a backup, undoing all changes makes the condition false. The saved-state cleanup in scene.py:73–75 is therefore skipped, and confirmLeaveTask also skips cleanup when the task is clean. The next open can offer to recover edits the user already undid.",
+     "suggestion": "On a verified return to the saved signature, clear the current session's superseded backup, including when the user closes before the next timer tick.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified, other lines",
+      "file": "RedBrick/RedBrick.py",
+      "line": 48
+     }
+    },
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Undoing all edits back to the saved state leaves an obsolete recovery snapshot",
+     "file": "RedBrick/RedBrick.py",
+     "line_start": 206,
+     "line_end": 211,
+     "evidence": "    def backupLabels(self):\n        if self._cleaned or self._opening or not self.checkout:\n            return\n        try:\n            if self.checkout.has_unsaved_changes():\n                self.checkout.backup()",
+     "explanation": "`CheckoutScene.backup()` has logic to delete the recovery snapshot when `signature == self._saved_signature` (lines 73–75 of `scene.py`). However, `RedBrickWidget.backupLabels()` checks `if self.checkout.has_unsaved_changes():` before calling `self.checkout.backup()`, and `confirmLeaveTask()` only calls `clearRecovery()` when `has_unsaved_changes()` is true. If a user makes edits, waits 15 seconds for a recovery snapshot to be written, and then undoes all edits back to the saved state, neither `backupLabels()` nor `confirmLeaveTask()` removes the obsolete `.npz` snapshot, so reopening the task later prompts to recover stale edits.",
+     "suggestion": "Call `self.checkout.backup()` directly in `backupLabels()` (since `backup()` already checks `_saved_signature` and clears the recovery file) or clear recovery in `updateUnsavedChanges()` / `clearCheckout()` when there are no unsaved changes.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrick.py",
+      "line": 206
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "minor",
+     "title": "Undoing all edits leaves an outdated recovery snapshot",
+     "file": "RedBrick/RedBrick.py",
+     "line_start": 206,
+     "line_end": 211,
+     "evidence": "    def backupLabels(self):\n        if self._cleaned or self._opening or not self.checkout:\n            return\n        try:\n            if self.checkout.has_unsaved_changes():\n                self.checkout.backup()",
+     "explanation": "backup() clears the snapshot when the labels match the saved state, but it is called only when there are unsaved changes. If a user reverts to the exported state, the old snapshot stays. Closing the task does not prompt or clear it, so the next time the task opens a pointless recovery is offered.",
+     "suggestion": "Call backup() or clear_recovery() when the labels match the saved state, or clear the snapshot on a clean close.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrick.py",
+      "line": 206
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "No automated round-trip test or example checkout in the submitted tree",
+   "category": "utility",
+   "severity": "info",
+   "kind": "consensus",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [
+    "info",
+    "info",
+    "info"
+   ],
+   "file": "RedBrick/CMakeLists.txt",
+   "line": 8,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "info",
+     "title": "No automated round-trip test or example checkout in the submitted tree",
+     "file": "RedBrick/CMakeLists.txt",
+     "line_start": 8,
+     "line_end": 11,
+     "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS ${MODULE_PYTHON_SCRIPTS}\n)",
+     "explanation": "The module build registers scripts only and the repository listing contains neither test scripts nor a loadable sample task. The README explains the workflow, but trying the documented end-to-end flow requires RedBrick project access.",
+     "suggestion": "Provide a small synthetic checkout and tests for import/edit/export/reopen, recovery after undo, and refusal of redirected output directories.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/CMakeLists.txt",
+      "line": 8
+     }
+    },
+    {
+     "reviewer": "neon",
+     "severity": "info",
+     "title": "No automated module tests or sample checkout data included",
+     "file": "RedBrick/CMakeLists.txt",
+     "line_start": 8,
+     "line_end": 11,
+     "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS ${MODULE_PYTHON_SCRIPTS}\n)",
+     "explanation": "The extension does not include automated Slicer module tests (`ScriptedLoadableModuleTest` / `TESTING_PYTHON_SCRIPTS`) or sample synthetic checkout data so users or Slicer's CDash test dashboard can verify the module without an external RedBrick project account.",
+     "suggestion": "Consider adding a `ScriptedLoadableModuleTest` (or unit tests for `annotations.py` and `scene.py`) using a small synthetic NIfTI volume, `task.json`, and `taxonomy.json`.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/CMakeLists.txt",
+      "line": 8
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "info",
+     "title": "No automated self-tests or sample data",
+     "file": "RedBrick/CMakeLists.txt",
+     "line_start": 8,
+     "line_end": 11,
+     "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS ${MODULE_PYTHON_SCRIPTS}\n)",
+     "explanation": "The repository has no ScriptedLoadableModuleTest and no synthetic checkout, so the module cannot be tested in Slicer without a RedBrick export.",
+     "suggestion": "Add a test that builds a small synthetic task folder and runs the open, edit and export cycle.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/CMakeLists.txt",
+      "line": 8
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Export can turn an unambiguous numeric class into an ambiguous category name",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 480,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "minor",
+     "title": "Export can turn an unambiguous numeric class into an ambiguous category name",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 480,
+     "line_end": 484,
+     "evidence": "                    entry[\"segmentMap\"][str(label[\"value\"])] = {\n                        **(old if old.get(\"id\") == label[\"labelId\"] else {}),\n                        \"id\": label[\"labelId\"],\n                        \"category\": obj[\"category\"],\n                    }",
+     "explanation": "annotations.py:85–96 accepts numeric class IDs, but rejects string categories matching multiple segmentation classes. With two classes of the same name under different taxonomy parents, a task distinguished by numeric IDs can open and export successfully, then fail to reopen because export always writes the name.",
+     "suggestion": "Preserve a valid numeric category on round trip, and serialize an unambiguous identifier for new labels where the format supports it; otherwise reject ambiguous export before replacing files.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 480
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Incomplete path validation for new label files when _hasMask is False",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "neon"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 247,
+   "findings": [
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Incomplete path validation for new label files when _hasMask is False",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 247,
+     "line_end": 250,
+     "evidence": "            else:\n                output = self.path.parent / entry[\"labelFile\"]\n                if output.parent.resolve() != self.path.parent / \"labels\":\n                    raise ValueError(\"Labels must stay inside the task folder\")",
+     "explanation": "When a series has no existing mask (`_hasMask` is False, i.e., a fresh export), `scene.py` constructs `output = self.path.parent / entry[\"labelFile\"]` and checks `output.parent.resolve() != self.path.parent / \"labels\"`, but does not check `output.is_symlink()` or verify that `output` itself is not a symlink or directory (nor that `entry[\"labelFile\"]` has no `..` traversal in its final component like `labels/sub/..`—though `output.parent.resolve()` catches `labels/sub/..`, a symlink at `labels/0.nii.gz` would still pass). In `export()`, `os.replace(path, state[\"output\"])` safely replaces a symlink rather than following it, and `labels/` is only created by RedBrick, so the practical risk is low, but checking `output.is_symlink()` and using a unified path-validation helper keeps fresh-export validation consistent with `local_path()`. Also note that if `self.path.parent / \"labels\"` does not yet exist on Windows/macOS where `output.parent.resolve()` resolves symlinks on parent paths, `self.path.parent` is already resolved from `read_checkout`, so comparing against `(self.path.parent / \"labels\").resolve()` is safer if `labels` is a directory.",
+     "suggestion": "Validate `entry[\"labelFile\"]` with the same path-component checks as `local_path` (single path under `labels/`, ending in `.nii.gz`, no symlinks) even when `_hasMask` is False.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 247
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Missing explicit UTF-8 encoding when reading taxonomy.json and writing task.json",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "neon"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 22,
+   "findings": [
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Missing explicit UTF-8 encoding when reading taxonomy.json and writing task.json",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 22,
+     "line_end": 22,
+     "evidence": "        self.taxonomy = json.loads((self.path.parent / \"taxonomy.json\").read_text())",
+     "explanation": "`scene.py` (line 22) and `annotations.py` (line 74) read `taxonomy.json` using `Path.read_text()` without specifying `encoding=\"utf-8\"`, and `scene.py` (line 489) writes `task.json` via `os.fdopen(handle, \"w\")` without `encoding=\"utf-8\"`. On Windows with non-UTF-8 system locale encodings (such as cp1252), UTF-8 characters in taxonomy class names or task metadata can cause `UnicodeDecodeError` when opening a checkout or corrupt/fail when exporting `task.json`. By contrast, `discover_checkouts` in `annotations.py` (line 25) explicitly uses `encoding=\"utf-8\"`.",
+     "suggestion": "Pass `encoding=\"utf-8\"` to `read_text(encoding=\"utf-8\")` in `scene.py:22` and `annotations.py:74`, and to `os.fdopen(handle, \"w\", encoding=\"utf-8\")` in `scene.py:489`.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 22
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Taxonomy decoding depends on the host text encoding",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "opus"
+   ],
+   "severities": [
+    "minor",
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/annotations.py",
+   "line": 74,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "minor",
+     "title": "Taxonomy decoding depends on the host text encoding",
+     "file": "RedBrick/RedBrickLib/annotations.py",
+     "line_start": 74,
+     "line_end": 74,
+     "evidence": "    taxonomy = json.loads(taxonomy_path.read_text())",
+     "explanation": "Here and at scene.py:22 the taxonomy is read without encoding=\"utf-8\". On a non-UTF-8 locale, UTF-8 class names can be misdecoded or fail to load, even though task discovery explicitly uses UTF-8. The task writer is less concerning: json.dump defaults to ASCII escaping.",
+     "suggestion": "Decode the taxonomy once as UTF-8 and reuse it; specify UTF-8 for JSON output for consistency.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/annotations.py",
+      "line": 74
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "minor",
+     "title": "taxonomy.json is read with the platform default encoding",
+     "file": "RedBrick/RedBrickLib/annotations.py",
+     "line_start": 74,
+     "line_end": 74,
+     "evidence": "    taxonomy = json.loads(taxonomy_path.read_text())",
+     "explanation": "On Windows with a non-UTF-8 locale, a taxonomy that contains non-ASCII class names can fail to decode or be decoded wrongly. scene.py line 22 has the same problem. discover_checkouts already passes encoding=\"utf-8\".",
+     "suggestion": "Pass encoding=\"utf-8\", or use json.loads(path.read_bytes()).",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/annotations.py",
+      "line": 74
+     }
+    }
+   ],
+   "suspicious": false
+  }
+ ],
+ "dispute_items": [
+  {
+   "title": "Automatic recovery writes can leave the selected checkout through a linked directory",
+   "category": "safety",
+   "severity": "blocking",
+   "kind": "severity dispute",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [
+    "blocking",
+    "minor",
+    "minor"
+   ],
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line": 108,
+   "findings": [
+    {
+     "reviewer": "astra",
+     "severity": "blocking",
+     "title": "Automatic recovery writes can leave the selected checkout through a linked directory",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 108,
+     "line_end": 111,
+     "evidence": "        arrays[\"document\"] = np.array(json.dumps(document))\n        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+     "explanation": "The parent is task/.slicer-recovery (lines 58–64). Unlike labels/, it is never checked for redirection. If a supplied workspace contains a directory link to a writable shared location, the 15-second timer will write the edited masks and label metadata there without a destination prompt. No existing snapshot or guessed filename is needed. If the link targets another task's recovery folder and the checkout IDs match, replace at line 117 or unlink at line 67 also affects that task's backup. The hash constrains the basename, not the directory.",
+     "suggestion": "Enforce task-local containment for all recovery operations, including existence checks, restore and discard. Reject redirected directories and linked snapshot inputs, and perform file operations against the validated directory. Add a test verifying an external sentinel directory remains untouched.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 108
+     }
+    },
+    {
+     "reviewer": "neon",
+     "severity": "minor",
+     "title": "Recovery directory and snapshot path are not checked for symlinks",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 109,
+     "line_end": 111,
+     "evidence": "        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+     "explanation": "Unlike `images/`, `labels/`, `task.json`, and `taxonomy.json`, the `.slicer-recovery` directory (and recovery `.npz` target path) is not checked for symlinks or verified to remain inside `self.path.parent`. In a crafted or symlinks-containing workspace where `.slicer-recovery` points to another checkout's recovery directory (or another writable directory) with a matching `checkoutId`, `backup()` can replace a `.npz` file outside the task folder and `clear_recovery()` can unlink it. Because the filename is a fixed SHA-256 hex digest with `.npz` suffix and `np.load` uses `allow_pickle=False`, arbitrary file overwrite is bounded to `<sha256>.npz`, making this a minor local path-confinement hardening issue rather than a blocking exploit.",
+     "suggestion": "Verify that `destination.parent` is not a symlink and resolves to `self.path.parent / \".slicer-recovery\"`, and that `destination` itself is not a symlink before reading, replacing, or unlinking it.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 109
+     }
+    },
+    {
+     "reviewer": "opus",
+     "severity": "minor",
+     "title": "Recovery folder is not checked for symlinks",
+     "file": "RedBrick/RedBrickLib/scene.py",
+     "line_start": 109,
+     "line_end": 117,
+     "evidence": "        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")",
+     "explanation": "In a crafted task folder, .slicer-recovery could be a symlink to another location. Backups would then be written there, and clear_recovery would unlink a <sha256>.npz file there. The file name comes from a hash of the checkoutId, so the impact is limited to recovery snapshots that share that name.",
+     "suggestion": "Before writing or deleting, resolve the recovery folder and require that it is a real folder inside the task folder.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "RedBrick/RedBrickLib/scene.py",
+      "line": 109
+     }
+    }
+   ],
+   "suspicious": false,
+   "id": "D1",
+   "outcome": "real, minor (3 of 3)",
+   "positions": {
+    "opus": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "The behavior is real. In scene.py lines 58-64, recovery_path is built as self.path.parent / \".slicer-recovery\" / <sha256(checkoutId)>.npz. backup() (lines 109-117) calls mkdir, mkstemp and os.replace on that path, and clear_recovery() (line 67) unlinks it. The code never checks whether .slicer-recovery is a symlink or still inside the task folder. A search of RedBrick for is_symlink and resolve( shows such checks only for workspace folders, task and taxonomy files (annotations.py lines 13-23, 62-72, 140) and for the labels output (scene.py lines 249 and 352). The severity is minor, not blocking. Harm needs a workspace someone crafted with a directory link, which is not ordinary use. The data written is the user's own segmentation masks plus digests, so nothing goes over the network. The only file that can be replaced or deleted is <sha256 of the same checkoutId>.npz, which is a recovery snapshot of this module's own format, not arbitrary user data. Under the calibration, replacing data the module itself created is minor. Recommended fix: refuse a symlinked .slicer-recovery, or check that its resolved path stays inside the task folder."
+    },
+    "astra": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "blocking",
+     "rating": null,
+     "reason": "RedBrick/RedBrickLib/scene.py:58–67 constructs the path under `.slicer-recovery` and clears it with `self.recovery_path.unlink(missing_ok=True)`. `_check_checkout()` (339–363) checks the manifest, taxonomy and label outputs, not the recovery directory. Lines 109–111 are:\n        destination = self.recovery_path\n        destination.parent.mkdir(exist_ok=True)\n        handle, name = tempfile.mkstemp(dir=destination.parent, suffix=\".tmp\")\nAn existing link to a writable directory is followed. Lines 97–108 and 113–117 show that the snapshot contains voxel masks and label metadata, not just a change indicator. A linked parent pointing at a synced or mounted share can therefore place new annotation data there without the user choosing that destination. No filename collision is needed for disclosure. Replacement or deletion, by contrast, affects only the exact hash-named entry; a link at the filename alone does not redirect `os.replace` or `unlink` to its referent."
+    },
+    "neon": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "Verified in RedBrick/RedBrickLib/scene.py:58-68 and 109-120. Unlike task.json, taxonomy.json, images/, and labels/ (validated in RedBrick/RedBrickLib/annotations.py:17,23,55-66,71-73 and scene.py:249,352), recovery_path (scene.py:59-64) does not check whether self.path.parent / '.slicer-recovery' is a symlink or resolves inside the task folder. In backup() (scene.py:109-120), destination.parent.mkdir(exist_ok=True) follows an existing directory symlink, tempfile.mkstemp(dir=destination.parent, suffix='.tmp') writes the compressed masks/metadata there, and os.replace(name, destination) writes <sha256(checkoutId)>.npz in the symlink target (triggered every 15s on unsaved edits by backupTimer in RedBrick/RedBrick.py:156-159,206-213). Likewise clear_recovery() (scene.py:66-68) unlinks <sha256(checkoutId)>.npz in that target directory. However, under the rubric this is minor rather than blocking: it does not occur in ordinary use (requires a crafted task folder containing a pre-existing directory symlink on .slicer-recovery that the user explicitly opens and edits), cannot overwrite or delete arbitrary user files because the basename is strictly a 64-hex SHA-256 digest plus '.npz' (with"
+    }
+   },
+   "settled_severity": "minor"
+  },
+  {
+   "title": "Rating of safety",
+   "category": "safety",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "astra",
+    "neon",
+    "opus"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "suspicious": false,
+   "id": "D2",
+   "rating_dispute": {
+    "astra": "blocking",
+    "neon": "ok",
+    "opus": "minor"
+   },
+   "outcome": "settled by majority: minor (2 of 3)",
+   "positions": {
+    "opus": {
+     "item": "D2",
+     "real": "yes",
+     "severity": null,
+     "rating": "minor",
+     "reason": "The only disputed safety finding (D1) is a real but minor hardening gap: the recovery folder in scene.py lines 58-67 and 109-117 is not checked for links. There is no concrete path to serious harm in ordinary use, and loading the recovery file uses np.load with allow_pickle=False (line 126). A minor finding supports a minor rating, not blocking. Rating ok would ignore a verified gap."
+    },
+    "astra": {
+     "item": "D2",
+     "real": "yes",
+     "severity": null,
+     "rating": "blocking",
+     "reason": "The D1 write is part of normal editing once a task with a redirected recovery directory is open. RedBrick/RedBrick.py:156–159:\n        self.backupTimer = qt.QTimer()\n        self.backupTimer.setInterval(15000)\n        self.backupTimer.connect(\"timeout()\", self.backupLabels)\n        self.backupTimer.start()\nLines 206–213 call backup for unsaved changes without an export prompt. The prompt at 326–336 concerns restoring or discarding an existing snapshot, not consent to its destination. I rate safety blocking for the concrete conditional disclosure, not for routine replacement of the module's own backups or any claim of deliberate transmission. Confine recovery reads, writes and deletions to a verified checkout-local directory, or use private application storage."
+    },
+    "neon": {
+     "item": "D2",
+     "real": "yes",
+     "severity": null,
+     "rating": "minor",
+     "reason": "Across the entire codebase (RedBrick/RedBrick.py, RedBrick/RedBrickLib/annotations.py, RedBrick/RedBrickLib/scene.py, CMakeLists.txt, RedBrick/CMakeLists.txt), there are no network calls, telemetry, subprocess/shell executions, dynamic code execution, unsafe deserialization (scene.py:126 uses allow_pickle=False), or pip installs, and path containment is enforced for task.json, taxonomy.json, images/, and labels/ (annotations.py:17-24,55-66,71-73; scene.py:249,352). The only verified safety issue is D1 (missing symlink/containment check on .slicer-recovery in scene.py:59-68,109-120), which is a minor defense-in-depth gap rather than a concrete path to serious harm in ordinary use. Per the rubric ('a minor one supports minor'), the appropriate safety rating is minor."
+    }
+   },
+   "settled_rating": "minor"
+  }
+ ],
+ "disputes": [
+  "D1",
+  "D2"
+ ],
+ "matrix": {
+  "safety": {
+   "astra": "blocking",
+   "neon": "ok",
+   "opus": "minor"
+  },
+  "environment": {
+   "astra": "ok",
+   "neon": "ok",
+   "opus": "ok"
+  },
+  "packaging": {
+   "astra": "ok",
+   "neon": "ok",
+   "opus": "ok"
+  },
+  "license": {
+   "astra": "ok",
+   "neon": "ok",
+   "opus": "ok"
+  },
+  "soundness": {
+   "astra": "minor",
+   "neon": "minor",
+   "opus": "minor"
+  },
+  "utility": {
+   "astra": "ok",
+   "neon": "ok",
+   "opus": "minor"
+  }
+ },
+ "overall": {
+  "astra": "needs fixes",
+  "neon": "minor issues",
+  "opus": "minor issues"
+ },
+ "counts": {
+  "consensus": 4,
+  "disputed": 2,
+  "single": 3,
+  "unverified": 0,
+  "total": 9,
+  "defects": 0,
+  "suspicious": 0,
+  "open_disputes": 0
+ }
+}
