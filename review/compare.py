@@ -1,6 +1,7 @@
 """Compare reviewers: verify quoted evidence, group matching findings, and find the disagreements."""
 
 import re
+from collections import Counter
 
 from common import CRITERIA, RATINGS, SEVERITIES
 
@@ -139,8 +140,30 @@ def _median(values, order):
     return order[ranked[(len(ranked) - 1) // 2]] if ranked else None  # lower median on ties
 
 
+SUPPORTS = {"blocking": "blocking", "major": "concern", "minor": "minor", "info": "ok"}
+
+
+def evidence_rating(comparison, category):
+    """The rating a criterion's agreed findings support: the worst finding most reviewers raised or judged real."""
+    n = len(comparison["reviewers"])
+    worst = None
+    for it in comparison["items"]:
+        if it["category"] != category or it.get("unverified"):
+            continue
+        if it.get("id"):
+            sev = it.get("settled_severity") if str(it.get("outcome", "")).startswith("real") else None
+        else:
+            sev = _median(it["severities"], SEVERITIES) if (len(it["raised_by"]) * 2 > n or it["kind"] == "consensus") else None
+        if sev and (worst is None or SEV_RANK[sev] > SEV_RANK[worst]):
+            worst = sev
+    return SUPPORTS[worst] if worst else "ok"
+
+
 def apply_positions(comparison, positions):
-    """positions: {reviewer_id: [{item, real, severity, rating, reason}]}. Summarizes each dispute after re-checking."""
+    """positions: {reviewer_id: [{item, real, severity, rating, reason}]}. Summarizes each dispute after re-checking.
+
+    Positions already stored on the dispute items are kept, so this can be re-run on a stored comparison.
+    """
     by_id = {d["id"]: d for d in comparison["dispute_items"]}
     for rid, plist in positions.items():
         for p in plist:
@@ -148,19 +171,28 @@ def apply_positions(comparison, positions):
             if d is not None:
                 d.setdefault("positions", {})[rid] = p
     rating_order = [r for r in RATINGS if r != "unknown"]
-    for d in comparison["dispute_items"]:
+    # Findings first: a disputed rating is settled against the findings the panel agreed on.
+    for d in sorted(comparison["dispute_items"], key=lambda d: bool(d.get("rating_dispute"))):
         ps = list((d.get("positions") or {}).values())
-        if not ps:
-            d["outcome"] = "not re-checked"
-            continue
+        d.pop("settled_rating", None)
         if d.get("rating_dispute"):
             given = [p["rating"] for p in ps if p.get("rating") in rating_order]
-            if given:
-                ranks = [rating_order.index(g) for g in given]
-                settled = max(ranks) - min(ranks) <= 1
-                d["outcome"] = (f"settled: {_median(given, rating_order)}" if settled else "still disputed") + f" ({', '.join(given)})"
+            if not given:  # nobody re-rated: fall back to the original ratings
+                given = [v for v in d["rating_dispute"].values() if v in rating_order]
+            top, k = Counter(given).most_common(1)[0] if given else (None, 0)
+            ranks = [rating_order.index(g) for g in given]
+            if given and max(ranks) - min(ranks) <= 1:
+                d["settled_rating"] = _median(given, rating_order)
+                d["outcome"] = f"settled: {d['settled_rating']} ({', '.join(given)})"
+            elif len(given) >= 3 and k * 2 > len(given):
+                d["settled_rating"] = top
+                d["outcome"] = f"settled by majority: {top} ({k} of {len(given)})"
             else:
-                d["outcome"] = "still disputed"
+                d["settled_rating"] = evidence_rating(comparison, d["category"])
+                d["outcome"] = f"settled by the findings: {d['settled_rating']} ({', '.join(given)})"
+            continue
+        if not ps:
+            d["outcome"] = "not re-checked"
             continue
         yes = [p for p in ps if p["real"] == "yes"]
         no = [p for p in ps if p["real"] == "no"]

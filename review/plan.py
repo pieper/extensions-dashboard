@@ -131,7 +131,9 @@ def main():
                 continue
             prs.append({"extension": p["name"], "scm_url": p["entry"]["scm_url"], "revision": p["entry"].get("scm_revision"),
                         "commit": src["head_sha"], "pr": p["number"], "entry": p["entry"], "hints": p.get("hints", [])[:20],
-                        "source": "pr", "owner": owner_of(p["entry"]["scm_url"])})
+                        "source": "pr", "owner": owner_of(p["entry"]["scm_url"]),
+                        # the contributor answered a maintainer: review their update without waiting out the recheck window
+                        "answered": ((p.get("thread") or {}).get("waiting_on") or {}).get("kind") == "maintainer"})
 
     failed_recently = set()
     for f in load_json(os.path.join(ROOT, "reviews", "failures.json"), []) or []:
@@ -161,7 +163,8 @@ def main():
         queue.append({"item": item, "panel": panel})
     else:
         for p in sorted(prs, key=lambda p: -p["pr"]):
-            if done(p["extension"], "full", commit=p["commit"]) or done(p["extension"], "full", within_hours=panels["settings"].get("recheck_open_pr_hours", 72)):
+            recheck = 6 if p.get("answered") else panels["settings"].get("recheck_open_pr_hours", 72)
+            if done(p["extension"], "full", commit=p["commit"]) or done(p["extension"], "full", within_hours=recheck):
                 continue
             if cost + est["full"] <= min(run_cap, month_left):
                 queue.append({"item": p, "panel": "full"})

@@ -4,7 +4,7 @@ import json
 import os
 
 from common import (CRITERIA, RATINGS, REVIEW_SCHEMA, SEVERITIES, BudgetExhausted, ModelError, Workspace, _maybe_json,
-                    chat, clip, normalize_review, parse_json_text)
+                    chat, clip, normalize_review, parse_json_text, review_problems)
 
 TOOLS = [
     {"type": "function", "function": {
@@ -109,16 +109,21 @@ def _assistant_entry(msg):
     return entry
 
 
-def run_loop(model, messages, ws, tools, final_tool, max_turns, max_cost, log):
-    """Drive the tool loop until the model calls final_tool. Returns (arguments, usage)."""
+def run_loop(model, messages, ws, tools, final_tool, max_turns, max_cost, log, text_mode=False, validate=None):
+    """Drive the tool loop until the model submits. Returns (arguments, usage).
+
+    The model submits by calling final_tool, or, in text_mode, by answering with one JSON object (some models garble
+    nested tool arguments). validate(args) returns a problem description; the model is asked to resend, at most twice.
+    """
     usage = {"cost": 0.0, "prompt_tokens": 0, "completion_tokens": 0, "turns": 0, "tool_calls": 0}
-    nudged = False
-    for turn in range(max_turns + 2):
+    nudged, rejected = False, 0
+    how = "answer with the JSON object (no more tool calls)" if text_mode else f"call {final_tool}"
+    for turn in range(max_turns + 4):
         force = turn >= max_turns or usage["cost"] >= max_cost
         if force:
-            messages.append({"role": "user", "content": f"Stop exploring now and call {final_tool} with what you have; "
+            messages.append({"role": "user", "content": f"Stop exploring now and {how} with what you have; "
                                                         "list anything you could not check in not_checked."})
-        choice = {"type": "function", "function": {"name": final_tool}} if force else "auto"
+        choice = ("none" if text_mode else {"type": "function", "function": {"name": final_tool}}) if force else "auto"
         r = chat(model, messages, tools=tools, tool_choice=choice)
         u = r.get("usage") or {}
         usage["cost"] += float(u.get("cost") or 0)
@@ -131,11 +136,19 @@ def run_loop(model, messages, ws, tools, final_tool, max_turns, max_cost, log):
         if not calls:
             parsed = parse_json_text(msg.get("content"))
             if parsed is not None:
-                return parsed, usage
+                problem = validate(parsed) if validate else None
+                if not problem or rejected >= 2:
+                    return parsed, usage
+                rejected += 1
+                log(f"    submission not accepted: {problem[:200]}")
+                messages.append({"role": "user", "content": f"That could not be accepted: {problem}. "
+                                                            "Send the corrected, complete JSON object again."})
+                continue
             if nudged and force:
-                raise ModelError("the model answered without calling the tool")
+                raise ModelError("the model answered without submitting")
             nudged = True
-            messages.append({"role": "user", "content": f"Please use the tools, then call {final_tool}. Do not answer in plain text."})
+            messages.append({"role": "user", "content": "Please use the tools, then " + (
+                "answer with only the JSON object." if text_mode else f"call {final_tool}. Do not answer in plain text.")})
             continue
         for call in calls:
             fn = call.get("function") or {}
@@ -144,7 +157,15 @@ def run_loop(model, messages, ws, tools, final_tool, max_turns, max_cost, log):
             except json.JSONDecodeError:
                 args = None
             if fn.get("name") == final_tool and isinstance(args, dict):
-                return args, usage
+                problem = validate(args) if validate else None
+                if not problem or rejected >= 2:
+                    return args, usage
+                rejected += 1
+                log(f"    submission not accepted: {problem[:200]}")
+                messages.append({"role": "tool", "tool_call_id": call.get("id"),
+                                 "content": f"Not accepted: {problem}. Call {final_tool} again with every field as JSON "
+                                            "objects and arrays, not text."})
+                continue
             usage["tool_calls"] += 1
             result = ws.dispatch(fn.get("name"), args or {}) if args is not None else "Tool error: arguments were not valid JSON"
             log(f"    {fn.get('name')}({json.dumps(args)[:120] if args else ''}) -> {len(result)} chars")
@@ -159,16 +180,23 @@ def cached(model, text):
     return text
 
 
+def text_submit(schema, what):
+    return (f"\n\nWhen you are done, do not call a tool to submit. Reply with only {what} as one JSON object in a ```json "
+            "code block, following this JSON schema:\n```json\n" + json.dumps(schema, indent=1) + "\n```")
+
+
 def review(reviewer, ctx, ws, agents_md, settings, log=print):
     model = reviewer["model"]
+    text_mode = reviewer.get("submit") == "text"
+    first = initial_message(ctx, ws, settings.get("pack_chars", 150000))
+    if text_mode:
+        first = first.replace("When you are done, call submit_review.", "") + text_submit(REVIEW_SCHEMA, "your review")
     messages = [{"role": "system", "content": cached(model, system_prompt(agents_md))},
-                {"role": "user", "content": cached(model, initial_message(ctx, ws, settings.get("pack_chars", 150000)))}]
-    args, usage = run_loop(reviewer["model"], messages, ws, TOOLS + [SUBMIT], "submit_review",
-                           settings.get("max_turns", 12), settings.get("max_cost_per_reviewer", 1.0), log)
-    raw = args
-    if isinstance(_maybe_json(args.get("review")), dict):  # some models wrap the arguments
-        args = _maybe_json(args["review"])
-    return normalize_review(args), usage, raw
+                {"role": "user", "content": cached(model, first)}]
+    args, usage = run_loop(reviewer["model"], messages, ws, TOOLS if text_mode else TOOLS + [SUBMIT], "submit_review",
+                           settings.get("max_turns", 12), settings.get("max_cost_per_reviewer", 1.0), log,
+                           text_mode=text_mode, validate=review_problems)
+    return normalize_review(args), usage, args
 
 
 def cross_examine(reviewer, ctx, ws, agents_md, disputes, settings, log=print):
@@ -190,9 +218,31 @@ def cross_examine(reviewer, ctx, ws, agents_md, disputes, settings, log=print):
               "separate questions: is it real (does the code really do this?), and if so how severe is it under the rubric "
               "(a real behavior can still be minor). For a disputed rating, give your own rating of that criterion.\n\n"
               + "\n\n".join(items))
+    text_mode = reviewer.get("submit") == "text"
+    if text_mode:
+        prompt = prompt.replace("then call submit_positions", "then answer") + text_submit(
+            POSITIONS["function"]["parameters"], "your positions")
+    ids = {d["id"] for d in disputes}
+    rating_ids = {d["id"] for d in disputes if d.get("rating_dispute")}
+
+    def problems(args):
+        plist = _maybe_json((args or {}).get("positions"))
+        if not isinstance(plist, list):
+            return "positions must be a JSON array of objects"
+        got = {str(p.get("item")): p for p in map(_maybe_json, plist) if isinstance(p, dict)}
+        missing = sorted(ids - set(got))
+        norating = sorted(i for i in rating_ids & set(got) if got[i].get("rating") not in RATINGS)
+        out = []
+        if missing:
+            out.append("no position for " + ", ".join(missing))
+        if norating:
+            out.append("give your own rating (" + ", ".join(RATINGS) + ") for " + ", ".join(norating))
+        return "; ".join(out) or None
+
     messages = [{"role": "system", "content": cached(reviewer["model"], system_prompt(agents_md))}, {"role": "user", "content": prompt}]
-    args, usage = run_loop(reviewer["model"], messages, ws, TOOLS + [POSITIONS], "submit_positions",
-                           settings.get("cross_exam_turns", 6), settings.get("max_cost_per_reviewer", 1.0) / 2, log)
+    args, usage = run_loop(reviewer["model"], messages, ws, TOOLS if text_mode else TOOLS + [POSITIONS], "submit_positions",
+                           settings.get("cross_exam_turns", 6), settings.get("max_cost_per_reviewer", 1.0) / 2, log,
+                           text_mode=text_mode, validate=problems)
     out = []
     plist = _maybe_json(args.get("positions"))
     for p in (plist if isinstance(plist, list) else [])[:50]:

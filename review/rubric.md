@@ -28,6 +28,15 @@ you inspected; say what you inspected in the rationale.
 Finding severities: `blocking` (must be fixed before the extension is offered to users: a concrete path to harm,
 broken loading, or no distribution permission), `major` (should be fixed soon), `minor`, `info`.
 
+Calibration:
+- `blocking` for safety means serious harm in ordinary use: running code or binaries from unverified sources,
+  sending images or identifiers off the computer without opt-in, exposing files or the process to the network,
+  executing data from files users share (`eval`, `pickle`), or deleting or overwriting the user's own files or data
+  that the module did not create. Replacing or clearing nodes and outputs the module itself created, or writing into
+  a folder the user chose for output, is `minor` (a soundness or usability point), not a safety block.
+- A criterion's rating follows your findings in that category: a `blocking` finding supports `blocking`, a `major`
+  one supports `concern`, a `minor` one supports `minor`. Do not rate a criterion worse than your findings support.
+
 Overall: `no concerns`, `minor issues`, `needs fixes` (blocking or major issues), `do not accept` (malicious,
 deceptive, or fundamentally unsafe), or `incomplete` (you could not inspect enough to judge).
 

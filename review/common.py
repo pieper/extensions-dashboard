@@ -312,7 +312,7 @@ def _maybe_json(v):
 
 def normalize_review(r):
     """Coerce a reviewer's submission into the expected shape, dropping anything unexpected."""
-    r = _maybe_json(r)
+    r = _unwrap(r)
     if not isinstance(r, dict):
         raise ValueError("review is not an object")
     r = {k: _maybe_json(v) for k, v in r.items()}
@@ -348,6 +348,44 @@ def normalize_review(r):
             "suggestion": _s(f.get("suggestion"), 800),
             "confidence": f.get("confidence") if f.get("confidence") in ("high", "medium", "low") else "medium"})
     return out
+
+
+def _unwrap(args):
+    a = _maybe_json(args)
+    if isinstance(a, dict) and isinstance(_maybe_json(a.get("review")), dict):  # some models wrap the arguments
+        a = _maybe_json(a["review"])
+    return a
+
+
+def review_problems(args):
+    """Why a submitted review cannot be used as sent (so the model can be asked to resend it), or None."""
+    a = _unwrap(args)
+    if not isinstance(a, dict):
+        return "the review is not a JSON object"
+    problems = []
+    if a.get("overall") not in OVERALL:
+        problems.append("overall must be one of " + ", ".join(OVERALL))
+    ratings = _maybe_json(a.get("ratings"))
+    if isinstance(ratings, list):
+        ratings = {x.get("criterion") or x.get("name"): x for x in ratings if isinstance(x, dict)}
+    bad = []
+    for c in CRITERIA:
+        v = _maybe_json(ratings.get(c)) if isinstance(ratings, dict) else None
+        v = v.get("rating") if isinstance(v, dict) else v
+        if str(v or "").strip().lower() not in RATINGS:
+            bad.append(c)
+    if bad:
+        problems.append("ratings for " + ", ".join(bad) + " are missing or unreadable; ratings must be a JSON object such as "
+                        '{"safety": {"rating": "ok", "rationale": "..."}, "environment": {...}, ...}')
+    if not isinstance(_maybe_json(a.get("findings")), list):
+        problems.append("findings must be a JSON array (use [] if there are none)")
+    return "; ".join(problems) or None
+
+
+def is_malformed(review):
+    """A normalized review whose ratings were all lost (a garbled submission), as opposed to a real 'unknown'."""
+    rs = (review or {}).get("ratings") or {}
+    return bool(rs) and all(v.get("rating") == "unknown" and not v.get("rationale") for v in rs.values())
 
 
 def parse_json_text(text):

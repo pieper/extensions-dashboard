@@ -17,7 +17,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import CRITERIA, OVERALL, RATINGS, SEVERITIES, load_json, normalize_review, write_json  # noqa: E402
+from common import CRITERIA, OVERALL, RATINGS, SEVERITIES, is_malformed, load_json, normalize_review, write_json  # noqa: E402
+from compare import apply_positions  # noqa: E402
 from report import neutralize, render_issue, render_pr_comment, render_report, suggested_action  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,7 +44,7 @@ def clean_meta(m, ext, d):
                           "cost": float(r.get("cost") or 0), "turns": int(r.get("turns") or 0),
                           "tool_calls": int(r.get("tool_calls") or 0), "prompt_tokens": int(r.get("prompt_tokens") or 0),
                           "completion_tokens": int(r.get("completion_tokens") or 0),
-                          "cross_exam_cost": float(r.get("cross_exam_cost") or 0)})
+                          "cross_exam_cost": float(r.get("cross_exam_cost") or 0), "malformed": bool(r.get("malformed"))})
     commit = s(m.get("commit"), 40)
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not d.startswith(commit[:12]):
         raise ValueError("commit does not match the folder name")
@@ -92,7 +93,7 @@ def clean_comparison(c, ids):
         if isinstance(it.get("rating_dispute"), dict):
             out["rating_dispute"] = {k: v for k, v in it["rating_dispute"].items() if k in ids and v in ratings}
         if it.get("outcome"):
-            out["outcome"] = s(it["outcome"], 40)
+            out["outcome"] = s(it["outcome"], 80)
         if isinstance(it.get("positions"), dict):
             out["positions"] = {k: {"item": s(p.get("item"), 10), "real": p.get("real") if p.get("real") in ("yes", "no", "unsure") else "unsure",
                                     "severity": p.get("severity") if p.get("severity") in SEVERITIES else None,
@@ -100,6 +101,8 @@ def clean_comparison(c, ids):
                                 for k, p in it["positions"].items() if k in ids and isinstance(p, dict)}
         if it.get("settled_severity") in SEVERITIES:
             out["settled_severity"] = it["settled_severity"]
+        if it.get("settled_rating") in ratings:
+            out["settled_rating"] = it["settled_rating"]
         return out
 
     items = [item(it) for it in (c.get("items") or [])[:200] if isinstance(it, dict)]
@@ -161,11 +164,31 @@ def write_reports(dest, meta, reviews, comparison, pages_url):
             f.write(render_pr_comment(meta, comparison, review_url(pages_url, meta)))
 
 
+def settle(meta, reviews, comparison):
+    """Mark reviewers whose submission was garbled, and summarize the disputes with the current rules."""
+    for r in meta["reviewers"]:
+        r["malformed"] = bool(r.get("ok") and is_malformed(reviews.get(r["id"])))
+    bad = {r["id"] for r in meta["reviewers"] if r["malformed"]}
+    meta["overall"] = {k: v for k, v in (meta.get("overall") or {}).items() if k not in bad}
+    if comparison:
+        apply_positions(comparison, {})
+        meta["counts"] = dict(comparison["counts"])
+
+
+def index_entry(meta, comparison):
+    return {"dir": f"{meta['commit'][:12]}-{meta['panel']}", "commit": meta["commit"], "panel": meta["panel"], "pr": meta["pr"],
+            "source": meta["source"], "owner": meta["owner"], "finished": meta["finished"], "cost": meta["cost"],
+            "counts": meta["counts"], "overall": meta["overall"], "escalate": meta["escalate"], "complete": meta["complete"],
+            "models": [r["model"] for r in meta["reviewers"] if r["ok"] and not r.get("malformed")],
+            "malformed": [r["id"] for r in meta["reviewers"] if r.get("malformed")],
+            "action": suggested_action(comparison) if comparison else None}
+
+
 def rebuild(pages_url):
-    """Regenerate report.md and comment.md of every stored review (after a template change)."""
+    """Re-derive every stored review with the current rules and templates (no model calls)."""
     index = load_json(os.path.join(REVIEWS, "index.json"), {}) or {}
     for ext, runs in index.items():
-        for r in runs:
+        for i, r in enumerate(runs):
             dest = os.path.join(REVIEWS, ext, r["dir"])
             meta = load_json(os.path.join(dest, "meta.json"))
             if not meta:
@@ -173,8 +196,12 @@ def rebuild(pages_url):
             reviews = {x["id"]: load_json(os.path.join(dest, f"{x['id']}.json")) for x in meta["reviewers"]
                        if os.path.exists(os.path.join(dest, f"{x['id']}.json"))}
             comparison = load_json(os.path.join(dest, "comparison.json"))
+            settle(meta, reviews, comparison)
+            write_json(os.path.join(dest, "meta.json"), meta)
+            if comparison:
+                write_json(os.path.join(dest, "comparison.json"), comparison)
             write_reports(dest, meta, reviews, comparison, pages_url)
-            r["action"] = suggested_action(comparison) if comparison else None
+            runs[i] = dict(index_entry(meta, comparison), **{k: r[k] for k in ("issue",) if k in r})
     write_json(os.path.join(REVIEWS, "index.json"), dict(sorted(index.items())))
 
 
@@ -235,6 +262,7 @@ def main():
                 if isinstance(raw, dict) and os.path.getsize(os.path.join(src, f"{rid}.json")) < 3_000_000:
                     reviews[rid] = normalize_review(raw)
             comparison = clean_comparison(load_json(os.path.join(src, "comparison.json")), set(reviews))
+            settle(meta, reviews, comparison)
             dest = os.path.join(REVIEWS, ext, d)
             shutil.rmtree(dest, ignore_errors=True)
             os.makedirs(dest)
@@ -245,11 +273,7 @@ def main():
                 write_json(os.path.join(dest, "comparison.json"), comparison)
             write_reports(dest, meta, reviews, comparison, args.pages_url)
             runs = [r for r in index.get(ext, []) if r.get("dir") != d]
-            entry = {"dir": d, "commit": meta["commit"], "panel": meta["panel"], "pr": meta["pr"], "source": meta["source"],
-                     "owner": meta["owner"], "finished": meta["finished"], "cost": meta["cost"], "counts": meta["counts"],
-                     "overall": meta["overall"], "escalate": meta["escalate"], "complete": meta["complete"],
-                     "models": [r["model"] for r in meta["reviewers"] if r["ok"]],
-                     "action": suggested_action(comparison) if comparison else None}
+            entry = index_entry(meta, comparison)
             if args.issues and meta["panel"] == "full" and meta["complete"]:
                 try:
                     # Look through every earlier run, including one of this same commit, so a re-run reuses its issue.

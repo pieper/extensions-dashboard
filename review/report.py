@@ -34,6 +34,10 @@ def render_report(meta, reviews, comparison):
     failed = [r for r in meta["reviewers"] if not r.get("ok")]
     if failed:
         out.append("- Reviewers that did not finish: " + "; ".join(f"{r['id']}: {r.get('error', '')}" for r in failed))
+    garbled = [r for r in meta["reviewers"] if r.get("malformed")]
+    if garbled:
+        out.append("- Could not read the submission of " + ", ".join(r["id"] for r in garbled) + " (a garbled tool call), so its "
+                   "ratings and findings are missing; its answers when re-checking disagreements are still used.")
     if not comparison:
         out += ["", "No reviewer finished, so there is nothing to compare."]
         return "\n".join(out) + "\n"
@@ -165,11 +169,14 @@ def actionable_findings(comparison, limit=8):
 
 
 def suggested_action(comparison):
+    """changes needed (agreed blocking finding), decide disputes first, raise major issues, merge with suggestions, merge."""
     found = actionable_findings(comparison)
     if any(sev == "blocking" for sev, _ in found):
         return "changes needed"
     if comparison and comparison["counts"].get("open_disputes"):
         return "decide disputes first"
+    if any(sev == "major" for sev, _ in found):
+        return "raise major issues"
     return "merge with suggestions" if found else "merge"
 
 
@@ -193,18 +200,22 @@ def _finding_line(meta, sev, it):
 
 def render_pr_comment(meta, comparison, review_url):
     """A comment the maintainer can paste on the pull request (or into an issue on the extension's repository)."""
-    models = ", ".join(r.get("label") or r["model"] for r in meta["reviewers"] if r.get("ok"))
+    models = ", ".join(r.get("label") or r["model"] for r in meta["reviewers"] if r.get("ok") and not r.get("malformed"))
     found = actionable_findings(comparison)
     blocking = [x for x in found if x[0] == "blocking"]
-    other = [x for x in found if x[0] != "blocking"]
+    major = [x for x in found if x[0] == "major"]
+    other = [x for x in found if x[0] not in ("blocking", "major")]
     out = [f"> *This review was done by AI models ({models}) through the Slicer extensions dashboard, and checked by the "
            f"maintainer posting it. The extension source was read, not executed. Full review: {review_url}*", "",
            f"Thanks for {meta['extension']}!"]
     if blocking:
         out += ["", "Please fix these before the extension can be merged:", ""]
         out += [_finding_line(meta, sev, it) for sev, it in blocking]
+    if major:
+        out += ["", "Please fix these, or tell us why they are fine, before we merge:" if not blocking else "Also worth fixing:", ""]
+        out += [_finding_line(meta, sev, it) for sev, it in major]
     if other:
-        out += ["", "Suggestions for a later update:" if not blocking else "Smaller suggestions:", ""]
+        out += ["", "Suggestions for a later update:" if not (blocking or major) else "Smaller suggestions (fine to do later):", ""]
         out += [_finding_line(meta, sev, it) for sev, it in other]
     if not found:
         out += ["", "The review found nothing that needs changing."]
