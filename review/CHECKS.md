@@ -198,6 +198,12 @@ Build-time downloads of branches or files without a hash can change after review
 
 **Fix:** Pin a commit (GIT_TAG <sha>) or give URL_HASH / EXPECTED_HASH.
 
+### Mentions piping a download into a shell (`shell-pipe-text`)
+
+Text that tells users to run curl ... | sh points them at unreviewed code.
+
+**Fix:** A maintainer checks the context; prefer documented installers.
+
 ### Downloads over plain HTTP (`plain-http`)
 
 Unencrypted downloads can be altered in transit.

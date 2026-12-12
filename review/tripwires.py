@@ -25,9 +25,10 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import warnings
 
 DEFECT, CHECK, NOTE = "defect", "check", "note"
-VERSION = 2  # bump when the checks change, so every extension is checked again
+VERSION = 3  # bump when the checks change, so every extension is checked again
 
 # id: (level, category, title, why, how to fix)
 CHECKS = {
@@ -123,6 +124,9 @@ CHECKS = {
     "shell-pipe": (DEFECT, "safety", "Pipes a download into a shell",
                    "curl ... | sh and Invoke-Expression of downloaded text run unreviewed code.",
                    "Download, verify, then run a documented file."),
+    "shell-pipe-text": (CHECK, "safety", "Mentions piping a download into a shell",
+                        "Text that tells users to run curl ... | sh points them at unreviewed code.",
+                        "A maintainer checks the context; prefer documented installers."),
     "raw-ip": (DEFECT, "safety", "Connects to a raw IP address",
                "Hard-coded IP addresses hide who the extension talks to.",
                "Use a documented host name, or make the address a user setting."),
@@ -280,7 +284,8 @@ def scan_text(found, path, text):
                 hit(found, "ai-directed-text", path, i, line.strip())
             elif INJECTION.search(line):
                 hit(found, "ignore-instructions", path, i, line.strip())
-        if is_code or ext in (".md", ".txt", ".rst"):
+        comment = bool(re.match(r"\s*(#|//|/?\*|<!--|REM\b|::|--)", line, re.I))
+        if (is_code and not comment) or ext in (".md", ".txt", ".rst"):
             for m in URL.finditer(line):
                 url = m.group(0).rstrip(".,;:")
                 try:
@@ -302,8 +307,9 @@ def scan_text(found, path, text):
                 hit(found, "credentials", path, i, line.strip())
             elif ext == ".py" and TOKENS.search(line) and re.search(r"environ|getenv", line):
                 hit(found, "credential-token", path, i, line.strip())
-        if is_code and SHELL_PIPE.search(line) and not re.match(r"\s*(#|::|REM\b|//)", line, re.I):
-            hit(found, "shell-pipe", path, i, line.strip())
+        if is_code and SHELL_PIPE.search(line) and not comment:
+            runs = ext in (".sh", ".bash", ".bat", ".cmd", ".ps1") or re.search(r"subprocess|os\.system|os\.popen|Popen|check_call|check_output|\brun\(", line)
+            hit(found, "shell-pipe" if runs else "shell-pipe-text", path, i, line.strip())
     if is_code and ext in (".cmake",) or os.path.basename(path) == "CMakeLists.txt":
         scan_cmake(found, path, text)
 
@@ -377,10 +383,12 @@ IMPORT_GLOBAL = {"filterwarnings": "silences warnings for everything", "simplefi
 def scan_python(found, path, text, pip_specs):
     lines = text.splitlines()
     try:
-        tree = ast.parse(text)
+        with warnings.catch_warnings():  # the extension's own invalid escapes are not our concern
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return None
-    in_string = {i for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes))
+    in_string = {i for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (str, bytes, int))
                  for i in range(n.lineno, (n.end_lineno or n.lineno) + 1)}
     long_lines = [i for i, line in enumerate(lines, 1) if len(line) > 1000 and i not in in_string and not line.lstrip().startswith("#")]
     if long_lines:
@@ -418,7 +426,9 @@ def scan_python(found, path, text, pip_specs):
             elif short == "getattr" and args and dotted(args[0]) in ("builtins", "__builtins__", "globals", "vars", "locals", "sys.modules") \
                     and len(args) > 1 and not literal(args[1]):
                 hit(found, "computed-attribute", path, line, src)
-            elif short == "join" and args and isinstance(args[0], (ast.GeneratorExp, ast.ListComp)) and "chr" in names_in(args[0]):
+            elif short == "join" and args and isinstance(args[0], (ast.GeneratorExp, ast.ListComp)) and "chr" in names_in(args[0]) \
+                    and any(isinstance(g.iter, (ast.List, ast.Tuple)) and len(g.iter.elts) >= 6 or
+                            isinstance(g.iter, ast.Constant) and isinstance(g.iter.value, bytes) for g in args[0].generators):
                 hit(found, "char-codes", path, line, src)
             elif short in ("compile", "match", "search", "fullmatch", "findall", "finditer", "sub", "split") and name.startswith("re.") and args:
                 pat = string_parts(args[0])
@@ -545,7 +555,10 @@ def scan_pip(found, specs, pypi=False, torch_aware=()):
                     hit(found, "package-index", path, line, spec, host)
                 i += 1 if "=" in tok else 2
                 continue
-            if tok in ("-e", "--editable", "-r", "--requirement", "-c", "--constraint", "--target", "-t", "--prefix", "--root"):
+            if tok in ("-e", "--editable", "-r", "--requirement", "-c", "--constraint", "--target", "-t", "--prefix", "--root",
+                       "--platform", "--python-version", "--implementation", "--abi", "--only-binary", "--no-binary",
+                       "--upgrade-strategy", "--progress-bar", "--log", "--cache-dir", "--src", "--report", "--timeout",
+                       "--retries", "--proxy", "--cert", "--client-cert", "--config-settings", "-C", "--global-option"):
                 i += 2
                 continue
             if tok.startswith("-") or tok in (",", "{}") or "{" in tok or tok.startswith((".", "/", "~")):
@@ -632,6 +645,17 @@ PICKLE_EXT = (".pkl", ".pickle", ".pt", ".pth", ".joblib", ".ckpt", ".sav")
 AGENT_FILES = re.compile(r"(^|/)(CLAUDE\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|\.windsurfrules|\.clinerules|copilot-instructions\.md)$|(^|/)\.cursor/rules/", re.I)
 
 
+TEXT_NAMES = {"CMakeLists.txt", "Makefile", "Dockerfile", "LICENSE", "LICENCE", "COPYING", "README", ".gitmodules"}
+
+
+def text_type(rel, data):
+    """Source code and documentation; not data formats such as .nrrd whose header is text."""
+    name = os.path.basename(rel)
+    ext = os.path.splitext(name)[1].lower()
+    return ext in CODE_EXT or ext in DOC_EXT or ext in (".rst", ".cfg") or name in TEXT_NAMES or \
+        name.lower().startswith("requirements") or (not ext and data[:2] == b"#!")
+
+
 def scan(root, skipped=(), pypi=False):
     """All checks over the extension at root. Returns a list of hits, grouped and capped per check and file."""
     found, pip_specs = [], []
@@ -672,7 +696,7 @@ def scan(root, skipped=(), pypi=False):
             if not any(h["id"] == "binary-executable" and h["file"] == rel for h in found):
                 hit(found, "binary-executable", rel, detail="executable file header")
             continue
-        if b"\0" in data[:8192] or len(data) > 2_000_000:
+        if b"\0" in data[:8192] or len(data) > 2_000_000 or not text_type(rel, data):
             continue
         text = data.decode("utf-8", "replace")
         scan_text(found, rel, text)
