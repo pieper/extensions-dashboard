@@ -59,7 +59,7 @@
     return det;
   }
 
-  var ACTION_CLASS = { "merge": "ok", "merge with suggestions": "ok", "decide disputes first": "new", "changes needed": "bad" };
+  var ACTION_CLASS = { "merge": "ok", "merge with suggestions": "ok", "raise major issues": "warn", "decide disputes first": "new", "changes needed": "bad" };
 
   // The draft comment: editable, copied with one click, then pasted on the PR (or an issue on the extension's repository).
   function renderDraft(text, action, summary) {
@@ -111,13 +111,16 @@
       var val = comparison.overall[r]; return h("td", null, h("span", { class: "pill " + (U.OVERALL_CLASS[val] || "muted"), text: val }));
     })));
     var failed = meta.reviewers.filter(function (r) { return !r.ok; });
+    var garbled = meta.reviewers.filter(function (r) { return r.malformed; });
     U.fill(document.getElementById("matrix-section"), h("h2", { text: "Ratings" }),
       h("div", { class: "tablewrap" }, h("table", { class: "rtable matrix" },
         h("thead", null, h("tr", null, h("th"), rids.map(function (r) {
           var m = meta.reviewers.find(function (x) { return x.id === r; }) || {};
           return h("th", null, labels[r] || r, h("span", { class: "by block", text: m.model || "" }));
         }))), h("tbody", null, rows))),
-      failed.length ? h("p", { class: "by", text: "Did not finish: " + failed.map(function (r) { return (r.label || r.id) + " (" + (r.error || "error") + ")"; }).join("; ") }) : null);
+      failed.length ? h("p", { class: "by", text: "Did not finish: " + failed.map(function (r) { return (r.label || r.id) + " (" + (r.error || "error") + ")"; }).join("; ") }) : null,
+      garbled.length ? h("p", { class: "by", text: "Could not read the submission of " + garbled.map(function (r) { return r.label || r.id; }).join(", ") +
+        " (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used." }) : null);
 
     var items = comparison ? comparison.items : [];
     var disputes = comparison ? comparison.dispute_items : [];
