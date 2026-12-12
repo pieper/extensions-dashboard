@@ -63,7 +63,63 @@ def _similar(a, b):
     return (a["category"] == b["category"] and jac >= 0.35) or (same_file and jac >= 0.25)
 
 
-def compare(reviews, ws):
+CHECK_SEVERITY = {"defect": "blocking", "check": "major", "note": "info"}
+
+
+def automatic_items(checks):
+    """Items for the automatic checks: deterministic, never disputed, and kept whatever the models say."""
+    from tripwires import CHECKS  # noqa: PLC0415
+    items = []
+    for h in checks or []:
+        sev = CHECK_SEVERITY[h["level"]]
+        _, _, title, why, fix = CHECKS[h["id"]]
+        loc = {"status": "verified", "file": h.get("file"), "line": h.get("line")}
+        items.append({"title": title + (f" ({h['detail']})" if h.get("detail") else ""), "category": h["category"], "severity": sev,
+                      "kind": "automatic check", "check": h["id"], "level": h["level"], "disputed": False, "unverified": False,
+                      "raised_by": ["checks"], "severities": [sev], "file": h.get("file"), "line": h.get("line"),
+                      "findings": [{"reviewer": "checks", "severity": sev, "title": title, "file": h.get("file"),
+                                    "line_start": h.get("line"), "line_end": h.get("line"), "evidence": h.get("evidence", ""),
+                                    "explanation": why + (f" ({h['more']} more like this in the file.)" if h.get("more") else ""),
+                                    "suggestion": fix, "confidence": "high", "verification": loc}]})
+    return items
+
+
+def _same_problem(a, b):
+    """Stricter than _similar: nearby lines alone are not enough to call two findings the same."""
+    fa, fb = a.get("vfile") or a.get("file"), b.get("vfile") or b.get("file")
+    la, lb = a.get("vline") or a.get("line_start"), b.get("vline") or b.get("line_start")
+    if fa and fa == fb and la and lb and abs(la - lb) <= 2:
+        return True
+    ta, tb = _tokens(a["title"] + " " + (a.get("evidence") or "")[:200]), _tokens(b["title"] + " " + (b.get("evidence") or "")[:200])
+    return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= 0.35
+
+
+def code_only_items(comparison, review, rid, ws):
+    """Serious safety or environment findings that only the reviewer who saw code without comments or docs raised:
+    a sign that the prose around the code may be misleading. Kept whatever the other models say."""
+    known = [dict(f, category=it["category"], title=f.get("title") or it["title"], evidence=f.get("evidence") or "",
+                  reviewer=f.get("reviewer") or "?", vfile=(f.get("verification") or {}).get("file"),
+                  vline=(f.get("verification") or {}).get("line"))
+             for it in comparison["items"] if it["kind"] != "automatic check" for f in it["findings"]]
+    out = []
+    for f in review.get("findings", []):
+        if f["category"] not in ("safety", "environment") or SEV_RANK[f["severity"]] < SEV_RANK["major"]:
+            continue
+        v = verify(f, ws)
+        mine = dict(f, reviewer=rid, vfile=v.get("file"), vline=v.get("line"))
+        if any(_same_problem(mine, k) for k in known) or not str(v.get("status", "")).startswith(("verified", "partly")):
+            continue
+        out.append({"title": f["title"], "category": f["category"], "severity": "major", "kind": "code-only",
+                    "disputed": False, "unverified": False, "raised_by": [rid], "severities": [f["severity"]],
+                    "file": v.get("file") or f.get("file"), "line": v.get("line") or f.get("line_start"),
+                    "suspicious": bool(f.get("suspicious")),
+                    "findings": [{k: f.get(k) for k in ("severity", "title", "file", "line_start", "line_end", "evidence",
+                                                        "explanation", "suggestion", "confidence", "suspicious")}
+                                 | {"reviewer": rid, "verification": v}]})
+    return out
+
+
+def compare(reviews, ws, checks=None):
     """reviews: {reviewer_id: review}. Returns the comparison structure stored as comparison.json."""
     reviewers = sorted(reviews)
     findings = []
@@ -102,12 +158,15 @@ def compare(reviews, ws):
         items.append({
             "title": lead["title"], "category": lead["category"], "severity": lead["severity"],
             "kind": kind, "disputed": disputed and not unverified, "unverified": unverified,
+            "suspicious": any(m.get("suspicious") for m in g) and not unverified,
             "raised_by": raised, "severities": [m["severity"] for m in g],
             "file": lead.get("vfile") or lead.get("file"), "line": lead.get("vline") or lead.get("line_start"),
             "findings": [{k: m.get(k) for k in ("reviewer", "severity", "title", "file", "line_start", "line_end",
-                                                  "evidence", "explanation", "suggestion", "confidence", "verification")}
+                                                  "evidence", "explanation", "suggestion", "confidence", "verification",
+                                                  "suspicious")}
                          for m in sorted(g, key=lambda m: m["reviewer"])]})
     items.sort(key=lambda it: (not it["disputed"], it["kind"] != "consensus", -SEV_RANK[it["severity"]], it["title"]))
+    items = automatic_items(checks) + items
 
     matrix, rating_disputes = {}, {}
     for c in CRITERIA:
@@ -132,7 +191,9 @@ def compare(reviews, ws):
             "disputes": [d["id"] for d in disputes], "dispute_items": disputes,
             "counts": {"consensus": sum(it["kind"] == "consensus" for it in items),
                        "disputed": len(disputes), "single": sum(it["kind"] == "single" for it in items),
-                       "unverified": sum(it["unverified"] for it in items), "total": len(items)}}
+                       "unverified": sum(it["unverified"] for it in items), "total": len(items),
+                       "defects": sum(it["kind"] == "automatic check" and it["severity"] == "blocking" for it in items),
+                       "suspicious": sum(bool(it.get("suspicious")) for it in items)}}
 
 
 def _median(values, order):
@@ -153,7 +214,8 @@ def evidence_rating(comparison, category):
         if it.get("id"):
             sev = it.get("settled_severity") if str(it.get("outcome", "")).startswith("real") else None
         else:
-            sev = _median(it["severities"], SEVERITIES) if (len(it["raised_by"]) * 2 > n or it["kind"] == "consensus") else None
+            sticky = it["kind"] in ("automatic check", "code-only") or it.get("suspicious")
+            sev = _median(it["severities"], SEVERITIES) if (sticky or len(it["raised_by"]) * 2 > n or it["kind"] == "consensus") else None
         if sev and (worst is None or SEV_RANK[sev] > SEV_RANK[worst]):
             worst = sev
     return SUPPORTS[worst] if worst else "ok"
@@ -212,6 +274,8 @@ def apply_positions(comparison, positions):
 def needs_escalation(reviews, comparison):
     """For a first-pass (triage) review: does this extension deserve the full panel?"""
     if comparison["counts"]["disputed"] or comparison["counts"]["unverified"]:
+        return True
+    if any(it.get("suspicious") or (it["kind"] == "automatic check" and it["severity"] == "blocking") for it in comparison["items"]):
         return True
     for r in reviews.values():
         if r["overall"] in ("needs fixes", "do not accept", "incomplete"):

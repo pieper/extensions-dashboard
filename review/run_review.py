@@ -22,9 +22,10 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent  # noqa: E402
+import tripwires  # noqa: E402
 from common import (HERE, UPSTREAM_AGENTS_MD, BudgetExhausted, ModelError, Workspace, http_json, http_text,  # noqa: E402
                     PANELS, REVIEW_PANELS, load_json, write_json)
-from compare import apply_positions, compare, needs_escalation  # noqa: E402
+from compare import apply_positions, code_only_items, compare, needs_escalation  # noqa: E402
 from report import render_report  # noqa: E402
 
 MAX_ARCHIVE_BYTES = 400_000_000
@@ -114,6 +115,59 @@ def fetch_source(scm_url, commit, dest):
     return skipped
 
 
+def level_of(check):
+    level, category, title, _, _ = tripwires.CHECKS[check]
+    return {"level": level, "category": category, "title": title}
+
+
+def failure_hit(r):
+    return dict(id="reviewer-failed", file="", line=None, evidence="", detail=f"{r.get('label') or r['id']}: {(r.get('error') or '')[:200]}",
+                **level_of("reviewer-failed"))
+
+
+def strip_prose(src, dest):
+    """Copy the extension without documentation and with Python comments and docstrings blanked (line numbers kept)."""
+    for dirpath, _, filenames in os.walk(src):
+        for fn in filenames:
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, src)
+            if os.path.islink(full) or (re.search(r"\.(md|rst|txt|html?|pdf|docx?)$", fn, re.I)
+                                        and fn != "CMakeLists.txt" and not fn.lower().startswith("requirements")):
+                continue
+            os.makedirs(os.path.join(dest, os.path.dirname(rel)), exist_ok=True)
+            with open(full, "rb") as f:
+                data = f.read()
+            if fn.endswith(".py"):
+                data = blank_python_prose(data.decode("utf-8", "replace")).encode()
+            with open(os.path.join(dest, rel), "wb") as f:
+                f.write(data)
+
+
+def blank_python_prose(text):
+    import ast  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    import tokenize  # noqa: PLC0415
+    lines = text.splitlines(keepends=True)
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT:
+                r, c = tok.start
+                lines[r - 1] = lines[r - 1][:c].rstrip() + "\n"
+        tree = ast.parse(text)
+    except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
+        return text
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
+                and isinstance(body[0].value.value, str):
+            d = body[0]
+            indent = lines[d.lineno - 1][:len(lines[d.lineno - 1]) - len(lines[d.lineno - 1].lstrip())]
+            lines[d.lineno - 1] = indent + "pass\n"
+            for i in range(d.lineno, d.end_lineno or d.lineno):
+                lines[i] = "\n"
+    return "".join(lines)
+
+
 def prior_review(ext, commit):
     """The latest complete review of this extension (same commit preferred), for a panel that reviews the reviews."""
     root = os.path.join(os.path.dirname(HERE), "reviews")
@@ -166,6 +220,9 @@ def main():
             ctx["hints"] = (ctx.get("hints") or []) + [{"level": "info", "text": "Large files not available to read: " +
                                                        ", ".join(f"{s['path']} ({s['bytes'] // 1_000_000} MB)" for s in skipped[:10])}]
         log(f"   {len(ws.files)} files")
+        checks = tripwires.scan(src, skipped, pypi=True)
+        ctx["checks"] = checks
+        log(f"   automatic checks: {sum(h['level'] == 'defect' for h in checks)} defects, {sum(h['level'] == 'check' for h in checks)} to look at")
 
         reviews, meta_reviewers, budget_hit = {}, [], None
 
@@ -190,7 +247,42 @@ def main():
                     entry.update(ok=False, error=str(e)[:400])
                 meta_reviewers.append(entry)
 
-        comparison = compare(reviews, ws) if reviews else None
+        # Code-only pass: one reviewer sees the code without comments, docstrings, documentation or PR text, so prose
+        # that misdescribes the code cannot steer it. What only it finds is kept whatever the others say.
+        blind_cfg, blind = settings.get("code_only"), None
+        if blind_cfg and reviews and not budget_hit:
+            with tempfile.TemporaryDirectory() as bare:
+                strip_prose(src, bare)
+                bctx = {"extension": item["extension"], "scm_url": item["scm_url"], "commit": commit}
+                entry = {"id": blind_cfg["id"], "model": blind_cfg["model"], "label": blind_cfg.get("label", blind_cfg["id"]), "role": "code-only"}
+                try:
+                    log(f"   code-only reviewer {blind_cfg['id']} ({blind_cfg['model']})")
+                    rev, usage, raw = agent.review(blind_cfg, bctx, Workspace(bare), agents_md, settings, log=log)
+                    blind = rev
+                    write_json(os.path.join(outdir, "raw", f"{blind_cfg['id']}.json"), raw)
+                    entry.update(ok=True, **usage)
+                    write_json(os.path.join(outdir, f"{blind_cfg['id']}.json"), dict(rev, reviewer=entry))
+                except BudgetExhausted as e:
+                    budget_hit = str(e)
+                    entry.update(ok=False, error="OpenRouter credit or limit reached")
+                except Exception as e:  # noqa: BLE001
+                    entry.update(ok=False, error=str(e)[:400])
+                meta_reviewers.append(entry)
+
+        # A refusal or failure never counts as a pass, and code no model opened is recorded.
+        for r in meta_reviewers:
+            if not r.get("ok") and "credit or limit" not in (r.get("error") or ""):
+                checks.append(failure_hit(r))
+        code = [f for f in ws.files if re.search(r"\.(py|cmake|sh|bat|ps1)$|(^|/)CMakeLists\.txt$", f) and ws.text(f) is not None]
+        unread = [f for f in code if f not in ws.seen]
+        if unread and reviews:
+            checks.append(dict(id="unread-files", file=unread[0], line=None, evidence=", ".join(unread[:8])[:300],
+                               detail=f"{len(unread)} of {len(code)} code files", **level_of("unread-files")))
+        write_json(os.path.join(outdir, "checks.json"), checks)
+
+        comparison = compare(reviews, ws, checks=checks) if reviews else None
+        if comparison and blind:
+            comparison["items"] += code_only_items(comparison, blind, blind_cfg["id"], ws)
         if comparison and len(reviews) >= 2 and settings.get("cross_exam") and comparison["dispute_items"] and not budget_hit:
             positions = {}
 

@@ -85,6 +85,13 @@ def initial_message(ctx, ws, pack_limit):
     if ctx.get("hints"):
         parts.append("\n## Automated text-scan hints (heuristics; confirm or refute them)\n" +
                      "\n".join(f"- [{h.get('level')}] {h.get('text')}" for h in ctx["hints"][:20]))
+    if ctx.get("checks"):
+        parts.append("\n## Automatic checks (mechanical; they stay flagged whatever you conclude)\n"
+                     "Look closely at the code around each one and say in your review whether it looks like a harmless "
+                     "mistake or deliberate.\n" + "\n".join(
+                         f"- [{h['level']}] {h['title']}: {h['file']}" + (f":{h['line']}" if h.get("line") else "") +
+                         (f" ({h['detail']})" if h.get("detail") else "") + (f" `{h['evidence'][:160]}`" if h.get("evidence") else "")
+                         for h in ctx["checks"][:30] if h["level"] != "note"))
     if ctx.get("prior"):
         parts.append(prior_block(ctx["prior"]))
     parts.append("\n## Files\n" + ws.list_files(".", 3))
@@ -113,6 +120,7 @@ def initial_message(ctx, ws, pack_limit):
             skipped.append(p)
             continue
         budget -= len(t)
+        ws.seen.add(p)
         numbered = "\n".join(f"{i:5d}  {line}" for i, line in enumerate(t.splitlines(), 1))
         packed.append(f"<file path=\"{p}\">\n{numbered}\n</file>")
     if packed:

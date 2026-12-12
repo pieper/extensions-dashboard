@@ -51,6 +51,24 @@ def render_report(meta, reviews, comparison):
     for rid in comparison["reviewers"]:
         out.append(f"- **{rid}**: {neutralize(reviews[rid]['purpose'])}")
 
+    auto = [it for it in comparison["items"] if it["kind"] == "automatic check"]
+    if auto:
+        out += ["", "## Automatic checks (no AI; no vote removes these)", ""]
+        for it in auto:
+            f = it["findings"][0]
+            out.append(f"- **{it['level']}**: {neutralize(it['title'])}, {_src_link(meta, it.get('file'), it.get('line')) if it.get('file') else 'repository'}"
+                       + (f": `{f['evidence'][:160].replace('`', chr(39))}`" if f.get("evidence") else ""))
+    blind = [it for it in comparison["items"] if it["kind"] == "code-only"]
+    if blind:
+        out += ["", "## Found only when comments and documentation were hidden", "",
+                "A reviewer that saw the code without comments, docstrings or documentation raised these; the others did "
+                "not. Prose that contradicts the code is a warning sign.", ""]
+        for it in blind:
+            out += _finding_lines(meta, it["findings"][0])
+    suspicious = [it for it in comparison["items"] if it.get("suspicious")]
+    if suspicious:
+        out += ["", "## Flagged as possibly deliberate (only a maintainer can clear these)", ""]
+        out += [f"- {neutralize(it['title'])} (raised by {', '.join(it['raised_by'])})" for it in suspicious]
     if comparison["dispute_items"]:
         out += ["", "## Disagreements (start here)", ""]
         for d in comparison["dispute_items"]:
@@ -68,7 +86,7 @@ def render_report(meta, reviews, comparison):
 
     for title, kinds in (("Findings all reviewers agree on", ("consensus",)),
                          ("Findings from some reviewers", ("partial", "single", "severity dispute"))):
-        rows = [it for it in comparison["items"] if it["kind"] in kinds and not it.get("id")]
+        rows = [it for it in comparison["items"] if it["kind"] in kinds and not it.get("id") and it["kind"] not in STICKY]
         if rows:
             out += ["", f"## {title}", ""]
             for it in rows:
@@ -118,6 +136,14 @@ def render_issue(meta, comparison, report_url, dashboard_url):
         for d in c["dispute_items"]:
             out.append(f"- [ ] **{d['id']}. {neutralize(d['title'])}** ({d['category']}; raised by {', '.join(d['raised_by'])}"
                        + (f"; after re-check: {d['outcome']}" if d.get("outcome") else "") + ")")
+    sus = [it for it in c.get("items", []) if it.get("suspicious")]
+    if sus:
+        out += ["", "### Possibly deliberate (only a maintainer can clear these)", ""]
+        out += [f"- [ ] {neutralize(it['title'])} ({it['category']}; raised by {', '.join(it['raised_by'])})" for it in sus]
+    defects = [it for it in c.get("items", []) if it["kind"] == "automatic check" and it["severity"] == "blocking"]
+    if defects:
+        out += ["", "### Automatic-check defects", ""]
+        out += [f"- {neutralize(it['title'])} ({it.get('file') or 'repository'}{':' + str(it['line']) if it.get('line') else ''})" for it in defects]
     blocking = [it for it in c.get("items", []) if it["kind"] == "consensus" and it["severity"] in ("blocking", "major")]
     if blocking:
         out += ["", "### Agreed serious findings", ""]
@@ -141,8 +167,17 @@ def _median_sev(sevs):
     return SEV_ORDER[ranks[(len(ranks) - 1) // 2]] if ranks else "minor"
 
 
-def actionable_findings(comparison, limit=8):
-    """Findings a maintainer would pass on: those most models judged real, plus verified single-model notes.
+STICKY = ("automatic check", "code-only")
+
+
+def _at_least(sevs, floor):
+    ranks = [SEV_ORDER.index(x) for x in list(sevs) + [floor] if x in SEV_ORDER]
+    return SEV_ORDER[max(ranks)]
+
+
+def actionable_findings(comparison, limit=12):
+    """Findings a maintainer would pass on: automatic-check problems, anything flagged as possibly deliberate, those
+    most models judged real, and verified single-model notes. No vote removes the first two kinds.
 
     Unsettled disputes are left out; the maintainer decides those on the review page.
     """
@@ -151,9 +186,18 @@ def actionable_findings(comparison, limit=8):
     n = len(comparison["reviewers"])
     picked = []
     for d in comparison["dispute_items"]:
-        if d.get("settled_severity") and str(d.get("outcome", "")).startswith("real"):
+        if d.get("suspicious"):
+            picked.append((_at_least(d.get("severities") or [d["severity"]], "major"), -1, d))
+        elif d.get("settled_severity") and str(d.get("outcome", "")).startswith("real"):
             picked.append((d["settled_severity"], 0, d))
     for it in comparison["items"]:
+        if it["kind"] in STICKY:
+            if it["severity"] != "info":
+                picked.append((it["severity"], -1, it))
+            continue
+        if it.get("suspicious") and not it.get("id"):
+            picked.append((_at_least(it["severities"], "major"), -1, it))
+            continue
         if it.get("id") or it["unverified"]:
             continue
         verified = any(str((f.get("verification") or {}).get("status", "")).startswith(("verified", "partly")) for f in it["findings"])
@@ -169,7 +213,9 @@ def actionable_findings(comparison, limit=8):
 
 
 def suggested_action(comparison):
-    """changes needed (agreed blocking finding), decide disputes first, raise major issues, merge with suggestions, merge."""
+    """check possible malice, changes needed, decide disputes first, raise major issues, merge with suggestions, merge."""
+    if comparison and any(it.get("suspicious") for it in comparison["items"] + comparison["dispute_items"]):
+        return "check possible malice"
     found = actionable_findings(comparison)
     if any(sev == "blocking" for sev, _ in found):
         return "changes needed"
@@ -198,16 +244,37 @@ def _finding_line(meta, sev, it):
     return f"- {where}{': ' if where else ''}{text}"
 
 
+def checks_doc_url(review_url):
+    """The page that explains the automatic checks, in this dashboard's repository."""
+    m = re.match(r"https://([^.]+)\.github\.io/([^/]+)", review_url or "")
+    return f"https://github.com/{m.group(1)}/{m.group(2)}/blob/main/review/CHECKS.md" if m else ""
+
+
+def _check_line(meta, it):
+    f = it["findings"][0]
+    where = _finding_line(meta, "blocking", it).split(": ", 1)[0][2:] if it.get("file") else ""
+    return f"- {where + ': ' if where else ''}{neutralize(it['title'])}. {neutralize(f.get('suggestion') or '')}".rstrip()
+
+
 def render_pr_comment(meta, comparison, review_url):
-    """A comment the maintainer can paste on the pull request (or into an issue on the extension's repository)."""
+    """A comment the maintainer can paste on the pull request (or into an issue on the extension's repository).
+
+    Findings flagged as possibly deliberate are left out: the maintainer decides what to say about those."""
     models = ", ".join(r.get("label") or r["model"] for r in meta["reviewers"] if r.get("ok") and not r.get("malformed"))
-    found = actionable_findings(comparison)
+    found = [(sev, it) for sev, it in actionable_findings(comparison) if not (it.get("suspicious") and it["kind"] not in STICKY)]
+    auto = [x for x in found if x[1]["kind"] == "automatic check" and x[0] == "blocking"]
+    found = [x for x in found if x not in auto and not (x[1]["kind"] == "automatic check")]
     blocking = [x for x in found if x[0] == "blocking"]
     major = [x for x in found if x[0] == "major"]
     other = [x for x in found if x[0] not in ("blocking", "major")]
     out = [f"> *This review was done by AI models ({models}) through the Slicer extensions dashboard, and checked by the "
            f"maintainer posting it. The extension source was read, not executed. Full review: {review_url}*", "",
            f"Thanks for {meta['extension']}!"]
+    if auto:
+        doc = checks_doc_url(review_url)
+        out += ["", "Automatic checks found these problems, which need fixing before the extension can be merged"
+                + (f" ([what the checks mean]({doc}))" if doc else "") + ":", ""]
+        out += [_check_line(meta, it) for _, it in auto]
     if blocking:
         out += ["", "Please fix these before the extension can be merged:", ""]
         out += [_finding_line(meta, sev, it) for sev, it in blocking]
@@ -217,6 +284,6 @@ def render_pr_comment(meta, comparison, review_url):
     if other:
         out += ["", "Suggestions for a later update:" if not (blocking or major) else "Smaller suggestions (fine to do later):", ""]
         out += [_finding_line(meta, sev, it) for sev, it in other]
-    if not found:
+    if not found and not auto:
         out += ["", "The review found nothing that needs changing."]
     return "\n".join(out) + "\n"

@@ -125,6 +125,7 @@
   }
 
   var NEXT_PILL = { merge: ["Ready to merge", "ok"], check: ["Check CI first", "warn"], changes: ["Changes needed", "bad"],
+    suspicious: ["Possibly deliberate", "bad"],
     majors: ["Major issues", "warn"], decide: ["Decide", "new"], "review-pending": ["AI review pending", "muted"] };
 
   function status(p) {
@@ -178,7 +179,7 @@
     ], ""));
   }
 
-  var ACTION_CLASS = { "merge": "good", "merge with suggestions": "good", "raise major issues": "warn",
+  var ACTION_CLASS = { "merge": "good", "merge with suggestions": "good", "raise major issues": "warn", "check possible malice": "bad",
     "decide disputes first": "warn", "changes needed": "bad" };
   var PANEL_NAME = { standard: "Quick AI review", full: "Full AI review", deep: "Deep AI review" };
   var VERDICT = { ok: ["Maintainer verdict: OK", "ok"], concerns: ["Maintainer verdict: concerns", "warn"], blocking: ["Maintainer verdict: blocking", "bad"] };
@@ -188,7 +189,8 @@
     var ai = p.ai, r = p.review || {};
     if (!ai) return h("div", { class: "by", text: r.latest ? "AI review: only a first pass so far; the full review is queued." : "AI review: not done yet; it is queued." });
     var counts = [ai.blockers.length ? ai.blockers.length + " blocking" : null, ai.majors.length ? ai.majors.length + " major" : null,
-      ai.minors.length ? ai.minors.length + " minor" : null, ai.disputes.length ? ai.disputes.length + " undecided" : null].filter(Boolean);
+      ai.minors.length ? ai.minors.length + " minor" : null, ai.disputes.length ? ai.disputes.length + " undecided" : null,
+      ai.suspicious && ai.suspicious.length ? ai.suspicious.length + " possibly deliberate" : null].filter(Boolean);
     return h("div", { class: "by" }, local(ai.page, (PANEL_NAME[ai.panel_name] || "AI review")),
       " (" + ai.readable + " of " + ai.panel + " models readable, " + ago(ai.finished) + "): ",
       h("span", { class: "hint " + (ACTION_CLASS[ai.action] || "info"), text: ai.action || "no suggestion" }),
@@ -208,8 +210,27 @@
   }
 
   // What a maintainer should weigh: CI and review gates, blocking and major findings, and undecided disagreements.
+  function checkUrl(p, hit) {
+    var base = p.src && p.src.html, c = p.checks || {};
+    return base && hit.file ? base + "/blob/" + (c.commit || p.src.head_sha) + "/" + hit.file.split("/").map(encodeURIComponent).join("/") + (hit.line ? "#L" + hit.line : "") : null;
+  }
+
+  function checkLi(p, hit, cls, label) {
+    var where = hit.file ? hit.file + (hit.line ? ":" + hit.line : "") : "";
+    return h("li", { class: cls }, h("b", { text: label + ": " }), hit.title + (hit.detail ? " (" + hit.detail + ")" : ""), " ",
+      where ? a(checkUrl(p, hit), where, "code") : null,
+      hit.evidence ? h("div", { class: "by", text: hit.evidence.slice(0, 160) }) : null);
+  }
+
   function considerList(p, withMinors) {
-    var ai = p.ai, n = nextOf(p), items = [];
+    var ai = p.ai, n = nextOf(p), items = [], c = p.checks || {};
+    if (ai && ai.suspicious) ai.suspicious.forEach(function (f) {
+      items.push(h("li", { class: "bad" }, h("b", { text: "Possibly deliberate (only a maintainer can clear this): " }), f.title, " ",
+        f.url ? a(f.url, f.where || "source", "code") : null, h("span", { class: "by", text: " raised by " + (f.raised_by || []).join(", ") })));
+    });
+    (c.defects || []).forEach(function (hit) { items.push(checkLi(p, hit, "bad", "Automatic check")); });
+    (c.looks || []).forEach(function (hit) { items.push(checkLi(p, hit, "warn", "Look at")); });
+    if (((c.defects || []).length || (c.looks || []).length) && c.current === false) items.push(h("li", { class: "info", text: "These checks are of an earlier commit; the newest one is queued." }));
     (n.gates || []).forEach(function (g) { items.push(h("li", { class: "warn", text: cap(g) })); });
     if (ai) {
       ai.blockers.forEach(function (f) { items.push(findingLi(f, "bad", "Blocking")); });
@@ -241,7 +262,7 @@
 
   // An editable draft with a button that copies it and opens the PR. getDraft returns a promise of the text.
   function draftBlock(p, getDraft, label) {
-    var box = h("textarea", { class: "draft", rows: "10", spellcheck: "true", "aria-label": "Draft comment" });
+    var editor = window.TriageUtil.draftEditor("", 10), box = editor.box;
     var status = h("span", { class: "by", role: "status" });
     box.addEventListener("input", function () { box.dataset.edited = "1"; });
     getDraft().then(function (t) {
@@ -253,7 +274,7 @@
       copyText(box.value, status);
       window.open(p.url, "_blank", "noopener");
     } });
-    return { button: button, details: h("details", { class: "draftbox" }, h("summary", { class: "by", text: "See or edit the draft first" }), box), status: status };
+    return { button: button, details: h("details", { class: "draftbox" }, h("summary", { class: "by", text: "See or edit the draft first" }), editor.el), status: status };
   }
 
   // A deep review (larger models checking the earlier review) costs real money, so it is requested by opening an
@@ -277,6 +298,20 @@
     });
   }
 
+  // The AI review's draft, with the automatic-check defects added when the review predates them.
+  function requestDraft(p) {
+    var ai = p.ai, extra = p.checks_comment;
+    if (!ai) {
+      return Promise.resolve("> *Drafted from the automatic checks of the Slicer extensions dashboard (no AI involved), and checked by " +
+        "the maintainer posting it.*\n\nThanks for " + p.name + "!\n\n" + (extra || ""));
+    }
+    return fetchText(ai.comment).then(function (t) {
+      if (!extra || t.indexOf("Automatic checks found") >= 0) return t;
+      t = t.replace("\nThe review found nothing that needs changing.\n", "\n");
+      return /Thanks for [^\n]*\n/.test(t) ? t.replace(/(Thanks for [^\n]*\n)/, "$1\n" + extra + "\n") : t + "\n\n" + extra + "\n";
+    });
+  }
+
   function withDisclaimer(reply) {
     return "> *Drafted with AI help (a summary of this conversation and an AI review of the extension's source) through the " +
       "Slicer extensions dashboard, and checked by the maintainer posting it.*\n\n" + reply;
@@ -289,7 +324,10 @@
     var open = d && d.asks.some(function (x) { return x.status === "not addressed" || x.status === "disagrees"; });
     var title, notes = [], actions = [], extra = null, draft;
     (n.before || []).forEach(function (b) { notes.push(h("li", null, a(b.url, b.text))); });
-    if (n.kind === "merge" && !questions && !open) {
+    if (n.kind === "suspicious" && ctx !== "first") {
+      title = "Look at what was flagged as possibly deliberate before replying or merging";
+      if (p.review && p.review.issue) actions.push(a(p.review.issue.url, "Review issue (clear with verdict: ok) ↗", "fbtn primary"));
+    } else if (n.kind === "merge" && !questions && !open) {
       title = (n.before && n.before.length ? "Approve the CI run, then merge when it passes" : "Merge") +
         (ai.minors.length ? ", and post the minor suggestions for a later update" : "");
       if (ai.minors.length) {
@@ -311,12 +349,14 @@
       if (n.kind === "merge") actions = actions.concat(mergeLinks(ps));
     } else {
       title = { changes: "Ask for these fixes before merging", majors: "Ask about these issues before merging",
+        suspicious: "Look at what was flagged as possibly deliberate before anything else",
         decide: "Decide where the AI models disagree, then reply", check: "No objections from the AI review; sort out CI first",
         "review-pending": n.stale ? "Wait for the AI re-review of the newest source" : "Wait for the AI review, or review it yourself" }[n.kind] || n.label;
-      if (ai && n.kind !== "review-pending") {
-        draft = draftBlock(p, function () { return fetchText(ai.comment); }, n.kind === "check" ? "Copy the review comment" : "Copy the request");
+      if ((ai || p.checks_comment) && n.kind !== "review-pending" && n.kind !== "suspicious") {
+        draft = draftBlock(p, function () { return requestDraft(p); }, n.kind === "check" ? "Copy the review comment" : "Copy the request");
         actions.push(draft.button);
       }
+      if (n.kind === "suspicious" && p.review && p.review.issue) actions.push(a(p.review.issue.url, "Review issue (clear with verdict: ok) ↗", "fbtn"));
     }
     if (ai) actions.push(local(ai.page, "Read the AI review", "fbtn"));
     actions.push(deepLink(p));
@@ -384,6 +424,8 @@
     return h("li", { class: "card" }, prHead(ps), byline(p), description(p), aiLine(p),
       notes.length ? [h("div", { class: "label", text: "Worth a glance: safety and environment points the models judged minor" }),
         h("ul", { class: "hintlist consider" }, notes.map(function (f) { return findingLi(f, "warn", f.category); }))] : null,
+      p.checks && p.checks.looks && p.checks.looks.length ? [h("div", { class: "label", text: "Automatic checks to look at" }),
+        h("ul", { class: "hintlist consider" }, p.checks.looks.map(function (x) { return checkLi(p, x, "warn", "Look at"); }))] : null,
       rest.length ? h("details", null, h("summary", { class: "by", text: plural(rest.length, "other minor suggestion") }),
         h("ul", { class: "hintlist consider" }, rest.map(function (f) { return findingLi(f, "", "Minor"); }))) : null,
       nextBox(ps, "ready"), quickLinks(p));

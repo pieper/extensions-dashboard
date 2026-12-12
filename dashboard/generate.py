@@ -687,7 +687,8 @@ def ai_assessment(reviews_root, ext, runs, head_sha):
         return {"sev": sev, "category": it["category"], "title": it["title"][:200], "url": url,
                 "where": (f"{path}:{line}" if line else path) if path else None, "suggestion": (f.get("suggestion") or "")[:300]}
 
-    found = review_module("report").actionable_findings(comp, limit=20)
+    found = [(sev, it) for sev, it in review_module("report").actionable_findings(comp, limit=30)
+             if it["kind"] != "automatic check"]  # those come from reviews/checks/, kept current separately
     bad = set(r.get("malformed") or [])
     readable = [x for x in comp["reviewers"] if x not in bad]
     settled = {}
@@ -705,16 +706,55 @@ def ai_assessment(reviews_root, ext, runs, head_sha):
     return {"dir": r["dir"], "commit": r["commit"], "current": r["commit"] == head_sha, "finished": r["finished"], "panel_name": r["panel"],
             "action": r.get("action"), "readable": len(readable), "panel": len(comp["reviewers"]), "malformed": sorted(bad),
             "settled": settled, "disputes": disputes,
-            "blockers": [finding(s, it) for s, it in found if s == "blocking"],
-            "majors": [finding(s, it) for s, it in found if s == "major"],
+            "suspicious": [finding("major", it) | {"raised_by": it["raised_by"]} for it in comp["items"] if it.get("suspicious")],
+            "auto": [{"id": it.get("check"), "level": it.get("level"), "category": it["category"], "title": it["title"],
+                      "file": it.get("file"), "line": it.get("line"), "evidence": (it["findings"][0].get("evidence") or "")[:200]}
+                     for it in comp["items"] if it["kind"] == "automatic check"],
+            "blockers": [finding(s, it) for s, it in found if s == "blocking" and not it.get("suspicious")],
+            "majors": [finding(s, it) for s, it in found if s == "major" and not it.get("suspicious")],
             "minors": [finding(s, it) for s, it in found if s not in ("blocking", "major")],
             "comment": f"reviews/{urllib.parse.quote(ext)}/{r['dir']}/comment.md",
             "page": f"review.html?ext={urllib.parse.quote(ext)}&dir={r['dir']}"}
 
 
+def load_checks(reviews_root, ext, head_sha, ai):
+    """The automatic checks of the extension's newest commit (reviews/checks/), else those of its AI review."""
+    try:
+        with open(os.path.join(reviews_root, "checks", f"{ext}.json")) as f:
+            c = json.load(f)
+        hits, commit, checked = c.get("hits") or [], c.get("commit"), c.get("checked")
+    except (OSError, json.JSONDecodeError, TypeError):
+        if not ai or not ai.get("auto"):
+            return None
+        hits, commit, checked = ai["auto"], ai["commit"], ai["finished"]
+    return {"commit": commit, "current": commit == head_sha, "checked": checked,
+            "defects": [h for h in hits if h.get("level") == "defect"], "looks": [h for h in hits if h.get("level") == "check"],
+            "notes": [h for h in hits if h.get("level") == "note"]}
+
+
+def checks_comment(p, self_repo):
+    """Markdown for the defects, for drafts whose AI review predates the checks."""
+    c = p.get("checks") or {}
+    if not c.get("defects"):
+        return None
+    url = re.sub(r"\.git$", "", ((p.get("entry") or {}).get("scm_url") or "")).rstrip("/")
+    doc = f"https://github.com/{self_repo}/blob/main/review/CHECKS.md" if self_repo else ""
+    lines = ["Automatic checks found these problems, which need fixing before the extension can be merged"
+             + (f" ([what the checks mean]({doc}))" if doc else "") + ":", ""]
+    for h in c["defects"][:20]:
+        where = f"{h['file']}:{h['line']}" if h.get("line") else h.get("file") or ""
+        link = f"{url}/blob/{c['commit']}/{urllib.parse.quote(h['file'])}" + (f"#L{h['line']}" if h.get("line") else "") \
+            if url.startswith("https://github.com/") and h.get("file") else None
+        loc = f"[`{where}`]({link})" if link else (f"`{where}`" if where else "")
+        lines.append(f"- {loc + ': ' if loc else ''}{h['title']}" + (f" ({h['detail']})" if h.get("detail") else "") + ".")
+    return "\n".join(lines)
+
+
 def next_step(p):
     """The suggested next step from the AI review, CI and reviews on the PR. The page adds the conversation."""
     ai = p.get("ai")
+    checks = p.get("checks") or {}
+    cleared = ((p.get("review") or {}).get("verdict")) == "ok"  # a maintainer's "verdict: ok" clears a malice flag
     gates, before = [], []
     if p.get("pending_run"):  # a first-time contributor's CI waits for a maintainer; that is part of merging
         before.append({"text": "Approve the waiting CI run (first-time contributor)", "url": p["pending_run"]})
@@ -724,19 +764,32 @@ def next_step(p):
         gates.append("CI has not run on this PR (closing and reopening it starts CI)")
     if p.get("changes_by"):
         gates.append("changes requested by @" + ", @".join(p["changes_by"]))
+    defects = checks.get("defects") if checks.get("current") else []
+    if ai and ai.get("suspicious") and not cleared:
+        n = len(ai["suspicious"])
+        return {"kind": "suspicious", "label": f"A model flagged {n} thing{'s' if n != 1 else ''} as possibly deliberate; only a "
+                "maintainer can clear this (label the review issue verdict: ok)", "gates": gates, "before": before,
+                "stale": not ai["current"]}
+    if defects:
+        return {"kind": "changes", "label": f"The automatic checks found {len(defects)} defect{'s' if len(defects) != 1 else ''} "
+                "the submitter needs to fix", "gates": gates, "before": before, "stale": bool(ai) and not ai["current"]}
     if not ai:
         return {"kind": "review-pending", "label": "AI review not done yet", "gates": gates, "before": before, "stale": False}
+    action = ai["action"]
+    if action == "check possible malice":  # cleared by a maintainer: judge the rest of the review
+        action = ("changes needed" if ai["blockers"] else "decide disputes first" if ai["disputes"] else
+                  "raise major issues" if ai["majors"] else "merge with suggestions" if ai["minors"] else "merge")
     harmless = all(ai["settled"].get(c) in ("ok", "minor") for c in ("safety", "environment"))
-    clean = ai["action"] in CLEAN_ACTIONS and harmless
+    clean = action in CLEAN_ACTIONS and harmless
     if clean and not ai["current"]:
         kind, label = "review-pending", "No objections to the previous commit; the AI re-review of the newest source is queued"
     elif clean and gates:
         kind, label = "check", "No objections from the AI review, but " + "; ".join(gates)
     elif clean:
         kind, label = "merge", "Ready to merge" + (", with suggestions for a later update" if ai["minors"] else "")
-    elif ai["action"] == "changes needed":
+    elif action == "changes needed":
         kind, label = "changes", f"{len(ai['blockers'])} blocking problem{'s' if len(ai['blockers']) != 1 else ''} to fix first"
-    elif ai["action"] == "decide disputes first":
+    elif action == "decide disputes first":
         kind, label = "decide", f"The AI models disagree on {len(ai['disputes'])} point{'s' if len(ai['disputes']) != 1 else ''}; decide them"
     else:
         n = len(ai["majors"])
@@ -787,6 +840,10 @@ def digest_prompt(p, b):
         for label, key in (("Blocking", "blockers"), ("Major", "majors"), ("Minor", "minors")):
             lines += [f"- {label}: {f['title']} ({f.get('where') or 'no file'})" for f in ai[key][:6]]
         lines += [f"- Undecided (the AI models disagree): {d['title']}" for d in ai["disputes"][:4]]
+    c = p.get("checks") or {}
+    if c.get("defects") and c.get("current"):
+        lines += ["", "## Automatic checks of the current source (no AI; the submitter must fix these)"]
+        lines += [f"- {h['title']} ({h.get('file') or 'repository'}{':' + str(h['line']) if h.get('line') else ''})" for h in c["defects"][:10]]
     return "\n".join(lines + ["", DIGEST_ASK])
 
 
@@ -1034,7 +1091,10 @@ def main():
     for p in out_prs:
         if p["name"] in reviews:
             p["review"] = reviews[p["name"]]
-        p["ai"] = ai_assessment(os.path.dirname(args.reviews), p["name"], index.get(p["name"], []), (p.get("src") or {}).get("head_sha")) if index else None
+        head = (p.get("src") or {}).get("head_sha")
+        p["ai"] = ai_assessment(os.path.dirname(args.reviews), p["name"], index.get(p["name"], []), head) if index else None
+        p["checks"] = load_checks(os.path.dirname(args.reviews), p["name"], head, p["ai"]) if args.reviews else None
+        p["checks_comment"] = checks_comment(p, args.self_repo)
         p["next"] = next_step(p)
     add_digests(out_prs, bodies, prev_prs)
 

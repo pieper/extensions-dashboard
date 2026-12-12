@@ -79,7 +79,74 @@
     return "incomplete";
   }
 
+  // A small Markdown renderer for previewing drafts the way GitHub shows them: headings, paragraphs, block quotes,
+  // lists, fenced code, inline code, bold, italics and http(s) links. It builds DOM nodes from text only (no HTML).
+  function inline(text) {
+    var out = [], re = /(`[^`]+`)|(\*\*[^*]+\*\*|__[^_]+__)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))/g, last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      if (m[1]) out.push(h("code", { text: m[1].slice(1, -1) }));
+      else if (m[2]) out.push(h("strong", null, inline(m[2].slice(2, -2))));
+      else if (m[3]) out.push(h("em", null, inline(m[3].slice(1, -1))));
+      else out.push(a(m[6], inline(m[5])));
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+  function markdown(src) {
+    var lines = String(src || "").replace(/\r\n?/g, "\n").split("\n"), out = [], i = 0;
+    function para(buf) { if (buf.length) out.push(h("p", null, inline(buf.join(" ")))); }
+    while (i < lines.length) {
+      var line = lines[i], m;
+      if ((m = line.match(/^\s*(```+|~~~+)/))) {
+        var fence = m[1], code = [];
+        for (i++; i < lines.length && lines[i].trim().indexOf(fence) !== 0; i++) code.push(lines[i]);
+        out.push(h("pre", null, h("code", { text: code.join("\n") })));
+        i++;
+      } else if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
+        out.push(h("h" + Math.min(6, m[1].length + 2), { class: "mdh" }, inline(m[2])));
+        i++;
+      } else if (/^\s*>/.test(line)) {
+        var q = [];
+        for (; i < lines.length && /^\s*>/.test(lines[i]); i++) q.push(lines[i].replace(/^\s*>\s?/, ""));
+        out.push(h("blockquote", null, markdown(q.join("\n"))));
+      } else if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+        var ordered = /^\s*\d+[.)]/.test(line), items = [];
+        for (; i < lines.length && (/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length)); i++) {
+          var lm = lines[i].match(/^\s*(?:[-*+]|\d+[.)])\s+(.*)$/);
+          if (lm) items.push(lm[1].replace(/^\[[ xX]\]\s+/, function (c) { return /x/i.test(c) ? "☑ " : "☐ "; }));
+          else items[items.length - 1] += " " + lines[i].trim();
+        }
+        out.push(h(ordered ? "ol" : "ul", null, items.map(function (t) { return h("li", null, inline(t)); })));
+      } else if (!line.trim()) {
+        i++;
+      } else {
+        var buf = [];
+        for (; i < lines.length && lines[i].trim() && !/^\s*(```|~~~|#{1,6}\s|>|[-*+]\s|\d+[.)]\s)/.test(lines[i]); i++) buf.push(lines[i].trim());
+        para(buf);
+        if (!buf.length) i++;
+      }
+    }
+    return out;
+  }
+
+  // An editable draft with Write and Preview tabs, as on GitHub.
+  function draftEditor(text, rows) {
+    var box = h("textarea", { class: "draft", rows: String(rows || 10), spellcheck: "true", "aria-label": "Draft comment" });
+    box.value = text || "";
+    var preview = h("div", { class: "mdpreview", hidden: true });
+    var write = h("button", { class: "tab on", type: "button", text: "Write" });
+    var show = h("button", { class: "tab", type: "button", text: "Preview" });
+    write.addEventListener("click", function () { box.hidden = false; preview.hidden = true; write.classList.add("on"); show.classList.remove("on"); });
+    show.addEventListener("click", function () {
+      fill(preview, markdown(box.value));
+      box.hidden = true; preview.hidden = false; show.classList.add("on"); write.classList.remove("on");
+    });
+    return { box: box, el: h("div", { class: "editor" }, h("div", { class: "tabs", role: "tablist" }, write, show), box, preview) };
+  }
+
   window.TriageUtil = { h: h, fill: fill, a: a, local: local, safeUrl: safeUrl, daysSince: daysSince, fmtDays: fmtDays, fmtDate: fmtDate,
     getJSON: getJSON, getText: getText, sourceUrl: sourceUrl, OVERALL_CLASS: OVERALL_CLASS, RATING_CLASS: RATING_CLASS, VERDICT: VERDICT,
-    overallText: overallText, worstOverall: worstOverall };
+    overallText: overallText, worstOverall: worstOverall, markdown: markdown, draftEditor: draftEditor };
 })();

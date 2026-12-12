@@ -154,6 +154,7 @@ class Workspace:
                     continue
                 self.files.append(os.path.relpath(full, self.root).replace(os.sep, "/"))
         self._cache = {}
+        self.seen = set()  # files some reviewer read (packed into its prompt or opened with read_file)
 
     def resolve(self, path):
         path = (path or ".").strip().lstrip("/")
@@ -216,6 +217,7 @@ class Workspace:
         t = self.text(rel)
         if t is None:
             return f"{rel} is binary or larger than 2 MB; it cannot be read as text."
+        self.seen.add(rel)
         lines = t.splitlines()
         s = max(1, int(start_line or 1))
         e = min(len(lines), int(end_line) if end_line else s + self.MAX_READ_LINES - 1, s + self.MAX_READ_LINES - 1)
@@ -287,7 +289,10 @@ REVIEW_SCHEMA = {
             "evidence": {"type": "string", "description": "Exact text copied from the file (one to five lines), or empty."},
             "explanation": {"type": "string", "description": "Why it matters: the concrete path to harm or failure."},
             "suggestion": {"type": "string"},
-            "confidence": {"type": "string", "enum": ["high", "medium", "low"]}},
+            "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+            "suspicious": {"type": "boolean", "description": "true only if this looks deliberately concealed, deceptive or "
+                                                             "malicious rather than careless. Nobody can outvote this flag; "
+                                                             "a maintainer will look."}},
             "required": ["category", "severity", "title", "explanation", "confidence"]}},
         "not_checked": {"type": "array", "items": {"type": "string"},
                         "description": "What you could not inspect or verify."},
@@ -351,7 +356,8 @@ def normalize_review(r):
             "line_start": num(f.get("line_start")), "line_end": num(f.get("line_end")),
             "evidence": _s(f.get("evidence"), 1200), "explanation": _s(f.get("explanation"), 1500),
             "suggestion": _s(f.get("suggestion"), 800),
-            "confidence": f.get("confidence") if f.get("confidence") in ("high", "medium", "low") else "medium"})
+            "confidence": f.get("confidence") if f.get("confidence") in ("high", "medium", "low") else "medium",
+            "suspicious": f.get("suspicious") is True or str(f.get("suspicious")).lower() == "true"})
     return out
 
 

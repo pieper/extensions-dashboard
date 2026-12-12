@@ -45,7 +45,8 @@ def clean_meta(m, ext, d):
                           "cost": float(r.get("cost") or 0), "turns": int(r.get("turns") or 0),
                           "tool_calls": int(r.get("tool_calls") or 0), "prompt_tokens": int(r.get("prompt_tokens") or 0),
                           "completion_tokens": int(r.get("completion_tokens") or 0),
-                          "cross_exam_cost": float(r.get("cross_exam_cost") or 0), "malformed": bool(r.get("malformed"))})
+                          "cross_exam_cost": float(r.get("cross_exam_cost") or 0), "malformed": bool(r.get("malformed")),
+                          "role": "code-only" if r.get("role") == "code-only" else None})
     commit = s(m.get("commit"), 40)
     if not re.fullmatch(r"[0-9a-f]{40}", commit) or not d.startswith(commit[:12]):
         raise ValueError("commit does not match the folder name")
@@ -70,6 +71,7 @@ def clean_comparison(c, ids):
     if not isinstance(c, dict):
         return None
     ratings = set(RATINGS)
+    ids = set(ids) | {"checks"}  # automatic checks appear as their own "reviewer"
 
     def finding(f):
         v = f.get("verification") if isinstance(f.get("verification"), dict) else {}
@@ -79,6 +81,7 @@ def clean_comparison(c, ids):
                 "line_end": _int(f.get("line_end")), "evidence": s(f.get("evidence"), 1200),
                 "explanation": s(f.get("explanation"), 1500), "suggestion": s(f.get("suggestion"), 800),
                 "confidence": f.get("confidence") if f.get("confidence") in ("high", "medium", "low") else "medium",
+                "suspicious": f.get("suspicious") is True,
                 "verification": {"status": s(v.get("status"), 40), "file": s(v.get("file"), 300) or None, "line": _int(v.get("line"))}}
 
     def item(it):
@@ -88,7 +91,10 @@ def clean_comparison(c, ids):
                "raised_by": [x for x in (it.get("raised_by") or []) if x in ids],
                "severities": [x for x in (it.get("severities") or []) if x in SEVERITIES],
                "file": s(it.get("file"), 300) or None, "line": _int(it.get("line")),
-               "findings": [finding(f) for f in (it.get("findings") or [])[:8] if isinstance(f, dict)]}
+               "findings": [finding(f) for f in (it.get("findings") or [])[:8] if isinstance(f, dict)],
+               "suspicious": it.get("suspicious") is True}
+        if it.get("kind") == "automatic check":
+            out.update(check=s(it.get("check"), 40), level=it.get("level") if it.get("level") in ("defect", "check", "note") else "check")
         if it.get("id"):
             out["id"] = s(it["id"], 10)
         if isinstance(it.get("rating_dispute"), dict):
@@ -108,7 +114,7 @@ def clean_comparison(c, ids):
 
     items = [item(it) for it in (c.get("items") or [])[:200] if isinstance(it, dict)]
     disputes = [item(it) for it in (c.get("dispute_items") or [])[:60] if isinstance(it, dict)]
-    return {"reviewers": [r for r in (c.get("reviewers") or []) if r in ids], "items": items, "dispute_items": disputes,
+    return {"reviewers": [r for r in (c.get("reviewers") or []) if r in ids and r != "checks"], "items": items, "dispute_items": disputes,
             "disputes": [d["id"] for d in disputes if d.get("id")],
             "matrix": {cr: {k: v for k, v in (row or {}).items() if k in ids and v in ratings}
                        for cr, row in (c.get("matrix") or {}).items() if cr in CRITERIA},
@@ -206,6 +212,35 @@ def rebuild(pages_url):
     write_json(os.path.join(REVIEWS, "index.json"), dict(sorted(index.items())))
 
 
+def clean_hit(h):
+    from tripwires import CHECKS  # noqa: PLC0415
+    if not isinstance(h, dict) or h.get("id") not in CHECKS:
+        return None
+    level, category, title, _, _ = CHECKS[h["id"]]
+    return {"id": h["id"], "level": level, "category": category, "title": title, "file": s(h.get("file"), 300),
+            "line": _int(h.get("line")), "evidence": s(h.get("evidence"), 300), "detail": s(h.get("detail"), 300),
+            "more": _int(h.get("more"))}
+
+
+def file_checks(indir):
+    """Validate the automatic-check results of run_checks.py and store them under reviews/checks/."""
+    done = []
+    for fn in sorted(os.listdir(indir)) if os.path.isdir(indir) else []:
+        ext = fn[:-5] if fn.endswith(".json") else ""
+        r = load_json(os.path.join(indir, fn))
+        if not EXT_RE.match(ext) or not isinstance(r, dict) or r.get("extension") != ext \
+                or not re.fullmatch(r"[0-9a-f]{40}", str(r.get("commit", ""))):
+            print(f"skipping unexpected checks file {fn!r}", file=sys.stderr)
+            continue
+        hits = [x for x in (clean_hit(h) for h in (r.get("hits") or [])[:300]) if x]
+        write_json(os.path.join(REVIEWS, "checks", f"{ext}.json"), {
+            "extension": ext, "scm_url": s(r.get("scm_url"), 300), "commit": r["commit"], "pr": _int(r.get("pr")),
+            "source": "pr" if r.get("source") == "pr" else "catalog", "checked": s(r.get("checked"), 25),
+            "version": _int(r.get("version")), "hits": hits})
+        done.append(f"{ext} ({sum(h['level'] == 'defect' for h in hits)} defects)")
+    return done
+
+
 def answer_request(number, extension, published, pages_url, run_url):
     """Report a requested review on the issue that asked for it, then close that issue."""
     done = [(m, e) for ext, m, e in published if ext.lower() == extension.lower()]
@@ -245,12 +280,14 @@ def main():
     ap.add_argument("--request-issue", type=int, help="Issue that asked for this run: report the result there and close it")
     ap.add_argument("--request-extension", default="", help="The extension that issue asked about")
     ap.add_argument("--run-url", default="")
+    ap.add_argument("--checks-in", help="Output folder of run_checks.py")
     args = ap.parse_args()
     if args.rebuild:
         rebuild(args.pages_url)
         return
     if os.path.isdir(args.indir):
         record_failures(args.indir)
+    checked = file_checks(args.checks_in) if args.checks_in else []
     index_path = os.path.join(REVIEWS, "index.json")
     index = load_json(index_path, {}) or {}
     if args.issues:
@@ -307,10 +344,11 @@ def main():
     write_json(index_path, dict(sorted(index.items())))
     if args.issues and args.request_issue:
         answer_request(args.request_issue, args.request_extension, published, args.pages_url, args.run_url)
-    print("published: " + (", ".join(added) or "nothing"), file=sys.stderr)
+    print("published: " + (", ".join(added) or "nothing") + (f"; checks: {', '.join(checked)}" if checked else ""), file=sys.stderr)
     if os.environ.get("GITHUB_OUTPUT"):
+        summary = "; ".join(added + ([f"automatic checks of {len(checked)} extensions"] if checked else []))
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-            f.write(f"summary={'; '.join(added)[:900]}\n")
+            f.write(f"summary={summary[:900]}\n")
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@
       h("span", { class: "prnum", text: it.id || "" }),
       h("span", { class: "s-name" }, it.title, h("span", { class: "by", text: it.category + " · raised by " + it.raised_by.map(function (r) { return labels[r] || r; }).join(", ") })),
       h("span", { class: "pill " + sevClass(it.severity), text: it.kind === "rating dispute" ? "ratings differ" : it.severities.join(" / ") || it.severity }),
+      it.suspicious ? h("span", { class: "pill bad", text: "possibly deliberate" }) : null,
       it.outcome ? h("span", { class: "pill " + (/^real, (blocking|major)/.test(it.outcome) ? "bad" : /^real/.test(it.outcome) ? "warn" : /^(not a problem|settled)/.test(it.outcome) ? "ok" : "new"), text: it.outcome }) :
         it.unverified ? h("span", { class: "pill bad", text: "quote not found" }) : h("span"),
       h("span")));
@@ -60,7 +61,8 @@
     return det;
   }
 
-  var ACTION_CLASS = { "merge": "ok", "merge with suggestions": "ok", "raise major issues": "warn", "decide disputes first": "new", "changes needed": "bad" };
+  var ACTION_CLASS = { "merge": "ok", "merge with suggestions": "ok", "raise major issues": "warn", "decide disputes first": "new",
+    "changes needed": "bad", "check possible malice": "bad" };
 
   // The draft comment: editable, copied with one click, then pasted on the PR (or an issue on the extension's repository).
   // Larger models re-check this review; started by opening an issue (see the dashboard's request workflow).
@@ -79,8 +81,7 @@
   function renderDraft(text, action, summary) {
     var sec = document.getElementById("draft-section");
     if (!text) { U.fill(sec); return; }
-    var box = h("textarea", { class: "draft", id: "draft-text", rows: String(Math.min(24, text.split("\n").length + 2)), spellcheck: "true" });
-    box.value = text;
+    var editor = U.draftEditor(text, Math.min(24, text.split("\n").length + 2)), box = editor.box;
     var status = h("span", { class: "by", role: "status" });
     var copy = h("button", { class: "fbtn on", type: "button", text: "Copy comment", onclick: function () {
       var done = function () { status.textContent = "Copied. Paste it on GitHub."; };
@@ -95,7 +96,7 @@
     U.fill(sec,
       h("h2", null, "Draft comment ", action ? h("span", { class: "pill " + (ACTION_CLASS[action] || "muted"), text: "suggested: " + action }) : null),
       h("p", { class: "by", text: "Built from the findings most models judged real; unsettled disagreements are left out for you to decide. Edit here, copy, and paste it on GitHub. Nothing is posted automatically." }),
-      box,
+      editor.el,
       h("div", { class: "fbtns" }, copy, target, summary && summary.issue ? a(summary.issue.url, "Review issue (set the verdict label)", "fbtn") : null,
         deepLink(), status));
   }
@@ -137,7 +138,24 @@
       garbled.length ? h("p", { class: "by", text: "Could not read the submission of " + garbled.map(function (r) { return r.label || r.id; }).join(", ") +
         " (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used." }) : null);
 
-    var items = comparison ? comparison.items : [];
+    var all = comparison ? comparison.items : [];
+    var auto = all.filter(function (it) { return it.kind === "automatic check"; });
+    var blind = all.filter(function (it) { return it.kind === "code-only"; });
+    var items = all.filter(function (it) { return it.kind !== "automatic check" && it.kind !== "code-only"; });
+    var LEVEL = { defect: ["defect: fix before merge", "bad"], check: ["look at", "warn"], note: ["note", "muted"] };
+    U.fill(document.getElementById("checks-section"),
+      auto.length || blind.length ? [h("h2", null, "Automatic checks ", h("span", { class: "count", text: String(auto.length) })),
+        h("p", { class: "by" }, "Found mechanically, without AI; no vote between the models removes them. ",
+          a("https://github.com/" + ((data || {}).self_repo || "pieper/extensions-dashboard") + "/blob/main/review/CHECKS.md", "What each check means")),
+        h("ul", { class: "hintlist" }, auto.map(function (it) {
+          var f = it.findings[0] || {}, lv = LEVEL[it.level] || LEVEL.check;
+          return h("li", { class: lv[1] }, h("span", { class: "pill " + lv[1], text: lv[0] }), " ", it.title, " ",
+            it.file ? a(U.sourceUrl(meta.scm_url, meta.commit, it.file, it.line), it.file + (it.line ? ":" + it.line : ""), "code") : null,
+            f.evidence ? h("div", { class: "by", text: f.evidence }) : null);
+        })),
+        blind.length ? [h("h2", { text: "Found only when comments and documentation were hidden" }),
+          h("p", { class: "by", text: "A reviewer that saw the code without comments, docstrings or documentation raised these; the others did not. Prose that contradicts the code is a warning sign." }),
+          h("div", { class: "list" }, blind.map(function (it) { return item(it, true); }))] : null] : null);
     var disputes = comparison ? comparison.dispute_items : [];
     U.fill(document.getElementById("disputes-section"), 
       h("h2", null, "Where the models disagree ", h("span", { class: "count", text: String(disputes.length) })),
