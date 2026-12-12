@@ -1,0 +1,245 @@
+{
+ "purpose": "ChangeTracker is a Slicer wizard module for quantifying subtle changes (e.g. tumour growth/shrinkage) between a baseline and a follow-up scan: the user selects two volumes, defines an ROI, thresholds a segmentation, optionally registers the scans with BRAINSFit, and runs a change-detection CLI metric that produces a colour-coded change map and a growth/shrinkage report. It targets researchers doing longitudinal volumetric comparison, and is listed at tier 1 (experimental).",
+ "summary": "Blocking: the repository has no license file and all CLI descriptors have empty <license> fields, so there is no permission to redistribute the extension. Beyond that, the code has serious correctness problems: ChangeTracker.py:43-44 calls a nonexistent scene API with an unimported class (module widget likely fails to open), Helper.py uses qt without importing it, the shipped IntensityDifference metric iterates the growth mask as the shrink mask (wrong shrinkage numbers), and ChangeTrackerStep.py:52 calls super().validate with the wrong arity. Safety is otherwise unremarkable: no telemetry, no pip installs, no torch; the only network access is a user-initiated plain-HTTP sample-data download, and the unquoted system() calls live in a subdirectory that is not built.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No concealed behaviour, telemetry, credential access or obfuscation found; no data leaves the machine except a user-initiated plain-HTTP download of two sample NRRDs (ChangeTrackerSelectScansStep.py:55-60) without integrity check. Unquoted system() command construction exists in Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx:38-46 but that subdirectory is commented out in Metrics/CMakeLists.txt, so it is not shipped."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no PyTorch, no package pinning or sys.path changes at import time: ChangeTracker.py and the wizard modules only import from __main__ and each other. The only sys.path/exec code is in Misc/.slicerrc.py, which no CMakeLists installs (root CMakeLists.txt adds only Metrics, ChangeTracker, Testing)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "ChangeTracker/CMakeLists.txt installs all nine wizard Python files (including ChangeTrackerRegistrationStep.py imported by __init__.py), and the catalog entry (build_subdirectory '.', empty build_dependencies, no EXTENSION_DEPENDS, category Wizards) is consistent with the source. Concerns: cmake_minimum_required(VERSION 2.8.9) in CMakeLists.txt:1 is rejected by CMake 4.x, and the Demons/SurfaceTracking metrics are commented out in Metrics/CMakeLists.txt so only IntensityDifferenceMetric is built."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The repository has no LICENSE/COPYING file (full file list contains none) and the README (lines 1-2) states only that the code is a work in progress; all four CLI XML descriptors have empty <license></license> elements. No terms permit redistribution of the extension."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several defects prevent or corrupt normal use: ChangeTracker.py:43-44 calls a nonexistent scene API with an unimported class, Helper.py:45 uses qt without importing it so error popups raise NameError, IntensityDifferenceMetric.cxx:257 iterates the growth mask as the shrink mask (wrong reported shrinkage), ChangeTrackerStep.py:52 calls super().validate with two arguments, and ChangeTrackerSegmentROIStep.py:175 uses vrColorMap that is only bound when thresholds are enabled. Long registration work also runs synchronously on the GUI thread (ChangeTrackerAnalyzeROIStep.py:258)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The workflow (select scans, ROI, threshold segmentation, metric, report) is a coherent and useful concept and a self-test exists (Testing/Python/ChangeTrackerSelfTest.py, downloading checksum-named data from SlicerTestingData). Documentation is a two-line README plus a wiki link, there is no tutorial or clinical-use disclaimer, and the module is tier 1 / 'Work in progress'."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license terms anywhere in the repository",
+   "file": "README",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "This is work in progress to migrate ChangeTracker module from Slicer3 to\nSlicer4, with the help of Python and Slicer community :)",
+   "explanation": "The repository contains no LICENSE/COPYING file (the complete file list is CMakeLists.txt, README, ChangeTracker/, Metrics/, Misc/, Testing/ — no license text anywhere), and the README states only that the code is a work in progress. The CLI XML descriptors also leave the license field empty (`<license></license>` in Metrics/IntensityDifference/IntensityDifferenceMetric.xml:14, Metrics/DemonsSegmentation/DemonsSegmentationMetric.xml:14, Metrics/DemonsJacobian/ChangeTrackerDemonsRegistrationJacobianMetric.xml:14, Metrics/SurfaceTracking/ChangeTrackerSurfaceTrackingMetric.xml:14). Without terms granting redistribution, the index cannot lawfully package and distribute this extension to users. Only Metrics/SurfaceTracking/ChangeTrackerSurfaceTrackingMetric.cxx:9-10 carries a copyright notice (ITK/Insight Software Consortium), which covers that one file, not the extension.",
+   "suggestion": "Add a LICENSE file at the repository root granting redistribution (any OSI-approved or otherwise permissive license is acceptable), and fill in the <license> element of the CLI XML descriptors.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Module widget construction calls a nonexistent scene API and an undefined name",
+   "file": "ChangeTracker/ChangeTracker.py",
+   "line_start": 43,
+   "line_end": 44,
+   "evidence": "  if slicer.mrmlScene.GetTagByClassName( \"vtkMRMLScriptedModuleNode\" ) != 'ScriptedModule':\n    slicer.mrmlScene.RegisterNodeClass(vtkMRMLScriptedModuleNode())",
+   "explanation": "These two lines run unconditionally in ChangeTrackerWidget.__init__ (they are outside the `if not parent:` block), i.e. every time the module panel is opened. `vtkMRMLScene` has no `GetTagByClassName` method in current Slicer, and `vtkMRMLScriptedModuleNode` is not imported at the top of the file (`from __main__ import vtk, qt, ctk, slicer`), so this raises AttributeError/NameError and the module widget fails to build. The module therefore cannot be used as shipped.",
+   "suggestion": "Delete these lines (node class registration is not needed for scripted module nodes) or guard them with hasattr and import vtkMRMLScriptedModuleNode explicitly.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Helper.ErrorPopup uses qt without importing it, so error reporting raises NameError",
+   "file": "ChangeTracker/ChangeTrackerWizard/Helper.py",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "  from __main__ import vtk, slicer",
+   "explanation": "Helper.py imports only `vtk` and `slicer` from __main__, but Helper.ErrorPopup (line 45-46) uses `qt.QMessageBox()` and Helper.findChildren (line 121) calls `mainWindow()`. When registration fails, ChangeTrackerAnalyzeROIStep.py:275 calls Helper.ErrorPopup('Registration step failed...'), which raises NameError instead of telling the user what went wrong; the failure is then only visible as a Python traceback. The same applies to findChildren, used by ChangeTrackerAnalyzeROIStep.py:92.",
+   "suggestion": "Import qt (and slicer.util.mainWindow) in Helper.py, e.g. `from __main__ import vtk, qt, slicer`, and use slicer.util.mainWindow() in findChildren.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Shrink-mask iterator is bound to the growth mask, corrupting change quantification",
+   "file": "Metrics/IntensityDifference/IntensityDifferenceMetric.cxx",
+   "line_start": 256,
+   "line_end": 257,
+   "evidence": "  IterType itGrowthMask(growthMask, growthMask->GetBufferedRegion());\n  IterType itShrinkMask(growthMask, growthMask->GetBufferedRegion());",
+   "explanation": "The iterator intended to walk the shrink mask is constructed over `growthMask`, so in the main loop (lines 265-284) `itShrinkMask.Get()` returns growth-mask values. Shrinkage voxels are therefore labelled using the growth region, producing wrong growth/shrinkage volumes and percentages in the report that clinicians would read. This is the only metric actually built (Metrics/CMakeLists.txt:1).",
+   "suggestion": "Construct itShrinkMask over shrinkMask: `IterType itShrinkMask(shrinkMask, shrinkMask->GetBufferedRegion());`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "validationSucceeded calls super().validate with the wrong number of arguments",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerStep.py",
+   "line_start": 49,
+   "line_end": 52,
+   "evidence": "  def validationSucceeded( self, desiredBranchId ):\n    '''\n    '''\n    super( ChangeTrackerStep, self ).validate( True, desiredBranchId )",
+   "explanation": "ctkWorkflowWidgetStep.validate takes a single argument (desiredBranchId); passing two arguments (True, desiredBranchId) raises TypeError. Every step's validate() calls validationSucceeded, so workflow navigation (goForward) would fail with a Python exception instead of advancing. I could not run Slicer to confirm the exact PythonQt binding signature, hence medium confidence.",
+   "suggestion": "Call `super(ChangeTrackerStep, self).validate(desiredBranchId)` after setting the branch result, following the ctkWorkflowWidgetStep API.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "vrColorMap may be unbound when thresholds are not used",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerSegmentROIStep.py",
+   "line_start": 163,
+   "line_end": 175,
+   "evidence": "    if self.__useThresholds:\n\n      self.__vrDisplayNode = Helper.InitVRDisplayNode(roiVolume.GetID())\n\n      self.__vrOpacityMap = self.__vrDisplayNode.GetVolumePropertyNode().GetVolumeProperty().GetScalarOpacity()\n      vrColorMap = self.__vrDisplayNode.GetVolumePropertyNode().GetVolumeProperty().GetRGBTransferFunction()",
+   "explanation": "`vrColorMap` is only assigned inside `if self.__useThresholds:` (line 168) but is used unconditionally at line 175 (`vrColorMap.RemoveAllPoints()`). When the user unchecks 'Use thresholds for segmentation' (the advanced path, which sets __useThresholds = False at line 224), entering the Segment ROI step raises UnboundLocalError and the step's UI/visualization breaks.",
+   "suggestion": "Initialize vrColorMap (and __vrDisplayNode/__vrOpacityMap) unconditionally before the `if self.__useThresholds:` block, and guard the later uses with None checks.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "DefineROI validate reports failure and success in the same call",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerDefineROIStep.py",
+   "line_start": 165,
+   "line_end": 169,
+   "evidence": "  if roi == None:\n    self.__parent.validationFailed(desiredBranchId, 'Error', 'Please define ROI!')\n\n  self.__parent.validationSucceeded(desiredBranchId)",
+   "explanation": "validationSucceeded is called unconditionally right after validationFailed, so the workflow advances even when no ROI exists. The subsequent onExit then executes `self.__roiSelector.currentNode().GetID()` (line 219) on a None node, raising AttributeError, and doStepProcessing crops with an empty ROI ID.",
+   "suggestion": "Return after validationFailed, e.g. `if roi is None: self.__parent.validationFailed(...); return`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Load test data assigns the baseline volume to both selectors",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerSelectScansStep.py",
+   "line_start": 67,
+   "line_end": 70,
+   "evidence": "    if vol1 != None and vol2 != None:\n      self.__baselineVolumeSelector.setCurrentNode(vol1)\n      self.__followupVolumeSelector.setCurrentNode(vol1)\n      Helper.SetBgFgVolumes(vol1.GetID(), vol2.GetID())",
+   "explanation": "The 'Load test data' button sets both selectors to the baseline volume (vol1) instead of baseline=vol1, followup=vol2. The next validate() then rejects the selection with 'Please select distinctive baseline and followup volumes!', so the built-in sample-data path cannot be completed by a user.",
+   "suggestion": "Set the follow-up selector to vol2: `self.__followupVolumeSelector.setCurrentNode(vol2)`.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Sample data downloaded over plain HTTP without integrity check",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerSelectScansStep.py",
+   "line_start": 55,
+   "line_end": 60,
+   "evidence": "    vols = (('Timepoint1','http://www.slicer.org/slicerWiki/images/5/59/RegLib_C01_1.nrrd'),\n            ('Timepoint2','http://www.slicer.org/slicerWiki/images/e/e3/RegLib_C01_2.nrrd'))\n    for item, url in vols:\n      import os, urllib\n      filePath = os.path.join(slicer.app.temporaryPath, item+'.nrrd')\n      if not urllib.urlretrieve(url, filePath):",
+   "explanation": "The 'Load test data' button downloads two NRRD volumes over plain HTTP (no TLS, no checksum verification) and loads them into the scene. A network attacker or a compromised wiki could substitute arbitrary image content that the user then analyses as if it were the sample data. The download is user-initiated (a button), so this is not covert exfiltration, but integrity is unverified. Additionally `urllib.urlretrieve` does not exist in Python 3 (Slicer 5 uses Python 3), so the button raises AttributeError, and the `if not ...` test is meaningless because urlretrieve returns a tuple.",
+   "suggestion": "Use https URLs with a known SHA256 check (as Testing/Python/ChangeTrackerSelfTest.py already does via SlicerTestingData), and use `slicer.util.downloadFile` / `urllib.request.urlretrieve` for Python 3 compatibility.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Unquoted shell command built from CLI parameters in unbuilt Demons metric",
+   "file": "Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx",
+   "line_start": 38,
+   "line_end": 46,
+   "evidence": "  cmdLine << PLUGINS_PATH << \"BRAINSDemonWarp \" <<\n    \"--registrationFilterType Demons -n 3 -i 20,20,20 \" << // 3 levels, with 20 iterations each\n    \" --minimumFixedPyramid 2,2,2 --minimumMovingPyramid 2,2,2 \" <<\n    \" --movingVolume \" << baselineVolume <<\n    \" --fixedVolume \" << followupVolume <<",
+   "explanation": "This CLI builds a shell command string from user-supplied file paths (baselineVolume, followupVolume, tmpDirectory, reportFileName) and passes it to system() without quoting, so a path containing shell metacharacters (e.g. `;`, backticks, `$()`) would execute arbitrary commands with the user's privileges. Mitigating factor: Metrics/CMakeLists.txt lines 2-4 comment out DemonsSegmentation and DemonsJacobian, so this code is not built or shipped today. It becomes a real vulnerability if those subdirectories are re-enabled. A second bug: line 64 calls system() again but line 65 tests the stale `ret` from the first call.",
+   "suggestion": "Do not shell out: use itk/BRAINSDemonWarp as a library, or at minimum quote/validate every path and check the return value of each system() call. Keep these subdirectories disabled until fixed.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Developer .slicerrc.py with hardcoded personal paths and exec() committed to the repo",
+   "file": "Misc/.slicerrc.py",
+   "line_start": 5,
+   "line_end": 8,
+   "evidence": "  import imp, sys\n  p = '/home/pieper/hacks/itrack'\n  if not sys.path.__contains__(p):\n    sys.path.insert(0,p)",
+   "explanation": "Misc/.slicerrc.py is a developer startup file committed to the repository. It hardcodes personal absolute paths (/home/pieper/...), manipulates sys.path, and uses imp.load_module plus exec()/execfile() on dynamically built strings (lines 32, 91, 120). It is not installed by any CMakeLists (root CMakeLists.txt only adds Metrics, ChangeTracker, Testing), so it does not run for users automatically; the risk is that a user copies it to their Slicer RC file, where it would execute code from those paths at every Slicer start. It is also Python 2 syntax (`print \"...\"`) and would fail on current Slicer.",
+   "suggestion": "Remove Misc/.slicerrc.py from the extension repository (it is personal developer tooling), or move it to a clearly non-installed developer folder with a warning and no hardcoded personal paths.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long registration/metric processing runs synchronously on the GUI thread without cancellation",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerAnalyzeROIStep.py",
+   "line_start": 258,
+   "line_end": 258,
+   "evidence": "      cliNode = slicer.cli.run(slicer.modules.brainsfit, cliNode, parameters, wait_for_completion = True)",
+   "explanation": "Registration (BRAINSFit, affine, potentially minutes) and the subsequent resampling and metric CLIs are run synchronously with wait_for_completion=True from the workflow's onExit, i.e. on the GUI thread. The progress dialog created at lines 213-219 has no cancel button and only repaints via processEvents, so Slicer appears frozen for the duration and the user cannot abort. Errors from the metric CLIs are explicitly not checked ('TODO: error checking for CLI!' at line 355), and line 364 then reads the report file, which raises IOError if the CLI failed to write it.",
+   "suggestion": "Run the CLIs asynchronously with an observer and a cancellable progress dialog (or slicer.cli.runSync with proper status handling), check each CLI's status, and only read the report file when it exists.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Report step reads a parameter that is never set",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerReportROIStep.py",
+   "line_start": 65,
+   "line_end": 66,
+   "evidence": "    metricsReports = pNode.GetParameter('resultReports').split(',')\n    metricsVolumesIDs = pNode.GetParameter('resultVolumes').split(',')",
+   "explanation": "The parameter 'resultReports' is never written anywhere in the extension (only 'resultVolumes' is set, ChangeTrackerAnalyzeROIStep.py:366), so GetParameter returns '' and the split yields [''] — the length check at line 72 always reports 'Missing metric processing results!' and the unused variable is dead code. Also, if 'resultVolumes' is empty, line 82 `currentVolume.GetDescription()` raises AttributeError on None.",
+   "suggestion": "Remove the unused 'resultReports' lookup and guard against missing/empty result volume IDs before dereferencing nodes.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "cmake_minimum_required(VERSION 2.8.9) is rejected by CMake 4.x",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "cmake_minimum_required(VERSION 2.8.9)",
+   "explanation": "The extension declares CMake compatibility with 2.8.9. CMake 4.x (used by current Slicer builds) removes compatibility with versions below 3.5 and errors out at configure time, which would make the extension unbuildable from the catalog entry. I could not run the build to confirm which CMake the index uses for this extension, hence medium confidence.",
+   "suggestion": "Raise the minimum to a supported version (e.g. `cmake_minimum_required(VERSION 3.16...3.28)`).",
+   "confidence": "medium"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Hardcoded developer build path in unbuilt Demons-Jacobian metric",
+   "file": "Metrics/DemonsJacobian/ChangeTrackerDemonsRegistrationJacobianMetric.cxx",
+   "line_start": 28,
+   "line_end": 28,
+   "evidence": "#define PLUGINS_PATH \"/Users/fedorov/Slicer/Slicer4-Superbuild/Slicer-build/lib/Slicer-4.0/cli-modules/\"",
+   "explanation": "The Demons-Jacobian metric hardcodes a developer's absolute macOS build path for locating BRAINSDemonWarp. The subdirectory is currently commented out in Metrics/CMakeLists.txt:3, so it is not built; if re-enabled it would fail on every machine except the author's. The sibling DemonsSegmentation metric uses an empty PLUGINS_PATH (line 23), which relies on PATH lookup.",
+   "suggestion": "Resolve the BRAINSDemonWarp executable via Slicer's CLI module path at runtime instead of a hardcoded absolute path.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "CLI longflags include leading dashes",
+   "file": "Metrics/IntensityDifference/IntensityDifferenceMetric.xml",
+   "line_start": 25,
+   "line_end": 26,
+   "evidence": "      <name>sensitivityThreshold</name>\n      <longflag>--sensitivityThreshold</longflag>",
+   "explanation": "Slicer CLI prepends '--' to the longflag when building the command line, so this declaration produces '----sensitivityThreshold' and the parameter is not parsed as intended when the metric is invoked from the GUI or from ChangeTrackerAnalyzeROIStep's parameters dict. The same pattern appears for changingBandSize (line 33).",
+   "suggestion": "Drop the leading dashes: `<longflag>sensitivityThreshold</longflag>` and `<longflag>changingBandSize</longflag>`.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Minimal documentation and no clinical-use disclaimer",
+   "file": "README",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "This is work in progress to migrate ChangeTracker module from Slicer3 to\nSlicer4, with the help of Python and Slicer community :)",
+   "explanation": "The only in-repository documentation is a two-line README; user guidance is a link to a wiki page in ChangeTracker.py:12 that is not maintained in this repository. There is no tutorial, no sample-data description beyond the two hardcoded URLs, and no clinical-use disclaimer for a tool that reports tumour growth/shrinkage volumes. A self-test exists (Testing/Python/ChangeTrackerSelfTest.py) and downloads checksum-named test data from SlicerTestingData, which is good practice.",
+   "suggestion": "Add a README with usage steps, the sample-data source, the meaning of the reported growth/shrinkage numbers, and a research-use-only disclaimer.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not run Slicer, so the runtime failures I report (GetTagByClassName, super().validate arity, urllib.urlretrieve) are inferred from the code and Slicer/Python APIs, not observed.",
+  "Could not verify the exact upstream commit b8e0429 or repository history/maintenance activity; I reviewed the file contents supplied for this review.",
+  "Did not read the truncated remainder of Metrics/SurfaceTracking/ChangeTrackerSurfaceTrackingMetric.cxx (after line 302) or Metrics/DemonsJacobian/itkWarpJacobianDeterminantFilter.txx; both belong to subdirectories that are commented out in Metrics/CMakeLists.txt and are not built.",
+  "Did not run the index validation scripts (check_description_files.py, pre-commit) or a build, so catalog schema validity and build success on any platform are unverified.",
+  "Did not inspect the SlicerTestingData archive contents referenced by the self-test, nor the wiki pages linked from the module help text."
+ ],
+ "questions_for_author": []
+}

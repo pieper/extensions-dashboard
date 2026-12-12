@@ -1,0 +1,136 @@
+{
+ "purpose": "AnglePlanesExtension provides the Angle Planes module for 3D Slicer to compute angles (Pitch/Roll/Yaw and their complements) between two planes defined either by existing Slicer slice views or by 3D surface landmarks on mesh models. It is intended for dental and craniofacial shape analysis workflows.",
+ "summary": "AnglePlanesExtension is a scripted loadable module for computing angles between slice planes or landmark-defined planes on 3D surface models. The extension meets the three admission requirements for the Slicer Extensions Index: it has a valid Apache-2.0 license (`LICENSE.txt`), a mechanically sound catalog entry and CMake build configuration, and no malicious or environment-polluting behavior. A minor safety note is the use of `pickle.load` to load saved plane matrices (`AnglePlanes.py:1583`), which should be replaced with JSON. On soundness, the code relies on removed Slicer 4 `vtkMRMLMarkupsFiducialNode` methods and has several runtime bugs in Slicer 5.\n\n🟢 Recommend merge",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected all files in the repository. There is no malicious behavior, telemetry, or unauthorized network communication; however, `readPlanes` uses `pickle.load` on user-selected plane files (`AnglePlanes/AnglePlanes.py:1583`), which is unsafe if a user opens an untrusted plane file."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Inspected `CMakeLists.txt`, `AnglePlanes/CMakeLists.txt`, and `AnglePlanes/AnglePlanes.py`. The extension only imports standard library modules and bundled Slicer packages (`vtk`, `qt`, `ctk`, `slicer`, `numpy`), does not install packages, and makes no global modifications to the Python environment at import time."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Inspected the catalog entry, `CMakeLists.txt`, and `AnglePlanes/CMakeLists.txt`. All required Python scripts (`AnglePlanes.py`) and UI/icon resources (`AnglePlanes.ui`, `PlaneControl.ui`, `AnglePlanes.png`) exist and are properly listed in `slicerMacroBuildScriptedModule`, and `build_dependencies` matches `CMakeLists.txt`."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Inspected `LICENSE.txt` and `README.md`. The repository is licensed under the Apache License, Version 2.0, which clearly permits distribution and modification."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected `AnglePlanes/AnglePlanes.py` and both `.ui` files. The code uses legacy Slicer 4 Markups APIs (`AddFiducial`, `GetNumberOfMarkups`, `GetNthMarkupID`, etc.) that were removed in Slicer 5, passes non-string values to `QLabel.setText`, crashes when unrelated markups nodes exist in the scene, and calls `time.sleep(0.08)` on the GUI thread during point modification events."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Inspected `README.md` and `AnglePlanes/AnglePlanes.py`. The module provides useful plane-to-plane angle measurements in anatomical projections, but its `helpText` states \"This is an alpha version of the module. It can't be used for the moment.\", documentation is minimal, and the test relies on decommissioned Midas URLs."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Use of `pickle.load` to load plane files allows arbitrary code execution if an untrusted file is opened",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1578,
+   "line_end": 1583,
+   "evidence": "    def readPlanes(self, filename=None):\n        if filename is None:\n            filename = qt.QFileDialog.getOpenFileName(self.interface.parent, \"Open file\")\n        if filename != \"\":\n            fileObj = open(filename, \"rb\")\n            tempDictionary = pickle.load(fileObj)",
+   "explanation": "`readPlanes` uses `pickle.load` to deserialize a user-selected file (and the UI label at `AnglePlanes.ui:493` calls this a \"txt file\"). If a user loads a plane file shared by an untrusted party, `pickle.load` can execute arbitrary Python code. Since `tempDictionary` only stores a dictionary mapping slice names to 4x4 float lists, JSON is sufficient and safe.",
+   "suggestion": "Use `json.dump` and `json.load` (with UTF-8 text mode `\"w\"` / `\"r\"`) instead of `pickle.dump` and `pickle.load` for saving and loading plane matrices.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "`onCloseScene` removes the original model node instead of the hardened copy",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 512,
+   "line_end": 517,
+   "evidence": "        models = slicer.mrmlScene.GetNodesByClass(\"vtkMRMLModelNode\")\n        end = models.GetNumberOfItems()\n        for i in range(0,end):\n            model = models.GetItemAsObject(i)\n            hardenModel = slicer.mrmlScene.GetNodesByName(model.GetName()).GetItemAsObject(0)\n            slicer.mrmlScene.RemoveNode(hardenModel)",
+   "explanation": "In `onCloseScene`, the code looks up `model.GetName()` instead of the intermediate hardened copy name (`\"SurfaceRegistration_\" + model.GetName() + \"_hardenCopy_\" + str(slicer.app.applicationPid())`) and removes that node while iterating over `models`. Additionally, `GetNodesByClass` returns a `vtkCollection` that is not unregistered (`models.UnRegister(None)`), leaking VTK references.",
+   "suggestion": "Look up the hardened model using its `\"hardenModelID\"` attribute or `\"SurfaceRegistration_\" + model.GetName() + \"_hardenCopy_\" + str(slicer.app.applicationPid())`, check for `None` before calling `RemoveNode`, and unregister or use `slicer.util.getNodesByClass`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "`UpdateThreeDView` crashes with `AttributeError` when the scene contains any Markups node not created by AnglePlanes",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 784,
+   "line_end": 788,
+   "evidence": "        for i in range(0,end):\n            fidList = list.GetItemAsObject(i)\n            landmarkDescription = self. decodeJSON(fidList.GetAttribute(\"landmarkDescription\"))\n            for key in landmarkDescription.keys():\n                markupsIndex = fidList.GetNthControlPointIndexByID(key)",
+   "explanation": "In `UpdateThreeDView`, `GetNodesByClass(\"vtkMRMLMarkupsFiducialNode\")` iterates over every markups fiducial node in the scene. Any fiducial node that was not initialized by this module will have no `\"landmarkDescription\"` attribute, so `self.decodeJSON(...)` returns `None` and `landmarkDescription.keys()` raises `AttributeError: 'NoneType' object has no attribute 'keys'`. (Note: line 786 has `self.decodeJSON` without space.)",
+   "suggestion": "Check `if landmarkDescription:` before iterating over `landmarkDescription.keys()`, as is already done in `enter()` at line 188.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Uses removed Slicer 4 `vtkMRMLMarkupsFiducialNode` APIs that fail in Slicer 5",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 189,
+   "line_end": 193,
+   "evidence": "            landmark1 = self.logic.findIDFromLabel(self.fidlist, self.landmark1ComboBox.currentText)\n            landmark2 = self.logic.findIDFromLabel(self.fidlist, self.landmark2ComboBox.currentText)\n            landmark3 = self.logic.findIDFromLabel(self.fidlist, self.landmark3ComboBox.currentText)",
+   "explanation": "Throughout `AnglePlanes.py`, legacy `vtkMRMLMarkupsFiducialNode` methods that were removed in Slicer 5 (`GetNumberOfMarkups`, `GetNthMarkupID`, `GetNthMarkupLabel`, `SetNthMarkupLocked`, `AddFiducial`, `SetNthFiducialSelected`, `GetNthFiducialPosition`, `SetNthFiducialPositionFromArray`, `PointAddedEvent`, `PointModifiedEvent`, `PointRemovedEvent`) are used. In Slicer 5+, these raise `AttributeError`, breaking landmark and plane creation.",
+   "suggestion": "Migrate to the Slicer 5 Markups control point API (`GetNumberOfControlPoints`, `GetNthControlPointID`, `GetNthControlPointLabel`, `SetNthControlPointLocked`, `AddControlPoint`, `SetNthControlPointSelected`, `GetNthControlPointPosition`, `SetNthControlPointPositionFromArray`, `PointPositionDefinedEvent`, `PointModifiedEvent`, `PointRemovedEvent`).",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "`findROI` calls undefined method `self.defineNeighbor`",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1554,
+   "line_end": 1558,
+   "evidence": "            if activeLandmarkState[\"ROIradius\"] != 0:\n                self.defineNeighbor(tempROIPointListID,\n                                    hardenModel.GetPolyData(),\n                                    activeLandmarkState[\"projection\"][\"closestPointIndex\"],\n                                    activeLandmarkState[\"ROIradius\"])",
+   "explanation": "`findROI` calls `self.defineNeighbor(...)`, which is not defined anywhere in `AnglePlanesLogic` or the repository. (Currently `\"ROIradius\"` is always initialized to `0`, so this branch is dead code unless modified externally, where it would raise `AttributeError`.)",
+   "suggestion": "Implement `defineNeighbor` or remove the unused ROI calculation code if it was copied from another module.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "`angleValue` passes numeric/matrix values (or uninitialized attributes) to `QLabel.setText`",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 533,
+   "line_end": 538,
+   "evidence": "        self.getAngle_RL.setText(self.logic.angle_degre_RL)\n        self.getAngle_RL_comp.setText(self.logic.angle_degre_RL_comp)\n        self.getAngle_SI.setText(self.logic.angle_degre_SI)\n        self.getAngle_SI_comp.setText(self.logic.angle_degre_SI_comp)\n        self.getAngle_AP.setText(self.logic.angle_degre_AP)",
+   "explanation": "In `getAngle()`, `self.angle_degre_RL`, `self.angle_degre_SI`, `self.angle_degre_AP`, and their `_comp` counterparts are computed as numeric `float` or `int` values (or `numpy` 1x1 matrix elements because `normalVect1` is a `numpy.matrix`), and `angleValue()` passes them directly to `qt.QLabel.setText(...)`, which expects a `str` (or if `defineAngle` returned early because a plane was `\"None\"`, those attributes do not exist on `self.logic` at all).",
+   "suggestion": "Initialize `angle_degre_*` attributes in `AnglePlanesLogic.__init__`, convert numpy scalars to Python floats in `getAngle`, and wrap values with `str(...)` when calling `QLabel.setText()`.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Self-test writes `test.p` to current working directory and fetches test data from defunct Midas URLs",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1653,
+   "line_end": 1657,
+   "evidence": "        self.delayDisplay('Saving planes')\n        widget.logic.savePlanes(\"test.p\")\n\n        self.delayDisplay('Loading planes')\n        widget.logic.readPlanes(\"test.p\")",
+   "explanation": "`test_AnglePlanes` writes `\"test.p\"` to the current working directory instead of `slicer.app.temporaryPath`, which can fail if the working directory is read-only or leave stray files behind. Furthermore, lines 1714-1716 contain a leading-zero float literal `03.55`, which is valid in Python 3 for floats, though the test relies on HTTP downloads from `http://slicer.kitware.com/midas3/download` which has been decommissioned.",
+   "suggestion": "Write temporary test files into `os.path.join(slicer.app.temporaryPath, \"test.p\")` and update the sample data URLs from the defunct Midas server to current GitHub release or Girder URLs.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Committed `.DS_Store` files in repository",
+   "file": "AnglePlanes/.DS_Store",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "AnglePlanes/.DS_Store  (6148 bytes, binary)\nAnglePlanes/Resources/.DS_Store  (6148 bytes, binary)",
+   "explanation": "Two macOS Finder metadata files (`.DS_Store`) are committed in the repository (`AnglePlanes/.DS_Store` and `AnglePlanes/Resources/.DS_Store`), and two duplicate icon files (`AnglePlanes.png` and `AnglePlanesExtension.png`) exist both at the repository root and under `AnglePlanes/Resources/Icons/`.",
+   "suggestion": "Remove the `.DS_Store` files from git tracking and add `.DS_Store` to `.gitignore`.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Runtime behavior in 3D Slicer (no code execution in review environment)",
+  "Availability of external Midas URLs referenced in AnglePlanesTest.downloaddata"
+ ],
+ "questions_for_author": [
+  "Has this module been updated for Slicer 5's `vtkMRMLMarkupsFiducialNode` control-point API?"
+ ]
+}

@@ -1,0 +1,142 @@
+{
+ "purpose": "A 3D Slicer module that estimates breast implant volume from breast MRI: the user clicks one seed inside the implant and 13 seeds outside it, and the module runs the Segment Editor \"Grow from seeds\" effect and reports the implant volume in cc. It targets plastic/reconstructive surgeons and researchers doing implant volume quantification.",
+ "summary": "Small, self-contained scripted module with no network transmission of user data, no package installation, no eval/exec and no bundled binaries beyond documentation images. Sample data is downloaded only on user request and is checksum-verified. License terms are stated in the README (Slicer BSD). The three admission requirements are met, so 🟢 Recommend merge. Non-blocking defects: the Advanced \"Seed Locality\" slider is effectively unusable because the GUI writes parameter \"Threshold\" while the GUI update reads \"SeedLocality\" and resets the slider to 0; observers are removed in exit() and never re-added in enter(); contrast handling assumes a display node and a boolean return value.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read the whole of BreastImplantAnalyzer.py, the .ui file and CMakeLists.txt; searched for pip_install, subprocess, eval/exec, pickle, torch, socket, urllib, os.remove, shutil, sys.path and logging configuration with no matches. The only network access is a user-initiated Sample Data download with a SHA256 checksum (lines 39-47); no image data or identifiers leave the machine."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No packages are installed at import or startup and no Slicer-bundled package is pinned or downgraded; numpy and SegmentStatistics are imported inside functions (lines 258, 491). The only startup hook is slicer.app.connect(\"startupCompleted()\", self.registerSampleData) (line 33), which merely registers a sample-data URL, a standard Slicer pattern."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs BreastImplantAnalyzer.py plus the two icons and the .ui file, all of which exist; EXTENSION_DEPENDS \"NA\" matches build_dependencies [] and the category matches. However the sample-data, icon and screenshot URLs point at a different GitHub account (lancelevine) than the catalog source (lassoan), and I could not see SampleData/MRBreastImplant.nrrd in the repository listing."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "README.md line 70 states \"This extension uses the Slicer license\", which permits distribution; there is no separate LICENSE file but the terms are stated. The bundled sample breast MRI has no stated provenance, de-identification statement or distribution terms (README.md lines 63-64)."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The module follows ScriptedLoadableModule conventions with a parameter node and a real unit test, but the Advanced slider is broken by a parameter-name mismatch (lines 217 vs 246), observers are removed in exit() and not re-added in enter() (lines 138-143), and the segmentation runs on the GUI thread. Contrast handling also assumes a display node and a boolean return value."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md has a step-by-step tutorial with screenshots, a sample data set is registered in the Sample Data module, a published validation paper is cited (README.md line 4), and a regression test asserts 352.6 cc on the sample data (lines 528-574). No clinical-use disclaimer is present, which is a non-blocking documentation gap."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Advanced \"Seed Locality\" slider is reset to 0 and never saved (parameter name mismatch)",
+   "file": "BreastImplantAnalyzer/BreastImplantAnalyzer.py",
+   "line_start": 245,
+   "line_end": 246,
+   "evidence": "    self._parameterNode.SetNodeReferenceID(\"InputVolume\", self.ui.inputSelector.currentNodeID)\n    self._parameterNode.SetParameter(\"Threshold\", str(self.ui.seedLocalitySliderWidget.value))",
+   "explanation": "The GUI writes the slider value into a parameter named \"Threshold\", but updateGUIFromParameterNode reads \"SeedLocality\" (lines 217-220) and setDefaultParameters always sets \"SeedLocality\" to \"0.0\" (lines 416-417). Writing \"Threshold\" modifies the parameter node, which fires ModifiedEvent and calls updateGUIFromParameterNode, which sets the slider back to the stored \"SeedLocality\" value (0.0). The user therefore cannot change Seed Locality at all, even though the module help text (line 29) and the UI tooltip tell users to increase it when the segmentation leaks. The setting is also never persisted in the scene.",
+   "suggestion": "Use the same parameter name in both directions (e.g. SetParameter(\"SeedLocality\", ...) at line 246) and verify the slider keeps its value after moving it.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Observers removed in exit() are never re-added on re-entering the module",
+   "file": "BreastImplantAnalyzer/BreastImplantAnalyzer.py",
+   "line_start": 138,
+   "line_end": 143,
+   "evidence": "  def enter(self):\n    self.selectParameterNode()\n\n  def exit(self):\n    self.stopFiducialPlacement()\n    self.removeObservers()",
+   "explanation": "exit() calls removeObservers(), which drops the scene observers added in setup() (StartCloseEvent, EndCloseEvent, EndImportEvent, lines 115-117) and the parameter-node observer. enter() only calls selectParameterNode(), and setParameterNode returns early when the node is unchanged (lines 179-181), so after the user leaves and re-enters the module the GUI no longer follows parameter-node changes and scene close/import is no longer handled (stale self._parameterNode pointing at a closed scene).",
+   "suggestion": "Re-add the scene and parameter-node observers in enter(), or move removeObservers() to cleanup() only.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Contrast handling assumes a display node and a boolean return value",
+   "file": "BreastImplantAnalyzer/BreastImplantAnalyzer.py",
+   "line_start": 385,
+   "line_end": 387,
+   "evidence": "      originalWindow = volumeNode.GetAttribute(\"BreastImplantAnalyzer.OriginalWindow\")\n      originalLevel = volumeNode.GetAttribute(\"BreastImplantAnalyzer.OriginalLevel\")\n      return originalWindow and originalLevel",
+   "explanation": "isOriginalContrastAvailable returns None or \"\" instead of a bool when the attributes are absent, and that value is passed to self.ui.contrastButton.setChecked(...) at line 233, which can raise a TypeError in PyQt depending on version. setAutoContrast (line 390) calls volumeNode.GetDisplayNode() without checking for None, so toggling the button for a volume without a display node (or programmatically with no input volume) raises AttributeError instead of reporting a clear error.",
+   "suggestion": "Return bool(originalWindow and originalLevel) and guard GetDisplayNode() for None.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Segmentation runs on the GUI thread with processEvents and no progress reporting",
+   "file": "BreastImplantAnalyzer/BreastImplantAnalyzer.py",
+   "line_start": 285,
+   "line_end": 286,
+   "evidence": "        self.ui.resultLabel.text = \"Calculating implant volume...\"\n        slicer.app.processEvents()",
+   "explanation": "The \"Grow from seeds\" preview and apply (lines 481-482) plus SegmentStatistics run synchronously in the markup callback on the main thread. On a full breast MRI this freezes the UI for the duration of the computation, and processEvents() re-enters the Qt event loop from inside a VTK observer callback, which can allow the user to start another run or close the scene mid-computation.",
+   "suggestion": "Run the computation in a CLI or a worker thread with a progress dialog, or at minimum disable the Start button while computing.",
+   "confidence": "medium"
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Each run leaves an extra segmentation node in the scene",
+   "file": "BreastImplantAnalyzer/BreastImplantAnalyzer.py",
+   "line_start": 436,
+   "line_end": 437,
+   "evidence": "    segmentationNode = slicer.vtkMRMLSegmentationNode()\n    slicer.mrmlScene.AddNode(segmentationNode)",
+   "explanation": "computeImplantVolumeCc creates and adds a new segmentation node on every call and only removes the temporary segment editor node (line 485); the previous run's segmentation stays in the scene. Repeated measurements accumulate nodes named \"Segmentation\", making it unclear which result belongs to the displayed volume and cluttering saved scenes.",
+   "suggestion": "Remove the previous self.segmentationNode before creating a new one, or reuse it.",
+   "confidence": "high"
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Sample data, icon and screenshot URLs point to a different GitHub account than the catalog source",
+   "file": "BreastImplantAnalyzer/BreastImplantAnalyzer.py",
+   "line_start": 42,
+   "line_end": 42,
+   "evidence": "        uris='https://github.com/lancelevine/SlicerBreastImplantAnalyzer/raw/master/SampleData/MRBreastImplant.nrrd',",
+   "explanation": "The catalog entry points to github.com/lassoan/SlicerBreastImplantAnalyzer, but the sample data (line 42), the module documentation link (line 30) and EXTENSION_ICONURL/EXTENSION_SCREENSHOTURLS (CMakeLists.txt lines 11-12) point to github.com/lancelevine. The sample data registration and the automated test (SampleData.downloadSample('MRBreastImplant'), line 547) therefore depend on that other repository staying available; if it is renamed or removed, the sample data and the test break. The SHA256 checksum at line 46 does protect against tampered content.",
+   "suggestion": "Host the sample data and images in the catalog source repository (or a release asset) and update the URLs.",
+   "confidence": "high"
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Bundled sample MRI has no stated provenance, de-identification or distribution terms",
+   "file": "README.md",
+   "line_start": 63,
+   "line_end": 64,
+   "evidence": "## Sample Data\nA sample breast MRI has been included for testing purposes. The implants are 350cc bilaterally, although the left implant has a leak.",
+   "explanation": "The extension distributes a patient breast MRI as sample data, but neither the README nor the module states where it came from, that it is de-identified, or under which terms it may be redistributed. Users and the index cannot verify that distribution of this image is permitted.",
+   "suggestion": "Add a short provenance/de-identification statement and the license under which the sample image is distributed.",
+   "confidence": "medium"
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer",
+   "file": "README.md",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "A 3D Slicer extension for analyzing breast implants. Current functionality includes volume calculation.",
+   "explanation": "The tool produces a measurement used for surgical planning, and the README cites a validation paper, but there is no statement that it is a research tool and not a certified medical device. This is a documentation gap, not a defect.",
+   "suggestion": "Add a short research-use-only disclaimer to the README and the module help text.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry uses scm_revision \"master\" (a moving branch), so the snapshot I reviewed may not equal commit c769a07ee33b00cbbbed657cd28bb641accf1c82.",
+  "SampleData/MRBreastImplant.nrrd: the file was reported as a 3 MB binary I could not read, and it did not appear in the repository listing I could access, so I could not confirm it is present or inspect its header/metadata.",
+  "Binary files (BreastImplantAnalyzer.png, Screenshot01.PNG, img/*.PNG, Resources/Icons/*.png) were not inspected.",
+  "Upstream repository history, issue tracker and maintenance activity; only the single snapshot was available.",
+  "CI/build results for this extension on the Slicer build farm.",
+  "The standalone installer distributed at breastimplantanalyzer.com, which is outside this repository."
+ ],
+ "questions_for_author": [
+  "Is SampleData/MRBreastImplant.nrrd committed to the repository, and is the sample MRI de-identified and redistributable?",
+  "Why do the sample-data, icon and screenshot URLs point to the lancelevine account while the catalog source is lassoan?",
+  "Was the Seed Locality slider intended to be stored under \"SeedLocality\" rather than \"Threshold\"?"
+ ]
+}

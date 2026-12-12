@@ -1,0 +1,112 @@
+{
+ "purpose": "AnglePlanes lets Slicer users construct planes from landmarks or slice views and inspect angles between them. It also provides plane-position saving and loading for reuse across models.",
+ "summary": "Opening a shared plane file can execute arbitrary code, and both landmark editing and the self-test can overwrite user data. These safety issues require changes; the supplied catalog branch and source revision could not be independently resolved. 🔴 Do not merge yet: replace unsafe deserialization and prevent unintended data overwrites.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected the file dialogs and pickle loading, model point-data updates, and self-test file writes in AnglePlanes/AnglePlanes.py. These expose concrete paths to arbitrary code execution and unintended data loss."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Inspected module imports, CMake and repository-wide searches for package installation, subprocesses and environment changes. No dependency installation or import-time shared-environment changes were found."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "CMake lists the Python module and both UI resources, which exist, and declares no extension dependencies. The catalog's master branch and its relationship to the supplied commit could not be independently verified or built."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "README.md points to LICENSE.txt, which grants distribution under Apache 2.0. The separate remote test datasets and their redistribution terms were not verified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected plane serialization, landmark handling, angle calculations and the self-test. Manual planes are not serialized, unrelated markups can break updates, and midpoint coordinates are truncated."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "README.md describes the purpose but provides no tutorial, and the in-module help calls this an alpha version that cannot currently be used. An embedded test exists, but it was not run."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Opening a plane file executes untrusted pickle content",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1578,
+   "line_end": 1583,
+   "evidence": "    def readPlanes(self, filename=None):\n        if filename is None:\n            filename = qt.QFileDialog.getOpenFileName(self.interface.parent, \"Open file\")\n        if filename != \"\":\n            fileObj = open(filename, \"rb\")\n            tempDictionary = pickle.load(fileObj)",
+   "explanation": "A user opening a plane file received from someone else can execute arbitrary code with Slicer's privileges during deserialization, before its content is validated.",
+   "suggestion": "Use a non-executable format such as JSON and validate matrix names, dimensions and numeric values; do not automatically unpickle legacy files.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Landmark edits can destroy existing model point data",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1511,
+   "line_end": 1518,
+   "evidence": "        inputModelNodePolydata = inputModelNode.GetPolyData()\n        pointData = inputModelNodePolydata.GetPointData()\n        numberofIds = connectedIdList.GetNumberOfIds()\n        hasArrayInt = pointData.HasArray(arrayName)\n        if hasArrayInt == 1:  # ROI Array found\n            pointData.RemoveArray(arrayName)\n        arrayToAdd = vtk.vtkDoubleArray()\n        arrayToAdd.SetName(arrayName)",
+   "explanation": "The module sets arrayName to the model name plus '_ROI' and calls this on landmark modification. If an input model already contains an unrelated point-data array with that name, it is silently removed and replaced, potentially destroying user data when the modified model is saved.",
+   "suggestion": "Keep the visualization data separate from the input model, or track an extension-owned uniquely named array and never replace an unrelated pre-existing array.",
+   "confidence": "high"
+  },
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Self-test overwrites a fixed file in the current working directory",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1651,
+   "line_end": 1657,
+   "evidence": "        widget = slicer.modules.AnglePlanesWidget\n\n        self.delayDisplay('Saving planes')\n        widget.logic.savePlanes(\"test.p\")\n\n        self.delayDisplay('Loading planes')\n        widget.logic.readPlanes(\"test.p\")",
+   "explanation": "Running the registered self-test writes test.p through savePlanes, which opens it with 'wb'. If that file already exists in Slicer's working directory, its contents are silently truncated and replaced.",
+   "suggestion": "Use a unique temporary directory and clean up the test file afterwards.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Saving planes omits landmark-defined planes",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1566,
+   "line_end": 1570,
+   "evidence": "    def savePlanes(self, filename=None):\n        tempDictionary = {}\n        for key in self.ColorNodeCorrespondence:\n            slice = slicer.util.getNode(self.ColorNodeCorrespondence[key])\n            tempDictionary[key] = self.getMatrix(slice).tolist()",
+   "explanation": "The saved dictionary contains only the three slice matrices, not the manual planes, landmarks, or plane definitions. A user expecting to reuse landmark-defined planes cannot restore them from the saved file.",
+   "suggestion": "Serialize and restore manual plane definitions and required landmark references, or clearly restrict the save feature to slice orientations.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Unrelated fiducial lists cause landmark-view updates to fail",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 781,
+   "line_end": 787,
+   "evidence": "        list = slicer.mrmlScene.GetNodesByClass(\"vtkMRMLMarkupsFiducialNode\")\n        end = list.GetNumberOfItems()\n        selectedFidReflID = self.findIDFromLabel(active,landmarkLabel)\n        for i in range(0,end):\n            fidList = list.GetItemAsObject(i)\n            landmarkDescription = self.decodeJSON(fidList.GetAttribute(\"landmarkDescription\"))\n            for key in landmarkDescription.keys():",
+   "explanation": "Every fiducial list in the scene is processed, including lists not initialized by this module. Their missing landmarkDescription decodes to None, so accessing keys raises an exception when the view is updated.",
+   "suggestion": "Limit processing to managed fiducial lists and handle missing or invalid metadata.",
+   "confidence": "high"
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Midpoints lose sub-millimeter precision",
+   "file": "AnglePlanes/AnglePlanes.py",
+   "line_start": 1180,
+   "line_end": 1186,
+   "evidence": "        fidList.GetNthFiducialPosition(landmark1Index, coord1)\n        fidList.GetNthFiducialPosition(landmark2Index, coord2)\n        midCoord = [-1, -1, -1]\n        midCoord[0] = int((coord1[0] + coord2[0]) / 2)\n        midCoord[1] = int((coord1[1] + coord2[1]) / 2)\n        midCoord[2] = int((coord1[2] + coord2[2]) / 2)\n        return midCoord",
+   "explanation": "Each computed coordinate is truncated toward zero to a whole millimeter. A midpoint subsequently used to define a plane can therefore shift by nearly 1 mm per axis and alter the resulting angle.",
+   "suggestion": "Keep floating-point midpoint coordinates and add fractional and negative-coordinate test cases.",
+   "confidence": "high"
+  }
+ ],
+ "not_checked": [
+  "Could not independently access the Git repository or resolve master to verify that the available source is commit e3428a7e0d4f86c43e39ffa4c679759cb79f6783.",
+  "Could not run Slicer, build the extension, execute tests, or inspect CI results.",
+  "Could not inspect the remotely downloaded test datasets or establish their availability and provenance.",
+  "No previous catalog entry or reviewed source baseline was available for comparison."
+ ],
+ "questions_for_author": []
+}
