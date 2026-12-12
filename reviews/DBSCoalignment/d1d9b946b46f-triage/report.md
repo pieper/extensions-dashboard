@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. CMake installs resource files that do not exist in the repository
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, medium confidence, quote verified) [`DBS_STN/CMakeLists.txt:16`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/DBS_STN/CMakeLists.txt#L16): Directory listing of DBS_STN/Resources/nets shows only 3.obj, cent_detect_hist.pkl, detect_mask.pkl, mer_pca_mesh.pkl, shape_hist.pkl, shape_pcas.pkl, stn_shape_mask.pkl and transformer_classifier_test.pt; net_transformer.pt is absent (read_file returned 'No such file'). Likewise STNSegmenter/CMakeLists.txt:18,23 list Resources/MNI/MNI152_T1_1mm_brain.nii.gz and Resources/nets/cent_pred.pt, which are also absent. CMake install of missing files fails the extension build/package step.
   ```
   set(MODULE_PYTHON_RESOURCES
@@ -39,7 +39,7 @@ single; category packaging; raised by deepseek
   Suggestion: Either commit the referenced weights/templates or remove them from MODULE_PYTHON_RESOURCES and rely on the existing download path (STNSegmenter.py:730).
 
 ### D2. Wheel downloaded from a Box.com shared link and installed without integrity check
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`STNSegmenter/STNSegmenter.py:35`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/STNSegmenter/STNSegmenter.py#L35): On Linux/Python 3.12 the module fetches a binary wheel from an anonymous file-sharing link and pip-installs it into Slicer's Python (line 44). The link is not a package index, has no checksum or signature verification, and the content can be replaced by whoever controls the Box share, giving arbitrary code execution in the user's Slicer session. It also runs at import time (see the try/except at lines 55-62).
   ```
   download_url = "https://app.box.com/shared/static/mu1gy26t80oopbtv3mndl5yveb6s4431.whl"
@@ -59,7 +59,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Install antspyx from PyPI with a pinned version, or verify a SHA256 of the wheel before installing. Do not depend on a personal file-share link.
 
 ### D3. Code installed directly from a git branch at import time
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`STNSegmenter/STNSegmenter.py:60`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/STNSegmenter/STNSegmenter.py#L60): pip installs the current tip of an unpinned third-party branch into Slicer's environment; whatever is committed there later executes inside Slicer. The same call is repeated in _install_segm_runtime_dependencies (line 189). No revision pin, no user confirmation.
   ```
   slicer.util.pip_install('git+https://github.com/ANTsX/ANTsTorch.git')
@@ -68,7 +68,7 @@ single; category safety; raised by deepseek
   Suggestion: Depend on a released, version-pinned package (or a pinned commit) and install it only on explicit user action.
 
 ### D4. EXTENSION_DEPENDS does not match the catalog entry's build_dependencies
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:12`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/CMakeLists.txt#L12): The catalog entry declares "build_dependencies": [], so the index will not fetch SlicerElastix/SlicerNetstim before building, while AtlasMapping.py:1027 imports Elastix at runtime and DBS_STN integrates with Netstim. The two declarations must agree for the entry to be mechanically usable.
   ```
   set(EXTENSION_DEPENDS "SlicerElastix;SlicerNetstim") # AtlasMapping uses Elastix, DBS workflow integrates with Netstim/Lead-OR
@@ -81,7 +81,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Align the catalog entry's build_dependencies with EXTENSION_DEPENDS (and add SlicerPyTorch once the torch install is moved to PyTorchUtils).
 
 ### D5. Loop over an integer raises TypeError
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`DBS_STN/Lib/mer_support.py:347`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/DBS_STN/Lib/mer_support.py#L347): shape[0] is an int, so this raises TypeError whenever the function is called; the function also mixes numpy and torch operands. It is dead/broken code in the shift-prediction path.
   ```
   for i in points_to_compute.shape[0]:
@@ -94,7 +94,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use range(points_to_compute.shape[0]) or remove the function if it is unused.
 
 ### D6. Model weights downloaded without integrity check and loaded with torch.load
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`STNSegmenter/STNSegmenter.py:160`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/STNSegmenter/STNSegmenter.py#L160): shp_pred.pt is downloaded from a GitHub release with no checksum, then passed to torch.load, which unpickles arbitrary code. Anyone able to replace the release asset, or a man-in-the-middle, can execute code on the user's machine. A corrupt download also triggers a re-download and a second load. The first load also runs with no weights_only restriction.
   ```
   if not file_path.exists() or _looks_like_git_lfs_pointer(file_path):
@@ -106,7 +106,7 @@ single; category safety; raised by haiku
   Suggestion: Verify a pinned SHA256 for each downloaded or bundled .pt file before loading. Load with torch.load(..., weights_only=True) or use safetensors. Document the source of the weights.
 
 ### D7. Multiple packages installed at import without asking the user
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`STNSegmenter/STNSegmenter.py:19`](https://github.com/IVarha/SlicerDBSCoalignment/blob/d1d9b946b46f05f6f40fd53305c84ac9e0e7c240/STNSegmenter/STNSegmenter.py#L19): dbs-pure-lib, antspyx, intensity-normalization, scikit-learn and pandas are all installed silently at import (STNSegmenter.py:22,52,75,122,186-189; DBSShiftPrediction.py:9,37,46; segm_lib/visualisiation.py:51). These installs modify the shared Slicer Python for all users and can pull transitive dependencies that conflict with Slicer's bundled numpy/scipy.
   ```
   try:
@@ -118,7 +118,7 @@ single; category environment; raised by deepseek
   Suggestion: Move dependency installation behind an explicit user prompt (slicer.util.pip_install after confirmation) or declare them as extension dependencies.
 
 ### D8. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 

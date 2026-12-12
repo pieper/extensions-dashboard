@@ -1,4 +1,4 @@
-> *This review was done by AI models (Claude Sonnet 5.5, GPT-6.1 Terra, Gemini 4 Argon) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=BoneThicknessMapping&dir=56c40be2e11a-full*
+> *This review was done by AI models (GPT-6.1 Terra, Gemini 4 Argon) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=BoneThicknessMapping&dir=56c40be2e11a-full*
 
 Thanks for BoneThicknessMapping!
 

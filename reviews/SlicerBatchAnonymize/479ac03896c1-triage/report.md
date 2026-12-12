@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. DICOM export leaves most identifying tags intact (PatientName, AccessionNumber, InstitutionName, private tags)
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`SlicerBatchAnonymize/SlicerBatchAnonymize.py:573`](https://github.com/hina-shah/SlicerBatchAnonymize/blob/479ac03896c1732b3af6dee4865485bae770f8ec/SlicerBatchAnonymize/SlicerBatchAnonymize.py#L573): The module advertises anonymization, but the only tags replaced are PatientID, Study/SeriesInstanceUID, StudyTime, ContentDate/Time and StudyDate. PatientName, PatientBirthDate (unless 'Keep ages' is checked), AccessionNumber, InstitutionName, ReferringPhysicianName, device/serial tags and all private tags are copied from the source series into the exported DICOM. A user who trusts the tool and shares the .dcm output would distribute directly identifying data, which is a concrete path to a privacy breach. The non-DICOM outputs (NIfTI/GIPL/NRRD) are also written from a volume loaded via DICOMScalarVolumePlugin, which does not strip metadata from the source headers.
   ```
   for exp in exportables:
@@ -48,7 +48,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Document exactly which tags are removed, add an explicit PatientName and other-identifier blank list or a whitelist, and add a post-export check that re-reads the output and flags residual PHI. Test on a sample with known identifiers.
 
 ### D2. Module changes persistent global Slicer UI settings and is not restored on exit
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SlicerBatchAnonymize/SlicerBatchAnonymize.py:199`](https://github.com/hina-shah/SlicerBatchAnonymize/blob/479ac03896c1732b3af6dee4865485bae770f8ec/SlicerBatchAnonymize/SlicerBatchAnonymize.py#L199): Opening the module hides menus, toolbars, data probe, and the logo, writes QSettings 'MainWindow/RestoreGeometry'=false, and changes the window title and layout. These persist beyond this module and affect users who never use it. The Ctrl+Shift+b shortcut is also added without cleanup.
   ```
   if singleModule:
@@ -60,7 +60,7 @@ single; category environment; raised by haiku
   Suggestion: Restore prior UI state in exit() and cleanup(), or drop the single-module mode. Do not persist QSettings changes.
 
 ### D3. Stale birth date from a previous series can be written into anonymized output
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`SlicerBatchAnonymize/SlicerBatchAnonymize.py:536`](https://github.com/hina-shah/SlicerBatchAnonymize/blob/479ac03896c1732b3af6dee4865485bae770f8ec/SlicerBatchAnonymize/SlicerBatchAnonymize.py#L536): dob_dt is only assigned when PatientBirthDate is non-empty, but line 585 uses dob_dt.strftime(...) whenever 'Keep ages' is checked, raising NameError for series without a birth date. In the exception handler, image_node may never have been assigned (e.g. examineForImport/load raised), so 'if image_node is not None' raises UnboundLocalError, which escapes the inner try and aborts the whole batch via the outer handler at line 609.
   ```
   if dob!="":
@@ -79,7 +79,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Set dob_dt = None before the check, and only emit PatientBirthDate when it is not None. Reset per series.
 
 ### D4. Subject hierarchy singleton node is removed from the scene
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`SlicerBatchAnonymize/SlicerBatchAnonymize.py:562`](https://github.com/hina-shah/SlicerBatchAnonymize/blob/479ac03896c1732b3af6dee4865485bae770f8ec/SlicerBatchAnonymize/SlicerBatchAnonymize.py#L562): shNode is the scene-wide subject hierarchy node, not a node created for this series. Removing it deletes the subject hierarchy for the whole scene, breaking the Data module, other modules that rely on subject hierarchy, and any loaded data. This happens on every DICOM export iteration.
   ```
   shNode = slicer.vtkMRMLSubjectHierarchyNode.GetSubjectHierarchyNode(slicer.mrmlScene)
@@ -89,7 +89,7 @@ single; category soundness; raised by deepseek
   Suggestion: Do not remove the subject hierarchy node; instead remove only the created subject/study items (shNode.RemoveItem(patientItemID)) or the volume node.
 
 ### D5. crosswalk.csv with original input paths is written into the same output folder as the anonymized data
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerBatchAnonymize/SlicerBatchAnonymize.py:616`](https://github.com/hina-shah/SlicerBatchAnonymize/blob/479ac03896c1732b3af6dee4865485bae770f8ec/SlicerBatchAnonymize/SlicerBatchAnonymize.py#L616): crosswalk entries are built as {"input": imgpath, "output": out_path} (line 607), where imgpath is the original directory path of the source series. The file is written into output_dir, the folder the user is told contains the anonymized data. Anyone who receives that folder gets a mapping from anonymized filenames back to the original (often patient-identifying) directory names, defeating the anonymization. details.csv (lines 625-630) similarly stores StudyDate/PatientBirthDate/Gender next to the output.
   ```
   with open(output_dir/"crosswalk.csv", "w", encoding="utf-8") as f:
@@ -105,15 +105,15 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Warn the user in the UI that the crosswalk is re-identifying. Consider writing it outside the shared output folder or encrypting it. Do not silently overwrite existing crosswalk.csv or details.csv.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

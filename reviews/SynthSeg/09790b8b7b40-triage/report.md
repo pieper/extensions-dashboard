@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Child process stdout/stderr pipes are never drained while polling; long runs can stall
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`SlicerSynthSeg/SlicerSynthSeg.py:922`](https://github.com/niyaziacer/SlicerSynthSeg/blob/09790b8b7b40fb2396312a055927eb9828a583b3/SlicerSynthSeg/SlicerSynthSeg.py#L922): The poll loop at lines 928-938 only calls proc.poll() and processEvents(); communicate() is called after the process exits. SynthSeg prints progress and TensorFlow warnings to stdout/stderr; once the OS pipe buffer (typically 64 KB) fills, the child blocks on write and never exits, so the run hangs until SYNTHSEG_TIMEOUT_SECONDS (1800 s) kills it and the user sees a misleading 'machine too slow' error.
   ```
               proc = subprocess.Popen(
@@ -47,7 +47,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Redirect output to a temporary log file instead of PIPE, or read both pipes in background threads, or use communicate() after a non-blocking wait. Keep the timeout.
 
 ### D2. Redistribution of SynthSeg model weights rests on an unverifiable, future-dated e-mail claim
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`SlicerSynthSeg/SlicerSynthSeg.py:80`](https://github.com/niyaziacer/SlicerSynthSeg/blob/09790b8b7b40fb2396312a055927eb9828a583b3/SlicerSynthSeg/SlicerSynthSeg.py#L80): The extension downloads synthseg_1.0.h5 / synthseg_2.0.h5 / synthseg_parc_2.0.h5 from the author's GitHub release (MODEL_RELEASE_URL, line 83) and tells users in the UI that the models 'are redistributed with their permission' (lines 296, 424, 484). The only evidence in the repository is this comment, whose date (23 Oct 2026) is in the future, and there is no license or terms file covering the weights. If the upstream model terms do not permit redistribution, users are being given a false assurance about the models they download.
   ```
   # Automatic model download. The SynthSeg authors (B. Billot, J.E. Iglesias) allowed this extension to
@@ -63,7 +63,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add the written permission (or a license file for the models) to the repository, for example in a models/ LICENSE or NOTICE, and cite it in README. Check the date, which is unusual. Confirm the upstream model terms explicitly.
 
 ### D3. h5py is pip-installed into Slicer's shared Python without asking the user
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerSynthSeg/SlicerSynthSeg.py:552`](https://github.com/niyaziacer/SlicerSynthSeg/blob/09790b8b7b40fb2396312a055927eb9828a583b3/SlicerSynthSeg/SlicerSynthSeg.py#L552): When the user clicks 'Import models from folder', _validateDownloadedModel (line 575) calls _ensurePackageInstalled("h5py"), which runs slicer.util.pip_install with no confirmation dialog and no version constraint. This modifies the Python environment shared by Slicer and every other extension, for a step the user did not associate with installing packages; pip may also resolve/upgrade dependencies of h5py (numpy) in that environment. The TensorFlow install, by contrast, is gated by an explicit confirmOkCancelDisplay (lines 405-411).
   ```
       def _ensurePackageInstalled(self, moduleName):
@@ -84,11 +84,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask the user before installing, or validate the HDF5 file with a package already in Slicer. Avoid unpinned installs of shared packages.
 
 ### D4. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

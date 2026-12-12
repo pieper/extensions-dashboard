@@ -6,6 +6,7 @@
 - Context: pull request 2454 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-18T12:22:10Z; cost $1.22
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -86,7 +87,7 @@ single; category soundness; raised by gpt; outcome after cross-examination: **re
 - gemini on re-check: **real: yes, minor**: Verified in PoissonShapeAnalysis/lib/studentTtest.h (lines 129-163) and PoissonShapeAnalysis/lib/SumOfTwoPoissonShapeAnalysis.hxx (lines 651-683). Neither PoissonShapeAnalysis.cxx nor SumOfTwoPoissonShapeAnalysis checks that each group has at least 2 shapes (lines 739, 750 have '// TODO check size is 0?'). In studentTTest, Sn1 == 1 or Sn2 == 1 causes division by zero in tempsum1 / (Sn1 - 1) or tempsum2 / (Sn2 - 1) (lines 140, 153), and Sn1 + Sn2 == 2 makes v = 0 (line 155). Furthermore, if all observations at a surface vertex have zero variance in both groups (sp == 0), line 157 divides by zero, propagating NaN into incompleteBetaRegularized and storing NaN in the output surface's pValue scalar array without warning.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (minor, blocking, minor)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by majority: minor (2 of 3)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **rating minor**: I found only the local debug-file writes (D1). I did not exhaustively audit the whole repository for network, download or exec behavior. A search of the Poisson sources turned up no such behavior, but I did not search the Python module and CMake files. The debug writes do not justify a blocking safety rating, since there is no data egress or concrete harm path.
 - gpt on re-check: **rating blocking**: The safety rating should be blocking because of the verified uncontrolled writes in D1, independently of any broader safety audit. SumOfTwoPoissonShapeAnalysis.hxx:137-141 includes `sprintf(group1Name, "group1_%lu.nrrd", it);` followed by `writeImage<ShapeImageType>(m_shapeGroup1[it], group1Name);`; utilitiesIO.hxx:93-102 configures and updates the writer. Files can be overwritten and sensitive derived data left in a shared working directory. I inspected the CLI entry, image writer, preprocessing, filter and solver writes, CMake configuration and searched repository text for network/process/file operations. I could not run Slicer, verify runtime working directories or independently resolve the exact repository revision, and external payloads were not inspected.

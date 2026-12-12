@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Hard-coded MRML node IDs ('vtkMRMLSegmentationNode1', 'vtkMRMLModelNode4') break the mesh workflow in non-empty scenes
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GeodesicSlicer/GeodesicSlicer.py:640`](https://github.com/FredericBr/SlicerGeodesic/blob/9641c81e8fef5183594f53f40bffad01b1a0a0b8/GeodesicSlicer/GeodesicSlicer.py#L640): The code assumes the segmentation it just created is named vtkMRMLSegmentationNode1 and that the model it just loaded is vtkMRMLModelNode4. In any scene that already contains segmentation or model nodes (a normal working session, or a reloaded scene) these IDs belong to other nodes: the wrong node is hidden, and getNode('vtkMRMLModelNode4') either returns an unrelated node (wrong colour applied) or raises 'node not found', aborting the workflow after the STL has already been written. Same pattern at lines 759-767.
   ```
         SegNode_View = slicer.util.getNode('vtkMRMLSegmentationNode1')
@@ -51,7 +51,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Keep references to the nodes that were created (the segmentationNode object and the node returned by loadModel), and use those instead of looking up fixed IDs. Apply the same fix in mesh2 (lines 759-764).
 
 ### D2. Mesh output is written next to the input volume file, silently overwriting any existing '<volume>.stl'
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GeodesicSlicer/GeodesicSlicer.py:626`](https://github.com/FredericBr/SlicerGeodesic/blob/9641c81e8fef5183594f53f40bffad01b1a0a0b8/GeodesicSlicer/GeodesicSlicer.py#L626): Clicking 'Create a quick mesh'/'Create a mesh' derives the output path from the input volume's storage filename and writes an STL into the user's own data directory without asking. If a file with that name already exists it is overwritten without confirmation; if the volume has no storage node (e.g. a volume created in the scene or loaded from DICOM) GetStorageNode() returns None and the call raises AttributeError, and if the filename is empty the STL is written as '.stl' in the process working directory. Same pattern at lines 742-750 in mesh2().
   ```
         volumeNode2 = slicer.util.getNode(nom)
@@ -70,7 +70,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Write to a user-chosen or temporary location, or at least check that the storage node exists and warn before overwriting. Keep the mesh in the scene where possible.
 
 ### D3. Unbounded convergence loop in EEG() can freeze Slicer
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GeodesicSlicer/GeodesicSlicer.py:1036`](https://github.com/FredericBr/SlicerGeodesic/blob/9641c81e8fef5183594f53f40bffad01b1a0a0b8/GeodesicSlicer/GeodesicSlicer.py#L1036): The Cz search iterates until the sagittal and coronal midpoints map to the same mesh vertex. There is no iteration cap, no progress update and no cancel check inside the loop, and each iteration runs several full Dijkstra passes on the whole scalp mesh. On a mesh where the two estimates never coincide (coarse or asymmetric mesh, misplaced landmarks) the loop runs forever on the GUI thread and the user must kill Slicer.
   ```
         while closestPointIdCz_tmp_cor !=closestPointIdCz_tmp_sag:
@@ -85,7 +85,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add a maximum iteration count with a user-facing error, and run the computation with progress feedback so the GUI stays responsive.
 
 ### D4. onApplyCorrect replaces the slider widget attribute with an int, causing AttributeError on later UI updates
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GeodesicSlicer/GeodesicSlicer.py:473`](https://github.com/FredericBr/SlicerGeodesic/blob/9641c81e8fef5183594f53f40bffad01b1a0a0b8/GeodesicSlicer/GeodesicSlicer.py#L473): self.MTunadjusted is the ctkSliderWidget created in setup(); after 'Correct the motor threshold' is clicked it becomes a plain int. Any later call that touches the widget (e.g. onM1SiteOff at line 453 'self.MTunadjusted.enabled = False', or onM1SiteOn line 463) raises AttributeError: 'int' object has no attribute 'enabled', leaving the rTMS correction panel in a broken state. self.skip is also only assigned in onTubeUpdated, so the value depends on whether the slider ever emitted valueChanged.
   ```
       def onApplyCorrect(self):
@@ -95,7 +95,7 @@ single; category soundness; raised by deepseek
   Suggestion: Read the value with self.MTunadjusted.value and pass it to the logic; never rebind the widget attribute.
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

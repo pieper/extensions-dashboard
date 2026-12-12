@@ -6,6 +6,7 @@
 - Context: pull request 2371 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-05T02:45:06Z; cost $1.10
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -93,7 +94,7 @@ partial; category soundness; raised by gemini, gpt; outcome after cross-examinat
 - gemini on re-check: **real: yes, major**: Verified in DeformView/DeformView.py:1934-1936. After already removing `self.crosshairObserverTag` at lines 1929-1932, `cleanup()` calls `crosshairNode.RemoveAllObservers()` on the singleton `vtkMRMLCrosshairNode`, stripping observers registered by Slicer's Data Probe or other modules. Also verified at lines 454-456 that `enableVTKErrorTracking()` replaces the global `vtk.vtkOutputWindow` instance without restoring it on cleanup.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: concern (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: no, info**: I searched DeformView/ for network, pip, subprocess, eval, exec and pickle usage. The only match was an exec(open(...)) in a usage comment of the DeformView_shift_check.py docstring. I found no data exfiltration, downloads, or code execution. The items raised (D1-D3) are ordinary soundness bugs on module-created nodes. My rating for safety is ok. I did not audit every line of the 3700-line file.
 - gpt on re-check: **rating blocking**: Blocking safety concerns are verified in the inspected source: DeformView/DeformView.py:237-238 invokes `self.removeAllNamedNode("JacobianMap")`, whose lines 688 and 700-707 remove all nodes with that name; lines 2193-2197 and 2233-2239 select the first suffix-matching scalar volume and overwrite its voxel array. Both can destroy unrelated or earlier unsaved scene data. Inspected setup, map computation and loading, transform handling, cleanup, temporary-file use, build scripts, and repository search results for network and dangerous APIs. No runtime test, network access, independent revision resolution, or exhaustive audit of every source line was available; the supplied commit identity is not independently verified.

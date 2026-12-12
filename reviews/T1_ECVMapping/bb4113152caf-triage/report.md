@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Hacky reference-count manipulation on a MRML node collection
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`T1_ECVMapping/T1_ECVMapping.py:515`](https://github.com/RivettiLuciano/SlicerT1_ECVMapping/blob/bb4113152caf953ef18ef0ce31ae38dc0cdff2f1/T1_ECVMapping/T1_ECVMapping.py#L515): setupVolumeNodeViewLayout decrements the reference count of a collection returned by GetNodesByClass, then takes the first item as the layout node. This is undocumented VTK memory handling and can free or leak objects. It also runs on every view refresh and on construction, and it forces the layout to two-over-two for the user.
   ```
         layoutNodes = slicer.mrmlScene.GetNodesByClass('vtkMRMLLayoutNode')
@@ -40,7 +40,7 @@ single; category soundness; raised by haiku
   Suggestion: Use slicer.app.layoutManager().setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutTwoOverTwoView) instead, and only change the layout on explicit user action.
 
 ### D2. No explicit license file or distribution grant for the extension code
-severity dispute; category license; raised by deepseek, flash-lite, haiku
+severity dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, medium confidence, quote verified) [`README.md:60`](https://github.com/RivettiLuciano/SlicerT1_ECVMapping/blob/bb4113152caf953ef18ef0ce31ae38dc0cdff2f1/README.md#L60): T1 and ECV values are used clinically for myocardial tissue characterisation, but the README contains no statement that the module is for research use and not a validated medical device, and no reference validation of the produced values against a reference standard.
   ```
   # License
@@ -62,7 +62,7 @@ severity dispute; category license; raised by deepseek, flash-lite, haiku
   Suggestion: Add a LICENSE file in the repository root with an explicit open-source license (for example BSD or Apache, matching Slicer's) and reference it in the README.
 
 ### D3. Slice-index bugs when returning mismatched volumes
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`T1_ECVMapping/T1_ECVMapping.py:624`](https://github.com/RivettiLuciano/SlicerT1_ECVMapping/blob/bb4113152caf953ef18ef0ce31ae38dc0cdff2f1/T1_ECVMapping/T1_ECVMapping.py#L624): In MatchMatrixs, the returned arrays use the loop variable k left over from an earlier loop instead of the intended count, and the first-axis slice is cut using an in-plane dimension. Line 627 cuts axis 0 using DimE[1]/DimN[1] (row count). Lines 638 and 646 use k from the previous for loop, which equals DimN[0]-1 or DimE[0]-1 rather than a matched slice count. Results can have mismatched slice counts or wrong rows, silently producing an incorrect ECV map.
   ```
         if (DimE[1:3] == DimN[1:3]):
@@ -73,7 +73,7 @@ single; category soundness; raised by haiku
   Suggestion: Compute the common slice count explicitly (min of DimN[0], DimE[0]) and slice both arrays on that axis; avoid reusing loop variables across branches. Add a unit test with mismatched shapes.
 
 ### D4. scipy.interpolate.interp2d is removed in recent SciPy, breaking the mismatched-geometry path
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`T1_ECVMapping/T1_ECVMapping.py:633`](https://github.com/RivettiLuciano/SlicerT1_ECVMapping/blob/bb4113152caf953ef18ef0ce31ae38dc0cdff2f1/T1_ECVMapping/T1_ECVMapping.py#L633): MatchMatrixs calls interpolate.interp2d when the in-plane dimensions differ. interp2d was deprecated and removed in SciPy 1.14, so with a Slicer build that ships newer SciPy, ECV creation fails with AttributeError on this path. Users with matched geometry are not affected.
   ```
         if DimE[1] > DimN[1]:  ## I concidered a square image
@@ -84,15 +84,15 @@ single; category soundness; raised by haiku
   Suggestion: Replace interp2d with scipy.interpolate.RegularGridInterpolator or map_coordinates, and test the path with mismatched geometries.
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D6. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (ok, minor, concern)**
 Ratings: deepseek ok, flash-lite minor, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

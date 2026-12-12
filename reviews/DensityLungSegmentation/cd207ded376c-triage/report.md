@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Multi-minute computation runs on the GUI thread with no progress or error handling
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`LungCTGMMSegmentation/LungCTGMMSegmentation.py:135`](https://github.com/pzaffino/SlicerDensityLungSegmentation/blob/cd207ded376cdac2e8bc9c3850fe3cac55024887/LungCTGMMSegmentation/LungCTGMMSegmentation.py#L135): The button itself warns 'Apply (it can take some minutes)' (line 111) but run() is called directly from the GUI callback, so Slicer freezes for the whole thresholding, connected-component labelling, morphological closing, GMM prediction and closed-surface creation, with no progress bar and no way to cancel; users typically conclude Slicer has hung. Exceptions raised in run() (e.g. 'Error in lung segmentation' at line 275, or a scikit-learn unpickling error) propagate out of the Qt slot, so the user only sees a Python console traceback.
   ```
     def onApplyButton(self):
@@ -37,7 +37,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the pipeline in a CLI or a worker thread with slicer.util.ProgressDialog / qSlicerCoreApplication feedback, disable the button while running, and wrap run() in try/except that reports failures with slicer.util.errorDisplay or a message box.
 
 ### D2. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

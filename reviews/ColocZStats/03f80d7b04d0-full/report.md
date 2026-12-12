@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-03T21:52:47Z; cost $1.02
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -146,7 +147,7 @@ partial; category soundness; raised by gemini, gpt; outcome after cross-examinat
 - gemini on re-check: **real: yes, major**: In ColocZStats/ColocZStats.py line 119, `slicer.mrmlScene.AddObserver(slicer.vtkMRMLScene.NodeAddedEvent, self.onNodeAdded)` registers a scene observer directly on `slicer.mrmlScene` rather than using `self.addObserver(...)` from `VTKObservationMixin`, so `self.removeObservers()` in `cleanup()` (line 362) never removes it. Moreover, while active, `onNodeAdded` triggers `createVolumesForChannels` for every scalar volume added to the scene in any module, showing warning popups for non-TIFFs (lines 767-776) or removing incompatible TIFF nodes (lines 830-880).
 
 ### D8. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: concern (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, minor**: I found no malicious behavior, data exfiltration, network servers, or unsafe deserialization in the parts I read. The findings are runtime pip installs, the global warning filter, overwriting of the extension's own outputs, and removal of unsupported TIFF nodes from the scene. None is a concrete path to harm. I rate safety minor, not blocking. I did not audit the whole 1852-line file.
 - gpt on re-check: **rating blocking**: Blocking safety rating: ColocZStats/ColocZStats.py:835-837 reads "            msg.setStandardButtons(qt.QMessageBox.Ok)\n            msg.exec_()\n            slicer.mrmlScene.RemoveNode(node)"; existing scalar volumes are processed on setup (133-136), so an unsupported TIFF's unsaved scene state can be lost. Repeated output overwriting is independently supported by 1503-1504. I inspected these paths, scene observer handling, CMake files, README, and searched source for network and execution APIs; external dependency behavior and the exact source revision were not independently verified. 🔴 Do not merge yet: prevent unintended scene-node removal and result overwrites.

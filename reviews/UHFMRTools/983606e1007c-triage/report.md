@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. add_subdirectory(Modules) has no Modules/CMakeLists.txt — extension cannot configure/build
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`BackgroundNoiseSuppression/CMakeLists.txt:33`](https://github.com/harellab/SlicerUHFMRTools/blob/983606e1007c4f41d24f67c735ef75431fd0a017/BackgroundNoiseSuppression/CMakeLists.txt#L33): This call is outside the if(BUILD_TESTING) block, so it always runs. The repository listing for BackgroundNoiseSuppression/Modules/ shows only __init__.py and mp2rage_contrasts.py; there is no CMakeLists.txt there. CMake aborts with 'The source directory .../BackgroundNoiseSuppression/Modules does not contain a CMakeLists.txt file', so the extension cannot be built from the catalog entry and no user can install it. (If the file exists but was invisible to my listing tool, this should be verified by a build.)
   ```
   add_subdirectory(Modules)
@@ -41,18 +41,18 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Either remove the add_subdirectory(Modules) line, or add a Modules/CMakeLists.txt that installs __init__.py and mp2rage_contrasts.py via slicerMacroBuildScriptedModule (SCRIPTS or the module's Python sources). If the module is meant to import mp2rage_contrasts, install it and fix the import (see the commented-out line in BackgroundNoiseSuppression.py).
 
 ### D2. LICENSE.txt listed but could not be verified
-severity dispute; category license; raised by deepseek, haiku
+severity dispute; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, low confidence, quote no quote) [`LICENSE.txt`](https://github.com/harellab/SlicerUHFMRTools/blob/983606e1007c4f41d24f67c735ef75431fd0a017/LICENSE.txt): The file exists (1079 bytes, consistent with a short permissive license) but read_file reported it as binary, so I could not confirm that the terms permit redistribution of the extension. This is a review limitation, not a verified defect; the sample data it downloads lives in a separate repository whose license was also not inspected.
   Suggestion: Confirm the license text and that the SlicerDataRepository sample data is redistributable.
 - **haiku** (major, low confidence, quote no quote) [`LICENSE.txt`](https://github.com/harellab/SlicerUHFMRTools/blob/983606e1007c4f41d24f67c735ef75431fd0a017/LICENSE.txt): The repository file index lists LICENSE.txt at the root, but the read and search tools could not open it, so I could not confirm the license terms that govern distribution of the extension. Permission to distribute must be confirmed by the reviewer or author before acceptance.
   Suggestion: Confirm LICENSE.txt is readable and contains a distribution-permitting license (e.g., MIT, BSD, Apache). Add a license header to the Python sources if desired.
 
 ### D3. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Apply button always fails: segmentMesh returns None but is unpacked
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FMM/FMM.py:324`](https://github.com/dmolony3/SlicerFractionalMyocardialMass/blob/b8d055933783c33f5c6e239b3790b38eeb8b2517/FMM/FMM.py#L324): FMMLogic.segmentMesh (FMM/FMM.py:505-586) has no return statement; it mutates outputModel/outputTable in place. Unpacking its None result raises TypeError, which tryWithErrorDisplay turns into a 'Failed to compute results.' dialog, and the following line 327 then raises NameError on the undefined outputMesh. Every GUI run therefore ends in an error and no display setup (colouring, MMAR table, layout) ever happens.
   ```
               outputTable, outputMesh = self.logic.segmentMesh(self.ui.inputModelSelector.currentNode(), self.ui.inputLCAMarkupSelector.currentNode(),
@@ -36,7 +36,7 @@ single; category soundness; raised by deepseek
   Suggestion: Call segmentMesh without unpacking (or make it return the nodes) and move the display code inside the try block.
 
 ### D2. Declared SlicerVMTK dependency contradicts EXTENSION_DEPENDS "NA"
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FMM/FMM.py:24`](https://github.com/dmolony3/SlicerFractionalMyocardialMass/blob/b8d055933783c33f5c6e239b3790b38eeb8b2517/FMM/FMM.py#L24): CMakeLists.txt:16 sets EXTENSION_DEPENDS "NA" and the catalog entry has build_dependencies [], so SlicerVMTK is not installed with this extension, yet the module declares it as a dependency and README.md:51-54 states both SegmentMesher and SlicerVMTK are 'automatically installed'. The module test also imports ExtractCenterline (FMM/FMM.py:614), which only exists with SlicerVMTK, so the test fails on a clean install.
   ```
           self.parent.dependencies = ["SlicerVMTK"]
@@ -51,7 +51,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Replace with the actual acknowledgements for this extension.
 
 ### D3. Runtime dependencies are declared inconsistently
-single; category packaging; raised by haiku
+single; category packaging; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`CMakeLists.txt:16`](https://github.com/dmolony3/SlicerFractionalMyocardialMass/blob/b8d055933783c33f5c6e239b3790b38eeb8b2517/CMakeLists.txt#L16): The module declares SlicerVMTK as a dependency and the README says SegmentMesher and SlicerVMTK are installed automatically. The catalog entry has empty build_dependencies and CMakeLists.txt sets EXTENSION_DEPENDS to "NA". Users may therefore get an extension whose test and documented workflow need ExtractCenterline (from SlicerVMTK) but which does not install or declare it. The test imports ExtractCenterline at line 614, so the test fails without it.
   ```
   set(EXTENSION_DEPENDS "NA") # Specified as a list or "NA" if no dependencies
@@ -59,7 +59,7 @@ single; category packaging; raised by haiku
   Suggestion: Set EXTENSION_DEPENDS to "SlicerVMTK" (and SegmentMesher if it is truly required) and mirror this in the catalog build_dependencies, or remove the claim from the README and the parent.dependencies line if the dependency is optional.
 
 ### D4. Sample-data downloader executes an arbitrary setup.py from a user-chosen folder
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FMM/FMM.py:51`](https://github.com/dmolony3/SlicerFractionalMyocardialMass/blob/b8d055933783c33f5c6e239b3790b38eeb8b2517/FMM/FMM.py#L51): downloadSampleDataInFolder is registered as the customDownloader for the RCA and LCA sample data (FMM/FMM.py:83, 102). When a user loads that sample data (or runs the module test, FMM/FMM.py:618), a folder chooser opens and any file named setup.py in the chosen folder is imported and executed with full Slicer privileges. A user who picks a shared/network folder, a download folder, or a colleague's data folder runs whatever code is there, with no warning and no relation to the module's advertised function. Nothing in the repository ships such a setup.py, so this is dead code that only creates an execution path.
   ```
         filepath=destFolderPath+"/setup.py"
@@ -80,7 +80,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Remove the setup.py execution entirely. If a post-download hook is really needed, ship it inside the extension and never execute files from user-selected folders.
 
 ### D5. qt and importlib are used but never imported
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FMM/FMM.py:38`](https://github.com/dmolony3/SlicerFractionalMyocardialMass/blob/b8d055933783c33f5c6e239b3790b38eeb8b2517/FMM/FMM.py#L38): The module imports only logging, os, vtk and slicer (FMM/FMM.py:1-8); `qt` (lines 40, 42) and `importlib` (line 53) are never imported. Any call to downloadSampleDataInFolder raises NameError, so the RCA/LCA sample data and the module test cannot work as written.
   ```
         savedDirectory = slicer.app.userSettings().value(
@@ -90,15 +90,15 @@ single; category soundness; raised by deepseek
   Suggestion: Add `import qt` and `import importlib` at the top of the module (or remove the code that needs them).
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

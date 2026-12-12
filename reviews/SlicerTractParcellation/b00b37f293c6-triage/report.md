@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. MODULE_NAME typo makes the build reference a nonexistent Python file
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`AnatomicalTractParcellation/CMakeLists.txt:2`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/CMakeLists.txt#L2): The module directory contains `AnatomicalTractParcellation.py`, but CMake sets `MODULE_NAME` to `AnatomcalTractParcellation` (missing 'i'). `MODULE_PYTHON_SCRIPTS` therefore resolves to `AnatomcalTractParcellation.py`, which does not exist, so CMake configuration of the extension fails (cannot find source file) and no module is produced. The catalog entry is therefore not mechanically usable.
   ```
   set(MODULE_NAME AnatomcalTractParcellation)
@@ -50,7 +50,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Rename the script to match MODULE_NAME, or set MODULE_NAME to AnatomicalTractParcellation and make the UI/icon names consistent. Re-check slicer_add_python_unittest on line 27.
 
 ### D2. Atlas download references undefined variable and always fails
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:542`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L542): `downloadAtlas()` passes the extension's own `Resources` folder as the destination, i.e. inside the Slicer installation. For system-wide or read-only installs the download fails, and the data is not in a user-chosen or per-user location; the atlas is also not cleaned up or versioned by the extension.
   ```
       atlasBasepath = os.path.join(os.path.abspath(os.path.dirname(__file__)), "Resources")
@@ -64,7 +64,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Define location (os.name == 'nt' -> 'Scripts', else 'bin') inside downloadAtlas, and handle the missing-script case by stopping instead of continuing.
 
 ### D3. CPU-count probe raises during widget setup on Linux and recent Windows
-partial; category soundness; raised by deepseek, flash-lite
+partial; category soundness; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:338`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L338): `setup()` runs `sysctl -n hw.ncpu` for every posix system; on Linux that key does not exist, so `subprocess.check_output` raises `CalledProcessError` and the module widget fails to build. On Windows, `wmic` is deprecated/removed in recent Windows 11 builds, giving the same failure, and `available_cores` is left unbound if neither branch matches. The module is therefore unusable on Linux out of the box.
   ```
         if os.name == 'posix':
@@ -81,7 +81,7 @@ partial; category soundness; raised by deepseek, flash-lite
   Suggestion: Use `os.cpu_count()` to reliably and safely obtain the number of available CPU cores across platforms without spawning shell processes.
 
 ### D4. Deletes unrelated scene nodes whose name starts with 'cluster'
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:817`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L817): After processing, the code iterates all MRML nodes and removes every node whose name starts with `cluster`, regardless of whether the extension created it. A user who has loaded their own node named e.g. 'cluster_tracts' loses it from the scene without confirmation; the node is also removed while iterating the scene's node collection.
   ```
       scene = slicer.mrmlScene
@@ -94,7 +94,7 @@ single; category safety; raised by deepseek
   Suggestion: Track the node IDs created by this run and remove only those, or skip the removal entirely.
 
 ### D5. Depends on SlicerDMRI's FiberTractMeasurements module without declaring it
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:1123`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L1123): The pipeline calls slicer.modules.fibertractmeasurements.path, which exists only if the SlicerDMRI extension is installed. The extension declares no dependencies in CMake (EXTENSION_DEPENDS 'NA') or in the catalog entry (build_dependencies []), so users get an AttributeError at the diffusion-measurement stage after the expensive registration and clustering steps have already run.
   ```
   FiberTractMeasurementsCLI = slicer.modules.fibertractmeasurements.path #find and store the path of cli-module "FiberTractMeasurements"
@@ -102,7 +102,7 @@ single; category soundness; raised by haiku
   Suggestion: Declare SlicerDMRI in EXTENSION_DEPENDS and build_dependencies (and self.parent.dependencies), or check for the module before starting the pipeline.
 
 ### D6. Module class name does not match the registered module name
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:21`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L21): Slicer's scripted-module loader instantiates the class whose name equals the module name. The script defines `class AnatomicalTractParcellation(ScriptedLoadableModule)` and `class AnatomicalTractParcellationWidget`, while the module is registered as `AnatomcalTractParcellation`; even after fixing the file name, the module would fail to load with 'no module class found'.
   ```
   class AnatomicalTractParcellation(ScriptedLoadableModule):
@@ -110,7 +110,7 @@ single; category packaging; raised by deepseek
   Suggestion: Make the CMake `MODULE_NAME`, the script file name, the UI file name and the Python class names all identical.
 
 ### D7. Undefined names `run_registration` and `location`
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:956`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L956): In the 'affine + nonlinear' branch, `registration_output = run_registration(commandLine)` calls a function that is never defined, so that registration mode always raises `NameError` after the first affine step. In `downloadAtlas()`, `location` is undefined on line 537; the resulting `NameError` is swallowed by the broad `except`, leaving the metadata-derived path in place, which hides the defect and makes the behaviour accidental.
   ```
       elif RegMode == "affine + nonlinear":
@@ -123,7 +123,7 @@ single; category soundness; raised by deepseek
   Suggestion: Remove the undefined call (use `launchConsoleProcess`/`logProcessOutput` like the other steps) and define `location` before use in `downloadAtlas()`.
 
 ### D8. Unpinned pip install from a git branch plus global git config changes
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:521`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L521): `installWMA()` installs `git+https://github.com/SlicerDMRI/whitematteranalysis.git` (branch tip, no version/hash) into Slicer's shared Python, so every user gets whatever code is on that branch at install time and the result is not reproducible; WMA's own dependencies (numpy/scipy/dipy etc.) are installed into the same environment and may conflict with or downgrade packages Slicer bundles. The same function also permanently rewrites the user's global git configuration (`http.version`, `http.postBuffer`) outside Slicer.
   ```
     def installWMA():
@@ -143,7 +143,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Pass the settings per command via environment (GIT_CONFIG_* variables) or only in the process that needs them; do not write to the global config, or ask the user first.
 
 ### D9. Unpinned pip install of WMA from GitHub HEAD into Slicer's Python
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`AnatomicalTractParcellation/AnatomicalTractParcellation.py:527`](https://github.com/SlicerDMRI/SlicerTractParcellation/blob/b00b37f293c698e028a0b399d82f4eec9b1eb9c3/AnatomicalTractParcellation/AnatomicalTractParcellation.py#L527): WMA is installed from the moving master branch of a GitHub repository with no version pin or hash. Whatever is at HEAD is executed in Slicer's Python, and its dependencies can change or downgrade packages Slicer bundles. The user confirms via a dialog, but the dialog does not disclose the source or version.
   ```
   slicer.util.pip_install('git+https://github.com/SlicerDMRI/whitematteranalysis.git')
@@ -151,11 +151,11 @@ single; category safety; raised by haiku
   Suggestion: Pin to a tagged release or commit, and check that its requirements do not downgrade Slicer-bundled packages (numpy, vtk, etc.).
 
 ### D10. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D11. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 

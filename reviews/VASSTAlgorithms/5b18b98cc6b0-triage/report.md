@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Anisotropic solver multiplies a 3×n matrix by a 3×3 diagonal (invalid for n≠3)
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`PointToLineRegistration/Logic/vtkPointToLineRegistration.cpp:402`](https://github.com/VASST/VASSTAlgorithms/blob/5b18b98cc6b0d54f48880c19f9a940d661730312/PointToLineRegistration/Logic/vtkPointToLineRegistration.cpp#L402): B is 3×n (line 389: `vtkeigen::MatrixXd B = mY * mX.transpose();`), so `(R.transpose()*B).diagonal()` has only 3 entries and `.asDiagonal()` is 3×3. The product `B * (3×3)` requires n==3; for any other number of point/line pairs Eigen triggers an assertion in debug builds and reads out of bounds in release builds, producing garbage rotations or a crash. This is reachable whenever a caller selects anisotropic mode via SetLandmarkRegistrationModeToAnisotropic().
   ```
         vtkeigen::JacobiSVD<vtkeigen::MatrixXd> svd1(B * ((R.transpose()*B).diagonal()).asDiagonal(), vtkeigen::ComputeThinU | vtkeigen::ComputeThinV);
@@ -36,7 +36,7 @@ single; category soundness; raised by deepseek
   Suggestion: Use the intended per-column scaling (e.g. build an n×n diagonal from the column norms of R.transpose()*B, or apply the weights column-wise) and add a test with more than three point/line pairs in anisotropic mode.
 
 ### D2. Iterative solvers loop without an iteration cap and can hang Slicer
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PointToLineRegistration/Logic/vtkPointToLineRegistration.cpp:263`](https://github.com/VASST/VASSTAlgorithms/blob/5b18b98cc6b0d54f48880c19f9a940d661730312/PointToLineRegistration/Logic/vtkPointToLineRegistration.cpp#L263): The ICP loop exits only when the Frobenius-norm change drops below Tolerance (default 1e-4). With degenerate input (duplicate points, zero-length direction vectors, collinear configurations) the residual can stagnate above tolerance and the loop never terminates. The same pattern exists in AnisotropicPoint2Line at line 384 (`while (err > tol)`) and in the nested loop at line 400 (`while (err2 > tol)`). Because CalculateRegistration() is called synchronously from the module logic, a non-converging case freezes the whole Slicer GUI with no way to cancel.
   ```
       while (outError > this->Tolerance)
@@ -52,7 +52,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add a maximum iteration count, return an error or NaN flag when it is exceeded, and check the inputs for NaN/inf. Apply the same fix to the inner `while (err2 > tol)` loop at line 400 and the outer loop at line 384.
 
 ### D3. LinesIntersection requires unit directions but does not normalize or check them
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`LinesIntersection/Logic/vtkSlicerLinesIntersectionLogic.cxx:82`](https://github.com/VASST/VASSTAlgorithms/blob/5b18b98cc6b0d54f48880c19f9a940d661730312/LinesIntersection/Logic/vtkSlicerLinesIntersectionLogic.cxx#L82): The solver builds R from d*d^T, which is only a projection when |d|=1. AddLine accepts any direction and the code never normalizes it, so non-unit input silently yields a wrong intersection point and error value. The header comment states the requirement, but nothing enforces it.
   ```
     LineOrigins.push_back(vnl_matrix<double>(3, 1, 3, origin));
@@ -61,7 +61,7 @@ single; category soundness; raised by haiku
   Suggestion: Normalize each direction in AddLine (rejecting zero-length vectors), or document and check the requirement explicitly.
 
 ### D4. Parallel-line check misses anti-parallel lines and singular systems are not guarded
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`LinesIntersection/Logic/vtkSlicerLinesIntersectionLogic.cxx:129`](https://github.com/VASST/VASSTAlgorithms/blob/5b18b98cc6b0d54f48880c19f9a940d661730312/LinesIntersection/Logic/vtkSlicerLinesIntersectionLogic.cxx#L129): Only identical direction vectors are rejected; a line with direction d and another with -d are equally parallel and make the normal matrix R singular. `vnl_inverse<double>(R)` at line 157 then returns a meaningless inverse and Update() returns a bogus intersection point with no error, which a caller may use as a calibration result.
   ```
         if (vtkMathUtilities::FuzzyCompare(*first[0][0], *next[0][0]) &&
@@ -78,11 +78,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Test |d_i x d_j| (or the determinant of R) against a tolerance instead of component equality, and return nullptr with vtkErrorMacro when R is singular.
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

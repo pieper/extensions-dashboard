@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Exact numpy pin installed into Slicer's shared Python environment
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py:995`](https://github.com/murong-xu/SlicerCADSWholeBodyCTSeg/blob/d06eaf8b2c5b3800227d38266ffbc24f8024a5ed/CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py#L995): numpy is bundled with Slicer. Installing an exact pin on the first Apply silently replaces the numpy that Slicer and every other installed extension use, for the rest of that Slicer installation. If the Slicer version ships a different numpy (e.g. numpy 2.x in newer previews), other extensions that were built against it can break even though the user never intended to change them. The index policy lists exact pinning/downgrading of bundled packages such as numpy as a request-changes item.
   ```
           base_packages = [
@@ -49,7 +49,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Do not pin packages Slicer bundles; only install a version when the installed one is incompatible, and check the installed version first. Document the dependency on a specific numpy if it is truly required.
 
 ### D2. Downgrades dynamic_network_architectures shared with the NNUNet extension
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py:1110`](https://github.com/murong-xu/SlicerCADSWholeBodyCTSeg/blob/d06eaf8b2c5b3800227d38266ffbc24f8024a5ed/CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py#L1110): dynamic_network_architectures is a dependency of nnunetv2, which the NNUNet extension installs and other nnU-Net based extensions rely on. Forcing 0.2.0 whenever the installed version is 0.4 (or anything else that raises PackageNotFoundError) can break the NNUNet extension and other nnU-Net modules for the same user, in the same shared environment.
   ```
               if version.parse(installed_version) == version.parse("0.4"):
@@ -61,7 +61,7 @@ single; category environment; raised by deepseek
   Suggestion: Report the incompatibility to the user and let them resolve it via the NNUNet extension, or coordinate the required version with the NNUNet extension instead of silently downgrading.
 
 ### D3. Installer edits the METADATA of installed packages and installs dependencies by hand, bypassing pip resolution
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py:846`](https://github.com/murong-xu/SlicerCADSWholeBodyCTSeg/blob/d06eaf8b2c5b3800227d38266ffbc24f8024a5ed/CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py#L846): pipInstallSelectiveFromURL installs CADS with --no-deps, rewrites its METADATA file in place to remove requirements, and then installs the remaining requirements one by one. Pip's dependency resolver is bypassed, so conflicts are not checked and the installed metadata no longer matches the real requirements. This can leave the environment inconsistent for other extensions.
   ```
   with open(metadataPath.locate(), "r+", encoding="latin1") as file:
@@ -72,7 +72,7 @@ single; category environment; raised by haiku
   Suggestion: Install with pip's normal resolver, using constraints that exclude the packages Slicer provides, instead of editing installed metadata. If editing is unavoidable, document it and verify with pip check.
 
 ### D4. Multiple packages are pip-installed into the shared environment, including exact pins, without a confirmation for the initial install
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py:1054`](https://github.com/murong-xu/SlicerCADSWholeBodyCTSeg/blob/d06eaf8b2c5b3800227d38266ffbc24f8024a5ed/CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py#L1054): On the first Apply, the module downloads and installs the CADS package from a GitHub zip and its dependencies, with several-minute installs, with no user confirmation. It also installs exact versions of acvl_utils, TPTBox and dynamic_network_architectures. These changes persist in the shared Slicer environment and can conflict with other extensions. Only the update path asks the user (line 1046).
   ```
   self.log(f'CADS Python package is required. Installing it from {self.cadsPythonPackageDownloadUrl}... (it may take several minutes)')
@@ -84,7 +84,7 @@ single; category environment; raised by haiku
   Suggestion: Ask for explicit user confirmation before the large first-time install and before exact-version installs, and mention the packages to be installed in the UI. Avoid installing into the shared environment without consent.
 
 ### D5. UnboundLocalError after a failed processing run
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py:359`](https://github.com/murong-xu/SlicerCADSWholeBodyCTSeg/blob/d06eaf8b2c5b3800227d38266ffbc24f8024a5ed/CADSWholeBodyCTSeg/CADSWholeBodyCTSeg.py#L359): segmentationNodes is assigned only inside the 'with slicer.util.tryWithErrorDisplay(...)' block. tryWithErrorDisplay catches the exception and returns, so execution continues to line 431 where segmentationNodes is undefined, raising UnboundLocalError. The user sees the real error plus a second, confusing traceback instead of a clean failure message.
   ```
           self.ui.statusLabel.appendPlainText(
@@ -94,19 +94,19 @@ single; category soundness; raised by deepseek
   Suggestion: Initialize segmentationNodes = [] before the with-block, or return from onApplyButton inside the error path.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

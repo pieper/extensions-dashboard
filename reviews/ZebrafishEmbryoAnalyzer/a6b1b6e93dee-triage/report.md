@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. All model weights are marked LICENSE_PENDING in the manifest
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ZebrafishEmbryoAnalyzer/ZebrafishEmbryoAnalyzerLib/model_manifest.py:58`](https://github.com/MarkDanielArndt/SlicerZebrafishEmbryoAnalyzer/blob/a6b1b6e93dee7e00f5e5eccb698ec4100423781d/ZebrafishEmbryoAnalyzer/ZebrafishEmbryoAnalyzerLib/model_manifest.py#L58): The module's core function depends on ten model files downloaded from huggingface.co/markdanielarndt/*, and the manifest's own header (line 11) says 'Licenses are "LICENSE_PENDING" until confirmed'. README.md:322-325 defers to the model cards. Distribution permission for the material the extension fetches is therefore unconfirmed by the submission itself; the code is Apache-2.0 but the weights are the substance of the tool.
   ```
   "license": "LICENSE_PENDING",
@@ -41,7 +41,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Confirm the license on each Hugging Face model card (markdanielarndt/Zebrafish_Segmentation and markdanielarndt/Classification), record the SPDX identifier in model_manifest.py, and state any non-commercial or research-only restriction in the README and the Slicer help text.
 
 ### D2. Catalog entry build_dependencies is empty while the extension declares EXTENSION_DEPENDS "PyTorch"
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:11`](https://github.com/MarkDanielArndt/SlicerZebrafishEmbryoAnalyzer/blob/a6b1b6e93dee7e00f5e5eccb698ec4100423781d/CMakeLists.txt#L11): The submitted catalog entry has "build_dependencies": [], but the extension's own CMakeLists declares PyTorch as an extension dependency. The index uses build_dependencies to build/package dependency extensions, so the entry and the source disagree about what the extension needs; the packaged extension can be produced without the PyTorch extension it depends on, and the mismatch is exactly the kind of 'demonstrably wrong setting' the admission rules ask to block on.
   ```
   set(EXTENSION_DEPENDS "PyTorch")
@@ -54,7 +54,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Add "PyTorch" to build_dependencies in the catalog entry so it matches EXTENSION_DEPENDS, or justify the difference.
 
 ### D3. macOS install path downgrades numpy, which Slicer bundles and shares with all extensions
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ZebrafishEmbryoAnalyzer/ZebrafishEmbryoAnalyzerLib/dependency_installer.py:43`](https://github.com/MarkDanielArndt/SlicerZebrafishEmbryoAnalyzer/blob/a6b1b6e93dee7e00f5e5eccb698ec4100423781d/ZebrafishEmbryoAnalyzer/ZebrafishEmbryoAnalyzerLib/dependency_installer.py#L43): On macOS, install_packages() appends "numpy<2" to the pip requirements (lines 282-283) and runs slicer.util.pip_install on Slicer's own interpreter. Any user who confirms the install dialog gets numpy replaced in the shared environment, which affects every other extension and Slicer itself, not just this module. The code comments acknowledge the PyTorch extension applies the same constraint, but doing it from a third-party extension means the downgrade happens even for users who never open the module again after one run.
   ```
   NUMPY_TORCH_SPEC = "numpy<2"
@@ -68,15 +68,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Prefer the PyTorch extension's own numpy constraint, which the README says it already applies. Otherwise, make the numpy downgrade an explicit, separately-confirmed step, and tell the user that it affects Slicer's shared environment.
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

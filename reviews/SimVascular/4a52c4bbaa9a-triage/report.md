@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. SeqSeg downgrades Slicer's bundled NumPy to <2
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`SeqSeg/seqseg.py:2839`](https://github.com/SimVascular/SlicerSimVascular/blob/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SeqSeg/seqseg.py#L2839): Pressing Run SeqSeg replaces the NumPy that Slicer bundles with a 1.x build, and a pip constraint file (`numpy<2`, line 2512) is then applied to every subsequent install. Any other extension or Slicer component built against NumPy 2 breaks in that installation, including for users who never open SeqSeg. The policy lists downgrading or exactly pinning packages Slicer bundles (numpy named explicitly) as blocking.
   ```
   numpy_version_str = importlib.metadata.version("numpy")
@@ -45,7 +45,7 @@ partial; category environment; raised by deepseek, haiku
   ```
 
 ### D2. SeqSeg installs PyTorch itself via light-the-torch with an exact pin
-severity dispute; category environment; raised by deepseek, flash-lite, haiku
+severity dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote partly verified) [`SeqSeg/seqseg.py:2618`](https://github.com/SimVascular/SlicerSimVascular/blob/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SeqSeg/seqseg.py#L2618): When the PyTorch extension is not installed, `_installTorchWithoutExtension` pip-installs light-the-torch from a GitHub main-branch zip and then runs `light_the_torch install torch==2.2.2 torchvision==0.17.2 numpy<2` into Slicer's shared Python (requiredTorchVersion = "2.2.2" at line 2827). The index policy names direct use of light-the-torch and exact torch pins as blocking, because the wheel is chosen outside PyTorchUtils and can mismatch the Slicer build; it also affects every other extension in that Slicer installation.
   ```
   slicer.util.pip_install("https://github.com/Slicer/light-the-torch/archive/main.zip")
@@ -66,7 +66,7 @@ severity dispute; category environment; raised by deepseek, flash-lite, haiku
   ```
 
 ### D3. SeqSeg pip-installs nnunetv2, which pulls torch from PyPI
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`SeqSeg/seqseg.py:2696`](https://github.com/SimVascular/SlicerSimVascular/blob/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SeqSeg/seqseg.py#L2696): The policy explicitly names `nnunetv2` as a package that must not be pip-installed because it pulls torch from PyPI, and requires the NNUNet extension's install logic instead. Here the module installs nnunetv2 recursively with a hand-maintained skip list (lines 2637-2656) and additionally installs imagecodecs and acvl-utils pins (lines 2719, 2735) into Slicer's Python. The user is asked once via confirmOkCancelDisplay (line 2929), but the resulting environment is still modified outside the supported installers.
   ```
   def _installNnunetWithoutExtension(self, nnunetRequirement):
@@ -79,7 +79,7 @@ single; category environment; raised by deepseek
   Suggestion: Depend on the NNUNet extension (declare it in `build_dependencies`/`EXTENSION_DEPENDS`) and use `SlicerNNUNetLib.InstallLogic`; remove the pip fallback path.
 
 ### D4. SDFStent pip-installs svmorph into Slicer's Python without asking
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SDFStent/SDFStent.py:422`](https://github.com/SimVascular/SlicerSimVascular/blob/4a52c4bbaa9a500f0012c8488331e9546a1abc74/SDFStent/SDFStent.py#L422): The first click on Update silently installs `svmorph` and all of its declared dependencies into Slicer's shared Python, with no confirmation dialog and no skip list, so pip may replace packages Slicer bundles. Docs/SDFStent.md:22 tells users this may take minutes to download packages, but nothing asks them first. This affects every extension in that Slicer installation.
   ```
   self._appendLog(_("svmorph is not installed. Installing svmorph..."))

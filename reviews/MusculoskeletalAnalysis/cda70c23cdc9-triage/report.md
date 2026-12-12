@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Intervertebral disc center/height uses the wrong axis index
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`CLI/IntervertebralAnalysis/IntervertebralAnalysis.py:57`](https://github.com/WashUMusculoskeletalCore/Slicer-MusculoskeletalAnalysis/blob/cda70c23cdc9563aa09bd6148c10d0b3c65b8aeb/CLI/IntervertebralAnalysis/IntervertebralAnalysis.py#L57): `maskData[1]` indexes the volume instead of `np.nonzero(maskData)[1]`, so the y-center is the mean of a single 2D slice's coordinates, and if the chosen column contains no mask voxels np.max/np.min raise on an empty sequence. The disc-height result is therefore arbitrary rather than a center height. Errors surface to the user via tryWithErrorDisplay, hence minor.
   ```
       xcent = int(np.rint(np.mean(np.nonzero(maskData)[0])))
@@ -44,7 +44,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Compute the y-center from the nonzero coordinates of the mask in the x-slice, e.g. np.nonzero(maskData)[1], and add a regression test with a known disc phantom.
 
 ### D2. Rotating-calipers width uses wrong coordinates (distance and diameter bugs)
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`CLI/MusculoskeletalAnalysisCLITools/width.py:39`](https://github.com/WashUMusculoskeletalCore/Slicer-MusculoskeletalAnalysis/blob/cda70c23cdc9563aa09bd6148c10d0b3c65b8aeb/CLI/MusculoskeletalAnalysisCLITools/width.py#L39): In the n==2 branch, the distance uses hull[1][1] where it should use hull[1][1]-hull[0][1], so the y term is wrong. In the main loop, the y term uses hull[i][0]-hull[j][1] instead of hull[i][1]-hull[j][1]. Annulus and nucleus widths reported by IntervertebralAnalysis are therefore incorrect, not merely approximate.
   ```
   return math.sqrt((hull[0][0]-hull[1][0])**2+(hull[1][0]-hull[1][1])**2)
@@ -54,7 +54,7 @@ single; category soundness; raised by haiku
   Suggestion: Fix the coordinate differences (y terms use index 1 on both points) and add unit tests against known polygons.
 
 ### D3. crop() never applies the one-voxel margin on the low side (no-op comparison)
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`CLI/MusculoskeletalAnalysisCLITools/crop.py:13`](https://github.com/WashUMusculoskeletalCore/Slicer-MusculoskeletalAnalysis/blob/cda70c23cdc9563aa09bd6148c10d0b3c65b8aeb/CLI/MusculoskeletalAnalysisCLITools/crop.py#L13): `low==low-1` compares instead of assigning, so the low bound is never lowered. The crop still works (it just does not include the intended 1-voxel border); any measurement computed from the cropped volume is slightly tighter than documented. Not a safety issue, but the intended behavior is not implemented.
   ```
           # Leave 1 space between shape and new edge unless the shape was already on the edge
@@ -70,7 +70,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use 'low = low - 1' and add a test that asserts the cropped shape includes the margin.
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Log helper passes a method object instead of the scrollbar maximum, breaking log output and Apply/Install
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`PolycysticKidneySeg/SlicerPKDIALib/Widget.py:122`](https://github.com/conze/SlicerPolycysticKidneySeg/blob/3d9623a88225d8fcebe92922b09dcbe6bf91951e/PolycysticKidneySeg/SlicerPKDIALib/Widget.py#L122): moveTextEditToEnd uses `.maximum` without calling it. onProgressInfo calls this helper on every message, and onApply and onInstall call onProgressInfo before any inference. In PythonQt the `maximum` attribute is a callable, so setValue receives a non-integer and raises. The user would see the Apply or Install action fail before segmentation starts. I could not run this, so confidence is medium.
   ```
   textEdit.verticalScrollBar().setValue(textEdit.verticalScrollBar().maximum)
@@ -36,7 +36,7 @@ single; category soundness; raised by haiku
   Suggestion: Use `textEdit.verticalScrollBar().maximum()` (call the method), and verify on a Slicer build that Apply reaches inference.
 
 ### D2. Multi-minute inference runs on the GUI thread without progress or cancel
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`PolycysticKidneySeg/SlicerPKDIALib/Widget.py:82`](https://github.com/conze/SlicerPolycysticKidneySeg/blob/3d9623a88225d8fcebe92922b09dcbe6bf91951e/PolycysticKidneySeg/SlicerPKDIALib/Widget.py#L82): onApply calls applySegmentation synchronously from the button slot; the slice loop in PKDIA.py:53-85 never calls processEvents, so Slicer's UI is frozen for the whole run (README says "several minutes"). Users cannot cancel, and the window may be reported as unresponsive. Additionally only RuntimeError is caught (line 156), so an OSError from nibabel or a torch error propagates and leaves all buttons disabled because _setButtonsEnabled(True) at line 158 is never reached.
   ```
               try:
@@ -53,7 +53,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add a license or terms-of-use statement for the weights (and any data restrictions) in the repository and release notes.
 
 ### D3. Unconfirmed pip installs of Slicer-bundled packages (numpy, scikit-image)
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`PolycysticKidneySeg/SlicerPKDIALib/InstallLogic.py:31`](https://github.com/conze/SlicerPolycysticKidneySeg/blob/3d9623a88225d8fcebe92922b09dcbe6bf91951e/PolycysticKidneySeg/SlicerPKDIALib/InstallLogic.py#L31): `pip_install("numpy")` installs a Slicer-bundled package directly, and `pip_install("scikit-image")` resolves numpy/scipy/pillow requirements that pip may upgrade in place. Slicer's own modules and other extensions are compiled against the bundled numpy/scipy, so an upgrade can break them for the whole installation. No confirmation dialog is shown for these installs (doAskConfirmation is only used for PyTorch), and pip_install swallows CalledProcessError and still returns True (lines 169-177), so a failed install is reported as success.
   ```
       try:
@@ -73,7 +73,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for confirmation before installing packages, pin compatible versions, or use constraints that protect Slicer's bundled numpy and scipy.
 
 ### D4. pip_install("timm") pulls torchvision from PyPI outside PyTorchUtils
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`PolycysticKidneySeg/SlicerPKDIALib/InstallLogic.py:31`](https://github.com/conze/SlicerPolycysticKidneySeg/blob/3d9623a88225d8fcebe92922b09dcbe6bf91951e/PolycysticKidneySeg/SlicerPKDIALib/InstallLogic.py#L31): timm declares torchvision (and torch) as hard requirements. When the user presses "Install dependencies", `slicer.util.pip_install("timm")` resolves torchvision from PyPI, which is not the build installed by the PyTorch extension/PyTorchUtils. A CPU-only or CUDA-mismatched torchvision can break the torch install that PyTorchUtils just set up, affecting every other extension using PyTorch in the same Slicer installation. The policy explicitly requires PyTorch-family packages to come through PyTorchUtils.
   ```
       try:
@@ -84,7 +84,7 @@ single; category environment; raised by deepseek
   Suggestion: Install timm with `--no-deps` after ensuring torch/torchvision are provided by PyTorchUtils (e.g. `torchLogic.installTorch(...)` plus a torchvision install through PyTorchUtils), or vendor the small amount of timm functionality used (create_model for swinv2_cr_tiny_ns_224) so no extra dependency is needed.
 
 ### D5. pretrained=True triggers a silent HuggingFace download during every Apply
-severity dispute; category soundness; raised by deepseek, haiku
+severity dispute; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PolycysticKidneySeg/SlicerPKDIALib/pkdia/PKDIA.py:24`](https://github.com/conze/SlicerPolycysticKidneySeg/blob/3d9623a88225d8fcebe92922b09dcbe6bf91951e/PolycysticKidneySeg/SlicerPKDIALib/pkdia/PKDIA.py#L24): timm.create_model(..., pretrained=True) downloads ImageNet encoder weights from the HuggingFace hub the first time (and re-checks the hub on later runs). This happens inside the segmentation call, with no user opt-in and no mention in the README, and it makes Apply fail on offline/air-gapped machines even though the local PKDIA checkpoint is loaded immediately afterwards at line 40 and overwrites those weights. It also adds an unannounced third-party network destination to the module's behaviour.
   ```
       net = swinv2Unet.SwinV2TwoDecoder(
@@ -100,19 +100,19 @@ severity dispute; category soundness; raised by deepseek, haiku
   Suggestion: Use pretrained=False because the trained state dict is loaded anyway, which avoids an extra download.
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

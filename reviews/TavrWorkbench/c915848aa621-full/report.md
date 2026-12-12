@@ -6,6 +6,7 @@
 - Context: pull request 2402 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-13T17:23:56Z; cost $0.97
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -123,7 +124,7 @@ single; category soundness; raised by gpt; outcome after cross-examination: **re
 - gemini on re-check: **real: yes, minor**: TavrWorkbench/TavrWorkbench.py:513-528 (_confirmLeaveCase) checks self.meas.hinges_moved() and self.meas.is_dirty(), and prompts to save contour/height edits via saveCase, which does not save the segmentation mask (saved separately via saveMask at line 786). Navigating to another case calls _loadCaseData -> _clearCaseNodes (lines 553-566), which removes the segmentation node from the MRML scene without warning if the user edited segments in the embedded Segment Editor without clicking Save Mask.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, minor)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, minor)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - gpt on re-check: **rating blocking**: Inspected storage and case parsing, dataset packaging, and the macOS installer. Concrete data-loss paths establish a blocking safety rating: storage.py:86-87 says `return self.path(safe_name(cid))`, package_dataset.py:127-131 removes unreferenced walked files, and install/install_mac.sh:227-230 may recursively delete a reused Slicer app. The exact source revision and runtime behavior were not independently verified; no code was executed.
 - gemini on re-check: **rating minor**: Checked TavrWorkbench/TavrWorkbench.py, TavrWorkbench/TavrWorkbenchLib/*.py, TavrWorkbench/tools/package_dataset.py, and install/*. There is no malicious behavior, telemetry, or unsafe deserialization; the path sanitization issues in storage.py:39-41 and tools/package_dataset.py:97-98,121-135 and the recovery rm -rf in standalone install/install_mac.sh:229 are real but minor issues.

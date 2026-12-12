@@ -28,22 +28,22 @@
 ## Disagreements (start here)
 
 ### D1. Missing License File
-single; category license; raised by flash-lite
+single; category license; raised by flash-lite; outcome after cross-examination: **not re-checked**
 - **flash-lite** (blocking, high confidence, quote no quote) no file cited: The repository does not contain any license file (LICENSE, COPYING, etc.) or license statement in CMakeLists.txt or README.md. This prevents verifying distribution permissions for the extension and its bundled files (such as workflow DICOM images and notebooks).
   Suggestion: Add a standard open-source license file (e.g., MIT, Apache 2.0, or similar) to the repository root.
 
 ### D2. No license file or license statement anywhere in the repository
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote no quote) no file cited: A case-insensitive search for 'licen[cs]e|copyright|GPL|BSD|Apache|MIT' over the whole repository matched only contributor names (CMakeLists.txt:9, BitmapGenerator.py:22) and unrelated words ('primitives', 'combinations'). The root listing contains CMakeLists.txt, README.md and three PNGs, with no LICENSE/COPYING file, and README.md has no license section. Without terms, neither the extension code nor the bundled DICOM/BMP data may be redistributed through the extension catalog.
 - **haiku** (blocking, high confidence, quote no quote) no file cited: The extension and the bundled DICOM sample data (workflow/dcm/*.dcm) and printed outputs have no license file or license header in the repository. Without explicit terms, redistribution through the Extensions Index is not clearly permitted. The admission policy requires licensing terms that allow the intended distribution.
   Suggestion: Add a LICENSE file (any permissive or equivalent license) at the repository root, and state the license and source/permission for the included DICOM data in the README or a data README.
 
 ### D3. Error handler itself raises, so failures are silently swallowed
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote no quote) no file cited: In the except block, `e.message` does not exist on Python 3 exceptions, so the handler raises AttributeError and the traceback/log line is never produced. Combined with line 155 (`GetFirstNodeByClass` returns None when no volume-rendering display node exists), clicking Apply with no volume rendering produces no user-visible error at all; the user only sees the button reset.
 
 ### D4. Exception handler uses Python 2 attribute e.message
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`BitmapGenerator/BitmapGenerator.py:159`](https://github.com/SlicerFab/SlicerFab/blob/9f1ed4d43cde4b90d6b3a49ba8039b05c01cebc9/BitmapGenerator/BitmapGenerator.py#L159): Slicer uses Python 3, where exceptions have no .message attribute. Any failure during generation therefore raises AttributeError inside the except block, hiding the original error from the user and the log. The handler is the only error report path for the Generate button.
   ```
   except Exception as e:
@@ -52,16 +52,16 @@ single; category soundness; raised by haiku
   Suggestion: Use str(e) (or repr(e)) and report the error to the user, for example with slicer.util.errorDisplay, instead of only logging it.
 
 ### D5. Possible patient data committed in workflow/dcm
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, low confidence, quote no quote) [`workflow/dcm/00371_2.16.840.1.113669.632.21.1942305818.2958364502.25743615642045781.dcm:1`](https://github.com/SlicerFab/SlicerFab/blob/9f1ed4d43cde4b90d6b3a49ba8039b05c01cebc9/workflow/dcm/00371_2.16.840.1.113669.632.21.1942305818.2958364502.25743615642045781.dcm#L1): The repository includes eleven DICOM files (about 530 KB each) under workflow/dcm. Clinical DICOM files often carry PatientName, PatientID, and dates in the header. I could not read the binary headers, so I cannot confirm whether they are de-identified. If they are not, distributing them through the index exposes personal health information.
   Suggestion: Verify the DICOM headers are de-identified (or remove them), and document the data source and consent. Keep large sample data out of the source repo or host it as downloadable sample data.
 
 ### D6. Ten clinical DICOM files committed with no provenance or de-identification statement
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote no quote) no file cited: workflow/dcm contains ten 530 KB DICOM files whose names embed a real DICOM UID root (2.16.840.1.113669...), and workflow/output/textFile.txt points at a personal 'D:/Dropbox/WYSS/...' path, indicating these came from a real clinical workflow. I could not read the binary headers, so I cannot confirm whether patient identifiers were removed; if they were not, PHI is published in a public GitHub repository.
 
 ### D7. Volume rendering and ROI state is not restored on error
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`BitmapGenerator/BitmapGenerator.py:285`](https://github.com/SlicerFab/SlicerFab/blob/9f1ed4d43cde4b90d6b3a49ba8039b05c01cebc9/BitmapGenerator/BitmapGenerator.py#L285): generate() changes the user's volume property shading and the ROI (cropping, radius, visibility, XYZ) before the slice loop. Restoration happens only at the end of the function, with no try/finally. If windowToImage, the QImage conversion, or the file save raises mid-loop, the user's volume rendering stays with shading disabled and the ROI moved to a slab position. This is user-visible state corruption, not data loss.
   ```
   originalShade = volumeRenderingNode.GetVolumePropertyNode().GetVolumeProperty().GetShade()
@@ -70,11 +70,11 @@ single; category soundness; raised by haiku
   Suggestion: Wrap the slice loop and the state changes in try/finally so ROI, shade, camera transform, and alpha/gradient settings are always restored.
 
 ### D8. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Registered unit test cannot pass (wrong sample name, nonexistent logic.process)
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`MirrorOrbitRecon/MirrorOrbitRecon.py:57`](https://github.com/chz31/SlicerOrbitSurgerySim/blob/144ec0dfc2d52484d6a59ee1404d2a0933a08c08/MirrorOrbitRecon/MirrorOrbitRecon.py#L57): registerSampleData registers the sample as "orbitMirrorReconSampleData", not "MirrorOrbitRecon1", and MirrorOrbitReconLogic has no `process` method (line 745 calls logic.process(inputVolume, outputVolume, threshold, True)). MirrorOrbitRecon/CMakeLists.txt:27 registers this class as a ctest, so the extension's own test always fails, giving no regression signal.
   ```
           registerSampleData()
@@ -38,7 +38,7 @@ single; category soundness; raised by deepseek
   Suggestion: Replace the template test with a real test of the mirror/registration logic, or remove the test registration until one exists.
 
 ### D2. Sample data downloaded from a moving branch with no checksum
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PlateRegistration/PlateRegistration.py:87`](https://github.com/chz31/SlicerOrbitSurgerySim/blob/144ec0dfc2d52484d6a59ee1404d2a0933a08c08/PlateRegistration/PlateRegistration.py#L87): The data users load into the scene (and, per the previous finding, code that is executed) comes from `refs/heads/main` with `checksums=None`, so the content can change silently after review and there is no integrity check on download. Combined with the setup.py execution this removes any guarantee about what runs on the user's machine.
   ```
           uris="https://github.com/chz31/orbitSurgeySim_sampleData/raw/refs/heads/main/plateRegistrationSampleData.zip",
@@ -59,11 +59,11 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pin the download to a release tag or commit and publish a SHA-256 checksum that Slicer's downloadFile can verify.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: concern (blocking, minor, concern)**
 Ratings: deepseek blocking, flash-lite minor, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

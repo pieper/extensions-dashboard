@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyTomography installed with --upgrade while only torch is constrained
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`DICOMSpectRecon/DICOMSpectRecon.py:664`](https://github.com/4burakfe/SlicerDICOMSpectRecon/blob/d9d1864c61f23c0830359c31f39f297da2400b22/DICOMSpectRecon/DICOMSpectRecon.py#L664): The constraint file pins only torch. `pip install --upgrade pytomography>=4.0,<5` will also upgrade any dependency that does not satisfy PyTomography's requirements, which for PyTomography 4 includes numpy, scipy and pydicom - packages Slicer bundles and links against. A user who accepts the install prompt can therefore end up with a numpy/scipy that breaks Slicer's own modules and other extensions, for the rest of that Slicer installation. The user is told only that 'Your PyTorch installation will not be changed'.
   ```
       torchVersion = metadata.version("torch")
@@ -48,7 +48,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Also constrain numpy, SimpleITK, pydicom and scipy to their currently installed versions in the same constraints file, or document the expected impact and test a clean Slicer install with PyTomography 4.
 
 ### D2. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

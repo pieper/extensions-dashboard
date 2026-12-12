@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Runtime pip install of dcmrtstruct2nii into the shared Slicer environment
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, low confidence, quote verified) [`Track/Track.py:1350`](https://github.com/laboratory-for-translational-medicine/SlicerCineTrack/blob/0c4f1740830ab0bf509a9208011c310d3a5e3a38/Track/Track.py#L1350): When the user selects a .dcm RT-STRUCT file, the module offers to install dcmrtstruct2nii into Slicer's shared Python. That package's published dependency list includes opencv-python (not opencv-python-headless), which ships its own Qt plugins and can break Slicer's Qt on some platforms. The install is at least user-confirmed (confirmOkCancelDisplay), so it is not an import-time install, but the dependency tree should be checked. I could not fetch PyPI metadata in this environment, so the dependency claim is unverified.
   ```
   slicer.util.pip_install('dcmrtstruct2nii')
@@ -43,7 +43,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Document the dependency in the README. Install with pip constraints that keep Slicer-bundled packages unchanged, or check the dependency tree and report it to the user before installing. Consider bundling the RT-STRUCT conversion as an optional extension dependency.
 
 ### D2. Unguarded slicer.mrmlScene.Clear() can delete all scene content
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, low confidence, quote partly verified) [`Track/Track.py:1187`](https://github.com/laboratory-for-translational-medicine/SlicerCineTrack/blob/0c4f1740830ab0bf509a9208011c310d3a5e3a38/Track/Track.py#L1187): Inside a branch of the apply/load path, the code calls slicer.mrmlScene.Clear(), which removes every node in the scene, including unrelated user data. I read only the lines around it, not the condition that selects this branch, so I cannot confirm whether a user's unsaved data can be lost. If the branch is reachable with user data loaded, the user loses work without a prompt.
   ```
   # Remove the Volume Rendering Node, if it exists
@@ -54,15 +54,15 @@ single; category safety; raised by haiku
   Suggestion: Confirm the guard condition. Remove only the nodes this module created, or prompt the user before a full scene clear. Document the behaviour.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

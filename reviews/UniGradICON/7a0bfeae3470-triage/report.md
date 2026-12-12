@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Module can downgrade Slicer's bundled NumPy to <2
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`UniGradICON/UniGradICONLib/logic.py:42`](https://github.com/uncbiag/SlicerUniGradICON/blob/7a0bfeae3470994753ff45f4b31ac8edca13a5dc/UniGradICON/UniGradICONLib/logic.py#L42): When an installed PyTorch reports a NumPy ABI mismatch, _checkPyTorchNumPyCompatibility offers to pip-install numpy<2 into Slicer's shared Python. This downgrades a package Slicer bundles, affecting every other module and extension in that Slicer installation, not only users of UniGradICON. It is behind a confirmation dialog and a restart is requested, which limits the harm, but the recommended path is to let the PyTorch extension provide a matching build rather than changing NumPy.
   ```
   slicer.util.pip_install("numpy<2")
@@ -41,7 +41,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Avoid downgrading NumPy. Point the user to a compatible PyTorch build or to remote processing, as the module already does in detectLocalBackendProblem.
 
 ### D2. Server can bind to all interfaces from the GUI with no access token by default
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`UniGradICON/UniGradICONLib/server.py:365`](https://github.com/uncbiag/SlicerUniGradICON/blob/7a0bfeae3470994753ff45f4b31ac8edca13a5dc/UniGradICON/UniGradICONLib/server.py#L365): startServer() constructs RegistrationServerProcess without a host, so the default 0.0.0.0 applies and the FastAPI server is reachable from the whole network. The token comes from a free-text field that is empty by default; UniGradICONServer/server.py check_token() only enforces auth when a token is set, and /jobs accepts arbitrarily large multipart uploads with no size cap. A user who clicks "Start server" on a hospital or campus network therefore exposes an unauthenticated endpoint that accepts files and runs GPU inference, and can be used to fill the disk. The UI does warn afterwards ("It has no token: anyone who can reach this computer can use it."), but the safe default (127.0.0.1, or refusing to start without a token) is not used.
   ```
   def __init__(self, port, token=None, weightsDir=None, host="0.0.0.0", jobsPerGpu=1, logCallback=None,
@@ -55,7 +55,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Default the GUI to 127.0.0.1 or require a token before binding to a non-loopback address. Keep the warning.
 
 ### D3. pip-installs an exactly pinned unigradicon whose dependency chain includes torch
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`UniGradICON/UniGradICONLib/logic.py:117`](https://github.com/uncbiag/SlicerUniGradICON/blob/7a0bfeae3470994753ff45f4b31ac8edca13a5dc/UniGradICON/UniGradICONLib/logic.py#L117): UNIGRADICON_REQUIREMENT is "unigradicon==1.0.6" (UniGradICONHelpers/segmentation.py line 7). unigradicon depends on icon_registration and torch, so pip resolves torch from PyPI inside Slicer's environment; if the installed torch does not satisfy unigradicon's requirement, pip can replace the PyTorch-extension-provided torch (and its CUDA build) for all extensions. The install is user-confirmed, but the resulting environment is no longer the one the PyTorch extension manages.
   ```
   slicer.util.pip_install(UNIGRADICON_REQUIREMENT)
@@ -68,11 +68,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Install with --no-deps for the pinned package and check its dependencies against Slicer's bundled packages and PyTorchUtils, or document the exact resulting changes.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

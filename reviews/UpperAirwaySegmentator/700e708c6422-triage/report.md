@@ -29,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. No license or terms stated for the model weights that the extension downloads
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:95`](https://github.com/capenaka/SlicerUpperAirwaySegmentator/blob/700e708c642233c0557a623fed4ed983d6369cd2/README.md#L95): The extension code is Apache-2.0 (LICENSE.txt), but the nnU-Net weights are the essential functional payload and are fetched from the repository's releases with no stated license, no statement about redistribution permission, and no note on the terms of the clinical training data (University of Alberta, a private Chilean centre, French surgical departments, per README.md:8). Users and the index therefore have no documented permission for the weights they are told to download.
   ```
   ### Failed to Download / Find Weights
@@ -40,7 +40,7 @@ single; category license; raised by deepseek
   Suggestion: State the license/terms of the released weights (and any data-use restrictions) in the README and in the release notes, or add a LICENSE/NOTICE alongside the weights archive.
 
 ### D2. PyGithub imported at module import time but never declared as a dependency
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`UpperAirwaySegmentator/UpperAirwaySegmentatorLib/PythonDependencyChecker.py:8`](https://github.com/capenaka/SlicerUpperAirwaySegmentator/blob/700e708c642233c0557a623fed4ed983d6369cd2/UpperAirwaySegmentator/UpperAirwaySegmentatorLib/PythonDependencyChecker.py#L8): UpperAirwaySegmentatorLib/__init__.py:2 imports PythonDependencyChecker, and UpperAirwaySegmentator.py:4 does `from UpperAirwaySegmentatorLib import SegmentationWidget`, so PyGithub is imported as soon as the module is loaded. Nothing in CMakeLists.txt, the catalog entry or a requirements file declares PyGithub, and it is not part of Slicer's standard Python distribution as far as I could verify. If it is missing, the import raises ImportError and the whole module fails to load (not just the weight download). I could not verify whether the NNUNet extension happens to install PyGithub, so this is reported as major rather than blocking.
   ```
   from github import Github, GithubException
@@ -55,7 +55,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Import github lazily inside getLatestReleaseUrl/areWeightsOutdated, or declare and install it through the same mechanism the NNUNet extension uses, and document it.
 
 ### D3. Weight-update confirmation is always accepted, so declining still deletes and re-downloads weights
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`UpperAirwaySegmentator/UpperAirwaySegmentatorLib/PythonDependencyChecker.py:36`](https://github.com/capenaka/SlicerUpperAirwaySegmentator/blob/700e708c642233c0557a623fed4ed983d6369cd2/UpperAirwaySegmentator/UpperAirwaySegmentatorLib/PythonDependencyChecker.py#L36): QMessageBox.question returns a StandardButton value (Yes = 16384, No = 65536); both are truthy, so the branch is taken regardless of the answer. downloadWeights() then runs shutil.rmtree(self.destWeightFolder) (lines 86-88) and re-downloads, so a user who explicitly clicks No loses the weights they already had and gets a large download anyway. The same file's sibling code in SegmentationWidget.py:246 shows the correct pattern (`if ret == qt.QMessageBox.No`).
   ```
               if qt.QMessageBox.question(
@@ -76,19 +76,19 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Compare the result to qt.QMessageBox.Yes, and treat a No answer as 'keep existing weights and return True'.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

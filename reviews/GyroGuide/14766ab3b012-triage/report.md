@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license file or license terms in the repository
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (blocking, high confidence, quote verified) [`CMakeLists.txt:3`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/CMakeLists.txt#L3): The repository file listing (root and GyroGuide/) has no LICENSE/COPYING file and no license header in the module. Without explicit terms, users and the Extensions Index have no permission to redistribute the extension. Under the index policy, missing distribution terms block approval.
   ```
   project(GyroGuide)
@@ -39,7 +39,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE file (any permissive or equivalent open license) at the repository root and a license header in GyroGuide.py.
 
 ### D2. No license terms anywhere in the repository
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:4`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/README.md#L4): A repository-wide search for license/copyright/GPL/BSD/MIT/Apache found no LICENSE/COPYING file and no license or copyright header in CMakeLists.txt, GyroGuide/CMakeLists.txt, GyroGuide.py or README.md. Without terms, the Extensions Index (and downstream packagers/mirrors) has no permission to redistribute the extension, and users have no statement of permitted use.
   ```
   An python extension of 3D Slicer which helps surgeons determine the puncture trajectory.
@@ -47,7 +47,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file (any OSI/permissive license the authors choose) and a matching header or README statement; confirm the authors own the code and the bundled icon.
 
 ### D3. Python 2 xrange used in the default Markups calculation path (NameError on Slicer 5)
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GyroGuide/GyroGuide.py:575`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/GyroGuide/GyroGuide.py#L575): All three point-collection branches use `xrange` (lines 549, 577, 601), which does not exist in Python 3, so pressing Calculate on any fiducial node raises NameError and no result is produced in Slicer 5. The module also uses the pre-`ScriptedLoadableModule` template and Slicer 3/4 node classes (`vtkMRMLFiducialListNode`, `vtkMRMLAnnotationHierarchyNode`) and deprecated accessors, so it cannot deliver what the catalog description advertises.
   ```
   self.p = numpy.zeros((n,3))
@@ -66,7 +66,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Replace xrange with range (also at lines 549 and 601) and test the Calculate path in Slicer 5.
 
 ### D4. Angles computed in degrees are fed to numpy trig functions as radians
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`GyroGuide/GyroGuide.py:467`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/GyroGuide/GyroGuide.py#L467): angleRed/Green/Blue are stored in degrees (arcsin * 180/pi). The transmission code then passes them to numpy.sin/numpy.cos, which expect radians. The rotation matrix sent to the OpenIGTLink device is therefore wrong, which could misdirect a navigation device during a procedure.
   ```
           theta = self.result.angleRed
@@ -78,7 +78,7 @@ single; category soundness; raised by haiku
   Suggestion: Convert the angles to radians (numpy.radians) before building the matrix, and add a unit test comparing the transform to the displayed angles.
 
 ### D5. Calculate deletes unrelated scene model nodes by name prefix
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GyroGuide/GyroGuide.py:717`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/GyroGuide/GyroGuide.py#L717): Every model node in the scene whose name starts with 'Plane', 'Puncture', 'Project' or 'Line' is removed when the user presses Calculate - not just nodes created by this module (all its lines are even just named 'Line'). A user's own imported/model-maker output (e.g. 'Plane-anatomy', 'Line-of-approach') is silently destroyed in the scene, and the loss is unrecoverable if the scene was not saved; the same pattern removes any transform named 'Result-Data' (line 451-453). Because this happens without confirmation and in a planning workflow, it is a concrete path to losing patient-derived data.
   ```
   if modelName[i][0:5] == 'Plane' or modelName[i][0:8] == 'Puncture' or modelName[i][0:7] == 'Project' or modelName[i][0:4] == 'Line':
@@ -90,7 +90,7 @@ single; category safety; raised by deepseek
   Suggestion: Track the node IDs the module creates and delete only those (or store them under a dedicated subject hierarchy folder), instead of matching name prefixes; prompt before removing nodes the module did not create.
 
 ### D6. Clinical guidance output with no disclaimer; blocking GUI sleeps
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`GyroGuide/GyroGuide.py:503`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/GyroGuide/GyroGuide.py#L503): The OpenIGTLink send runs in the button-click slot and freezes Slicer's event loop for two seconds per press, with no progress feedback; the fixed delays are also a fragile substitute for waiting for an actual message handshake.
   ```
   time.sleep(1)
@@ -112,7 +112,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Add a clinical-use disclaimer in helpText and the README, remove the sleeps (or use a Qt timer), and check the transform before sending.
 
 ### D7. Surgical trajectory tool ships without documentation, validation or clinical disclaimer
-single; category utility; raised by deepseek
+single; category utility; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`README.md:1`](https://github.com/lpfang/GyroGuide/blob/14766ab3b012c28f5ef0657395256e15b9304073/README.md#L1): The module computes puncture angle/depth for neurosurgical puncture and drives an external navigation probe, yet the repository provides only a one-sentence README, no tutorial or sample data, no accuracy/validation evidence, and no statement that it is not approved for clinical use. At tier 3 (community supported), users have no way to judge correctness or suitability for patient care.
   ```
   GyroGuide
@@ -123,19 +123,19 @@ single; category utility; raised by deepseek
   Suggestion: Add usage documentation with sample data, describe how the angles are defined and validated, and include an explicit research/not-for-clinical-use disclaimer until validation is published.
 
 ### D8. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D10. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D11. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

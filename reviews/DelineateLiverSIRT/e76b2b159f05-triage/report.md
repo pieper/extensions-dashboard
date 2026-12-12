@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Model checkpoint loaded with weights_only=False before the safe path
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `SegModule/logic_thesis/test.py` line 518: The inference path first unpickles the checkpoint with weights_only=False, which executes arbitrary code embedded in the .pth file; only if that fails does it retry with weights_only=True. The checkpoint is a file the user selects through a file dialog (SegModule.py:621 'Model files (*.pth *.pt *.onnx *.h5)') and the README points users to a downloadable demo package, so a tampered or impersonated weights file runs with the user's privileges inside Slicer. The same unsafe default appears in networks/get_model.py:97, networks/vtunet/vtunet.py:75 and 1121, run/run.py:244 and train.py:353.
   ```
               model_dict = torch.load(args.checkpoint, map_location=device, weights_only=False)
@@ -37,7 +37,7 @@ single; category safety; raised by deepseek
   Suggestion: Load with weights_only=True first (adding only the specific safe globals actually needed) and never fall back to weights_only=False for user-supplied files; document the expected checksum of the official weights.
 
 ### D2. Pinned legacy package set in SegModule requirements.txt would downgrade Slicer-bundled packages if followed
-severity dispute; category environment; raised by deepseek, haiku
+severity dispute; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, medium confidence, quote verified) `SegModule/logic_thesis/requirements.txt` line 49: requirements.txt (also line 103 'urllib3==1.26.9') is a full training environment with exact pins and a git+https dependency. It is not used by the extension's install path (dependencies_seg.py installs monai from PyPI), but a user following it would downgrade packages Slicer bundles and install code from a moving git reference.
   ```
   git+https://github.com/Project-MONAI/MONAI.git@07de215c
@@ -52,7 +52,7 @@ severity dispute; category environment; raised by deepseek, haiku
   Suggestion: Keep a CI-only requirements file (the module already has requirements-ci.txt) and remove the full pinned requirements.txt from the Slicer install path, or document clearly that it must not be installed into Slicer's Python.
 
 ### D3. Segment names passed as un-called Qt methods, breaking registration
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `RegModule/RegModule.py` line 765: currentText is a method; without parentheses the parameters dict holds a bound method for fixed_liver_segment, moving_liver_segment and moving_tumor_segment. Rec3Logic.process passes these to extract_mask_from_segmentation, which evaluates `segment_name.lower()` (RegModule.py:270) and raises AttributeError, so pressing Apply always fails before any registration happens.
   ```
               'fixed_liver_segment':      self.fixedLiverSegmentSelector.currentText,
@@ -60,7 +60,7 @@ single; category soundness; raised by deepseek
   Suggestion: Call the accessor: `self.fixedLiverSegmentSelector.currentText()` (and the same for the moving liver/tumor selectors).
 
 ### D4. pip install of monai/timm can pull PyTorch from PyPI, bypassing PyTorchUtils
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `SegModule/logic_thesis/dependencies_seg.py` line 41: install_dependencies() installs all missing pip packages first (step 1, line 248-253) and only installs torch via PyTorchUtils afterwards (step 2, line 256-260). Both monai and timm declare torch (and timm torchvision) as install requirements, so on a machine without torch, `pip install monai`/`pip install timm` resolves and installs a PyPI torch wheel into Slicer's shared Python before PyTorchUtils ever runs. That is exactly the pattern the review policy forbids (PyTorch must come only through the PyTorch extension), and it can leave Slicer with a torch build that PyTorchUtils does not manage.
   ```
       ("timm",              "timm",              None),
@@ -69,7 +69,7 @@ single; category environment; raised by deepseek
   Suggestion: Install torch through PyTorchUtils before any pip package, and install monai/timm with `--no-deps` (or use a requirements file that excludes torch/torchvision) so pip cannot resolve torch from PyPI.
 
 ### D5. torch is uninstalled and reinstalled without user confirmation
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `SegModule/logic_thesis/dependencies_seg.py` line 208: When a GPU is detected but the installed torch is CPU-only, the code calls torchLogic.uninstallTorch() and then torchLogic.installTorch(askConfirmation=False). This removes a working torch from Slicer's shared environment without asking, and if the subsequent download fails (offline, proxy, disk space) the user is left with no torch at all, breaking every other extension that relies on PyTorchUtils. askConfirmation=False also suppresses PyTorchUtils' own consent dialog for a multi-hundred-MB download.
   ```
               torchLogic.uninstallTorch()
@@ -82,7 +82,7 @@ single; category environment; raised by deepseek
   Suggestion: Ask the user before uninstalling torch, and only uninstall after the replacement wheel has been successfully downloaded; keep askConfirmation=True or present your own explicit confirmation.
 
 ### D6. torch.load on user-selected checkpoint without weights_only restriction
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) `SegModule/logic_thesis/test.py` line 664: test.py:664 calls torch.load(pretrained_pth) with no weights_only argument, and the GUI accepts a user-chosen .pt/.pth file (SegModule.py:621). Loading an untrusted checkpoint can execute arbitrary code via pickle. Users downloading third-party weights from the web are exposed. Other call sites (test.py:518-525) already try weights_only=True, so the protection is inconsistent.
   ```
   model_dict = torch.load(pretrained_pth)
@@ -90,15 +90,15 @@ single; category safety; raised by haiku
   Suggestion: Use torch.load(..., weights_only=True) in all load paths, and document that checkpoints must come from trusted sources.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

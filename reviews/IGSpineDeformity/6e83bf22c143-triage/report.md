@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Source header restricts use to non-profit research while LICENSE is Apache-2.0
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`sl_01__LaminaLandmark_Labeling/sl_01__LaminaLandmark_Labeling.py:4`](https://github.com/SenonETS/SlicerIGSpineDeformity/blob/6e83bf22c143c4c1188daab55ba19c475a407ee5/sl_01__LaminaLandmark_Labeling/sl_01__LaminaLandmark_Labeling.py#L4): The repository ships a full Apache-2.0 LICENSE (which permits commercial use, modification and redistribution), but every copy of the module source carries a header limiting modification to non-profit research. Users and downstream packagers cannot tell which terms govern the distributed code; a research-only restriction is also a term the extension index must surface to users. This is a conflicting-terms problem, not an unfamiliar-license problem.
   ```
   # Permission given to modify the code only for Non-Profit Research		#
@@ -43,11 +43,11 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Clarify the licensing in the source header and LICENSE: either remove the non-profit restriction or state explicitly that it is an additional term, and confirm with the author which governs.
 
 ### D2. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

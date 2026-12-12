@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Assumed patient weight and injected dose are used silently for SUV normalisation
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MUSTsegmenter/MUSTsegmenter.py:1372`](https://github.com/kyliekeijzer/Slicer-PET-MUST-segmenter/blob/1a7e96c4247fdb26df773c10d17c71662c6fab50/MUSTsegmenter/MUSTsegmenter.py#L1372): If the DICOM header lacks weight/dose/timing, the SUV map is computed from hard-coded assumptions (75 kg, 420 MBq, 105 min) and every downstream threshold, MATV and radiomics feature is then quantitatively wrong. The `isEstimated` flag returned by computeSuvMap is discarded at line 484 (`suvMap, isEstimated = self.computeSuvMap(petImageFileList)`), so nothing warns the user; the only trace is a print to the Python console. For a tool whose output feeds clinical research measurements this is a silent wrong-result path.
   ```
         weight = 75000
@@ -39,7 +39,7 @@ single; category soundness; raised by deepseek
   Suggestion: Surface isEstimated to the user (errorDisplay/confirm dialog) and refuse to continue, or clearly label the resulting segmentations/Excel output as estimated.
 
 ### D2. `except Error as e:` is an undefined name, so the SUV fallback path never executes
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MUSTsegmenter/MUSTsegmenter.py:1368`](https://github.com/kyliekeijzer/Slicer-PET-MUST-segmenter/blob/1a7e96c4247fdb26df773c10d17c71662c6fab50/MUSTsegmenter/MUSTsegmenter.py#L1368): `Error` is never imported or defined in the file (no `from ... import Error`). When the try block at lines 1335-1367 fails (missing PatientWeight, RadiopharmaceuticalInformationSequence, AcquisitionTime, etc.), Python evaluates the except expression, raises NameError, and the intended estimation branch is dead code. The user gets an unhandled traceback and no segmentation instead of the documented fallback, and the whole performSegmentation call aborts after the wait cursor was set (line 470), leaving Slicer with an override cursor.
   ```
       except Error as e:
@@ -59,11 +59,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Catch the intended exception type (for example AttributeError, ValueError, IndexError or KeyError), or use a bare Exception with a logged warning, and tell the user when the SUV estimate is used.
 
 ### D3. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

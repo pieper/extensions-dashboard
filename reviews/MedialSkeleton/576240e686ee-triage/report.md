@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. SkeletonTool hardcodes /dev/null as qhull error stream, likely breaking the CLI on Windows
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`SkeletonTool/SkeletonTool.cxx:109`](https://github.com/JolleyLab/SlicerMedialSkeleton/blob/576240e686ee57882cf104f33d950952ba9d6179/SkeletonTool/SkeletonTool.cxx#L109): On Windows (a platform the catalog builds for) fopen("/dev/null","w") returns NULL, and that NULL is passed as the ferr stream to qh_zero/qh_new_qhull. Depending on qhull's NULL handling this either drops all diagnostics or dereferences a NULL FILE* and aborts, so the Voronoi skeleton module can fail or crash on Windows; the Python module also silently degrades because it only logs when slicer.modules.skeletontool is missing.
   ```
       static FILE* null = fopen("/dev/null", "w");
@@ -42,7 +42,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use mkstemp or a QTemporaryFile-style helper in a per-user temp directory.
 
 ### D2. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

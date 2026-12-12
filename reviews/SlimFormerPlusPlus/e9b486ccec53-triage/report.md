@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: triage (Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`), Gemini 3.5 Flash-Lite (`google/gemini-3.5-flash-lite`), DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`))
 - Reviewed 2026-11-15T02:17:43Z; cost $0.06
+- Could not read the submission of deepseek (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -28,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. Noncommercial terms restrict use of the network and weights
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`LICENSE-MODEL.txt:1`](https://github.com/WHHHHHY822/SlicerSlimFormerPlusPlus/blob/e9b486ccec53b9edabd3d06d8c93efd42859b421/LICENSE-MODEL.txt#L1): The module's core function needs the SlimFormer++ network (model.py) and downloaded weights, both under a noncommercial research license. The license permits redistribution, but the extension is advertised as Apache-2.0 in the module's acknowledgements and listed in a general-purpose index. Commercial users cannot use the segmentation output. This must be clearly communicated to users. Missing a referenced license file is a related defect.
   ```
   SlimFormer++ Noncommercial Research License 1.0
@@ -41,7 +42,7 @@ single; category license; raised by haiku
   Suggestion: State the noncommercial restriction in the catalog description and the module's help text (the disclaimer is currently about clinical use). Add the referenced licenses/Apache-2.0.txt or remove the reference. Confirm that the AMOS2022 training-data terms do not restrict redistribution of derived weights.
 
 ### D2. Silent pip install into Slicer's shared environment on segmentation
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SlimFormerPlusPlus/SlimFormerPlusPlus.py:559`](https://github.com/WHHHHHY822/SlicerSlimFormerPlusPlus/blob/e9b486ccec53b9edabd3d06d8c93efd42859b421/SlimFormerPlusPlus/SlimFormerPlusPlus.py#L559): _ensurePandasMatchesNumpy runs on every segmentation when numpy<2 and pandas>=3.1 are detected. It then calls slicer.util.pip_install without asking the user, changing a package that Slicer and other extensions may use. The user is only asked to confirm the nnU-Net/PyTorch installation, not this downgrade. The pandas pin is also outside the stated install-confirmation flow.
   ```
   if numpyVersion < Version("2") and pandasVersion >= Version("3.1"):
@@ -52,11 +53,11 @@ single; category environment; raised by haiku
   Suggestion: Ask for explicit confirmation before any pip install (as is done for the main requirements), or remove the pin and document the macOS numpy/pandas issue. Confirm whether pandas is bundled with Slicer, and if so avoid downgrading it.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (ok, concern)**
 Ratings: deepseek unknown, flash-lite ok, haiku concern
 
 ### D4. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (ok, concern)**
 Ratings: deepseek unknown, flash-lite ok, haiku concern
 
 

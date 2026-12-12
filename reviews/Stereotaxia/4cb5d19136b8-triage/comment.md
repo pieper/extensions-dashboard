@@ -2,9 +2,12 @@
 
 Thanks for Stereotaxia!
 
-Suggestions for a later update:
+Please fix these, or tell us why they are fine, before we merge:
 
 - [`find_zFrame/Resources/segmentZframe.py:8`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/find_zFrame/Resources/segmentZframe.py#L8): Pressing 'Segment' in find_zFrame can silently install scipy from PyPI into Slicer's Python environment. scipy is bundled with Slicer, so this can replace or shadow the bundled version for all extensions and for users who never open this module, and it happens without any confirmation dialog. Remove the pip_install fallback and report a clear error if scipy is unavailable, or ask the user for explicit confirmation before installing anything.
+
+Smaller suggestions (fine to do later):
+
 - [`find_zFrame/find_zFrame.py:468`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/find_zFrame/find_zFrame.py#L468): The ICP routine is described as based on CMFreg code, but no license notice for that project is included, and the bundled Leksell_Frame STL models, Resources/Espacio_Marco/*.vtk/*.h5 assets and the two Micromar .xlsx tables have no provenance or terms. Redistribution permission for these files is therefore unverified. State the origin and license of the STL/VTK/H5/XLSX assets and add the CMFreg license notice (or confirm compatibility) for the adapted ICP code.
 - [`Stereotaxia/Stereotaxia.py:13-19`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/Stereotaxia/Stereotaxia.py#L13-L19): The modules import top-level packages named 'Recursos' and 'Resources' (Stereotaxia.py:13-15, find_zFrame.py:396). Slicer's shared sys.path can resolve these to another extension's package with the same name, which causes an ImportError or wrong code to load. Stereotaxia.py also calls reload() on these modules at import time. Rename the packages with a unique prefix (for example stereotaxia_recursos), use relative imports, and remove the reload() calls.
 - [`Stereotaxia/Stereotaxia.py:52-58`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/Stereotaxia/Stereotaxia.py#L52-L58): The repository root contains a 21 MB CTHeadFrame.nrrd, a 4 MB demo mp4 and a 4 MB Fantasma_Modelo.vtk, which the sample-data registration fetches from GitHub raw. Committing large data inflates clones and history. I did not inspect these files because they were not provided in the text. Host large sample data as a release asset or in the Slicer sample-data storage, and keep the repository small.

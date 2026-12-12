@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. `ablinfer` is pip-installed at module import, unpinned, without user consent
-severity dispute; category environment; raised by deepseek, flash-lite, haiku
+severity dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py:23`](https://github.com/Auditory-Biophysics-Lab/Slicer-ABLTemporalBoneSegmentation/blob/227bc565ddec65509bac6dcbbddd6c02e718eaeb/ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py#L23): Slicer imports every installed module's script at startup to discover its classes, so this installs a package from PyPI into Slicer's shared Python on first start after installation, for every user, with no prompt, no version pin and no record. It also drags in `docker`/`requests` (imported at lines 18, 33) and can silently upgrade or conflict with packages Slicer bundles. Offline machines fail here and then the module cannot load at all because lines 28-33 import from the package unconditionally.
   ```
   try:
@@ -55,7 +55,7 @@ severity dispute; category environment; raised by deepseek, flash-lite, haiku
   Suggestion: Move the import into the inference code path, ask for user confirmation before pip install, and declare the requirement in a way the user can see.
 
 ### D2. Committed model descriptor is a placeholder; no unit tests are registered
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ABLTemporalBoneSegmentationModule/Resources/Models/ABLTempSeg.json:1`](https://github.com/Auditory-Biophysics-Lab/Slicer-ABLTemporalBoneSegmentation/blob/227bc565ddec65509bac6dcbbddd6c02e718eaeb/ABLTemporalBoneSegmentationModule/Resources/Models/ABLTempSeg.json#L1): The file installed by CMake (CMakeLists.txt:20) is not valid JSON, so any build that does not run the SuperBuild download (offline build, download failure, or a user running from a checkout) produces a module whose inference step fails with 'Unable to load inference model'. Additionally both Testing/Python/CMakeLists.txt files keep the unittest registration commented out, and ABLTemporalBoneSegmentationModule.py defines no test class at all.
   ```
   you shouldn't see this, this file should be retrieved during build
@@ -63,7 +63,7 @@ single; category packaging; raised by deepseek
   Suggestion: Commit a valid, versioned model descriptor and add at least a smoke test (module loads, atlas/mask files load) for both modules.
 
 ### D3. Local variable 'docker' shadows the docker module in the error handler
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py:949`](https://github.com/Auditory-Biophysics-Lab/Slicer-ABLTemporalBoneSegmentation/blob/227bc565ddec65509bac6dcbbddd6c02e718eaeb/ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py#L949): In click_infer_apply, 'docker' is assigned as a string in the local branch and is unbound in the remote branch. The except block then evaluates docker.errors.ImageNotFound, which raises AttributeError or UnboundLocalError and hides the real inference error.
   ```
   docker = self.inferDockerHost.text.strip()
@@ -72,7 +72,7 @@ single; category soundness; raised by haiku
   Suggestion: Rename the local variable (e.g. docker_host) so the module name is not shadowed.
 
 ### D4. Model descriptor is downloaded from a mutable branch at build time, without checksum, overwriting a tracked source file
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SuperBuild.cmake:38`](https://github.com/Auditory-Biophysics-Lab/Slicer-ABLTemporalBoneSegmentation/blob/227bc565ddec65509bac6dcbbddd6c02e718eaeb/SuperBuild.cmake#L38): The build step runs urllib.request.urlretrieve against `.../temporal-bone-segmentation/master/ABLTempSeg.json` and writes the result over `${CMAKE_CURRENT_SOURCE_DIR}/ABLTemporalBoneSegmentationModule/Resources/Models/ABLTempSeg.json`. That JSON determines which container image / remote model id is executed on the user's machine, so the content that runs is whatever is on someone else's `master` at build time — not what was reviewed here — and no checksum is checked (unlike the atlas download, which does use SHA256, line 1200-1203). It also writes into the source checkout, which dirties the tree and fails on read-only sources.
   ```
   ## Pull the latest model JSON file on build
@@ -88,7 +88,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pin to a release tag or commit with a SHA256 check, or commit the file.
 
 ### D5. TLS certificate verification disabled for remote inference, and server password stored in plain text
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py:933`](https://github.com/Auditory-Biophysics-Lab/Slicer-ABLTemporalBoneSegmentation/blob/227bc565ddec65509bac6dcbbddd6c02e718eaeb/ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py#L933): When the user chooses 'Run on a remote server?', the session sends the user's CT data (and Basic-Auth credentials, line 936) over a connection whose certificate is never validated, so any network attacker can intercept both. The password is additionally persisted in clear text in the Slicer settings file (`settings.setValue("ablinfer_server_password", password)`, line 938) and re-loaded into the UI at startup (line 363). Line 37 suppresses the urllib3 warning that would otherwise tell the user.
   ```
               s = requests.Session()
@@ -107,7 +107,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Keep verification enabled by default, use a CA bundle or an explicit opt-in for self-signed servers, and document it.
 
 ### D6. logging used without importing the logging module
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py:1370`](https://github.com/Auditory-Biophysics-Lab/Slicer-ABLTemporalBoneSegmentation/blob/227bc565ddec65509bac6dcbbddd6c02e718eaeb/ABLTemporalBoneSegmentationModule/ABLTemporalBoneSegmentationModule.py#L1370): `logging` is never imported in this file. When fetching the model from a remote server fails, the except handler raises NameError instead of degrading gracefully to the locally configured model, and the user sees a confusing traceback.
   ```
                   logging.warning("Encountered an error retrieving model from remote: " + str(e))
@@ -121,19 +121,19 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add 'import logging' at the top or use print/slicer logging.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D9. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D10. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

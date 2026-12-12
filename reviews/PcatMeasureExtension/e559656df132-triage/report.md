@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Helper modules in PcatMeasure/utils are not installed by CMake, so the module cannot load from the catalog build
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`PcatMeasure/CMakeLists.txt:3`](https://github.com/hattori222yu/SlicerPcatMeasure/blob/e559656df13273ceea058a238c085f6f61fafa0c/PcatMeasure/CMakeLists.txt#L3): slicerMacroBuildScriptedModule installs only the files listed in SCRIPTS. PcatMeasure.py:29-33 computes _utilsDir = <module dir>/utils and inserts it into sys.path, then PcatMeasure.py:44-51 does `from branch import showMultiCheckPopup`, `from save_overlay import ...`, `from extract_centerline_logic import ExtractCenterlineLogic`, etc. In an installed extension the utils/ directory is absent, so importing the module raises ImportError and the PcatMeasure module never appears in Slicer. The same applies to PcatMeasure/utils/__init__.py, which is also not installed.
   ```
   slicerMacroBuildScriptedModule(
@@ -47,7 +47,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Install the utils package via CMake (for example install(DIRECTORY utils ...) into the module's lib folder, or add the helper files to the module's install rules) and verify the built package loads the module in a clean Slicer.
 
 ### D2. "Clear All" wipes the entire MRML scene without confirmation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PcatMeasure/PcatMeasure.py:480`](https://github.com/hattori222yu/SlicerPcatMeasure/blob/e559656df13273ceea058a238c085f6f61fafa0c/PcatMeasure/PcatMeasure.py#L480): Clicking the button removes every node in the scene, including volumes, segmentations, markups and annotations the user loaded or created outside this extension, with no confirmation dialog and no undo. A mis-click during a long analysis session destroys unsaved work; the neighbouring 'Clear (except CT)' button only keeps the CT node.
   ```
       def onClearAllNodes(self):
@@ -57,7 +57,7 @@ single; category safety; raised by deepseek
   Suggestion: Ask for confirmation (slicer.util.confirmOkCancelDisplay) and/or restrict deletion to the nodes the extension created (self.caseNodeIDs / caseNodeIDs_2).
 
 ### D3. Analysis output is written into the extension's own installation directory
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PcatMeasure/PcatMeasure.py:573`](https://github.com/hattori222yu/SlicerPcatMeasure/blob/e559656df13273ceea058a238c085f6f61fafa0c/PcatMeasure/PcatMeasure.py#L573): All results (VTK files, pickles, NIfTI labelmaps, CSV, overlay PNGs) are written under <extension install dir>/output/<case>. For a catalog-installed extension this is inside Slicer's application directory (e.g. Program Files on Windows, the .app bundle on macOS), which is typically not writable for normal users, so the analysis fails with a permission error after the expensive centerline computation. On writable installs it silently pollutes the installation and mixes patient-derived data with program files.
   ```
           base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -77,7 +77,7 @@ partial; category soundness; raised by deepseek, haiku
   ```
 
 ### D4. Module relies on sys.path injection of a subdirectory for its own imports
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PcatMeasure/PcatMeasure.py:29`](https://github.com/hattori222yu/SlicerPcatMeasure/blob/e559656df13273ceea058a238c085f6f61fafa0c/PcatMeasure/PcatMeasure.py#L29): Even when the source tree is used directly (developer mode), the module only works because a directory is prepended to sys.path at import time. This is the mechanism that hides the packaging defect above and makes the module's imports depend on filesystem layout rather than on the installed file list.
   ```
   _thisDir = os.path.dirname(os.path.abspath(__file__))
@@ -96,7 +96,7 @@ partial; category packaging; raised by deepseek, haiku
   ```
 
 ### D5. Start point from a previous run is reused, silently producing wrong analysis ranges
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PcatMeasure/PcatMeasure.py:981`](https://github.com/hattori222yu/SlicerPcatMeasure/blob/e559656df13273ceea058a238c085f6f61fafa0c/PcatMeasure/PcatMeasure.py#L981): onSelect_branches appends the detected start point to self.coordinates (line 681) but never clears the list, and resetWidgetState is only called in setup(). The documented workflow 'Clear (except CT) ... useful when analyzing RCA first and then proceeding to LAD or LCX' (README.md:140-142) therefore reuses the first vessel's start point for the second analysis: cal_start_point then slices the second centerline at the wrong index, so the 0-40 mm / 10-50 mm PCAT window is measured from the wrong location and the reported HU is silently incorrect. self.default_branch_id and self.caseNodeIDs accumulate in the same way.
   ```
           ras_point = self.coordinates[0]  # [-14.61, 204.66, 105.45]
@@ -104,11 +104,11 @@ single; category soundness; raised by deepseek
   Suggestion: Reset self.coordinates, self.default_branch_id, self.coord_mm/coord_voxel and the case node lists at the start of onSelect_branches (or in onClearNodes_except_CT).
 
 ### D6. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

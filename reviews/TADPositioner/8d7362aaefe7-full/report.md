@@ -6,6 +6,7 @@
 - Context: pull request 2464 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-10T10:54:34Z; cost $1.15
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -102,14 +103,14 @@ single; category safety; raised by gpt; outcome after cross-examination: **real,
 - gemini on re-check: **real: yes, info**: In TADPositioner/TADPositioner.py:2936-2937, 2974-2975, and 2983-2984, the self-test methods create and remove specific subdirectories ('exame_teste', 'Planejamento teste', 'Planejamento teste movida') inside slicer.app.temporaryPath using shutil.rmtree(..., ignore_errors=True). Using slicer.app.temporaryPath for test artifacts is standard practice in Slicer module tests, though using tempfile.mkdtemp() would be cleaner.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, info**: I searched for rmtree, scene Clear and slicerrc. I found no network, pip installs, subprocess calls, eval or exec, and no data leaving the machine. The only findings are test-only cleanup and a README wording issue, so safety is ok.
 - gpt on re-check: **rating blocking**: Inspected the test setup and runner (TADPositioner/TADPositioner.py:2384-2385, 2483-2521), fixed-path deletions (2935-2938, 2974-2985), Portuguese uninstall instructions (README.pt-BR.md:15-22), and build/dependency and risky-API search results. The documented test invokes "slicer.mrmlScene.Clear()" without a save warning, creating a concrete path to unsaved-data loss; the uninstall instruction can also remove unrelated startup configuration. Exact source revision, runtime behavior and external catalog entry were not independently verified.
 - gemini on re-check: **rating ok**: Inspected TADPositioner/TADPositioner.py, README.md, and README.pt-BR.md. The extension performs local geometry generation, VTK visualization, and MRML scene/STL/transform file I/O in user-selected folders (or slicer.app.temporaryPath during developer self-tests). There is no network activity, subprocess execution, unsafe deserialization, or malicious code. The items raised under safety (standard scene clearing in developer self-tests, temporary directory cleanup in self-tests, and a leftover sentence in README.pt-BR.md) do not constitute safety vulnerabilities.
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (minor, concern, ok)**
+rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (minor, concern, ok)**
 Ratings: claude unknown, gemini ok, gpt concern
 - claude on re-check: **rating minor**: Soundness has minor edge cases: nonlinear-parent export (1046-1049) and margin scaling under scaled parents (691-695). Neither is a major defect, so soundness is minor.
 - gpt on re-check: **rating concern**: Inspected planning export, scene registration, transform and margin paths in TADPositioner/TADPositioner.py:216-221, 527-529, 691-695, 806-816, 1008-1055, and 1386-1421, plus tests at 2483-2521 and 2963-3001. Export uses "vtkMRMLLinearTransformNode" for every scene object and the advertised safety margin is computed in local coordinates before applying parent scale. These are consequential correctness defects under supported scene configurations, not verified by execution.

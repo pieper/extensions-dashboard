@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Interrupted downloads are left on disk and later treated as complete
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`lapdMouseDBBrowser/lapdMouseDBBrowser.py:67`](https://github.com/lapdMouse/Slicer-lapdMouseBrowser/blob/4943d0810d2ff91c4b07e938102015d91725e875/lapdMouseDBBrowser/lapdMouseDBBrowser.py#L67): _downloadURLStreaming opens the destination file and streams into it with no try/finally and no size or checksum verification (lines 68-76). downloadFiles then decides success only with os.path.exists(localName) (line 451). If the connection drops mid-stream, a truncated file remains and is counted as 'downloaded' in the status column and skipped on later downloads (line 446). The user then loads a corrupt .mha/.vtk/.nrrd, and an exception from the read at line 449 is not caught there and aborts the whole loop. The archive provides MD5SUMS (line 26), but it is never used.
   ```
   def _downloadURLStreaming(self,response,destination):
@@ -40,7 +40,7 @@ single; category soundness; raised by haiku
   Suggestion: Write to a temporary name and rename on success; wrap the transfer in try/except that deletes the partial file; compare size (Content-Length) or MD5 from MD5SUMS before marking the file as downloaded.
 
 ### D2. Registered unit test depends on files in ~/Documents and fails on every build machine
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`lapdMouseVisualizer/lapdMouseVisualizer.py:513`](https://github.com/lapdMouse/Slicer-lapdMouseBrowser/blob/4943d0810d2ff91c4b07e938102015d91725e875/lapdMouseVisualizer/lapdMouseVisualizer.py#L513): lapdMouseVisualizer/CMakeLists.txt registers this test with slicer_add_python_unittest; _internalTest() unconditionally loads a table and a *.meta tree from a fixed path in the developer's home directory. On CI or any other machine the load returns nothing, so slicer.util.getFirstNodeByClassByName('vtkMRMLTableNode','test_LobesDeposition') is None and logic.measurementsTable2Model(None) raises AttributeError. Every build's test run therefore reports a failure that is unrelated to real regressions, and the test verifies nothing about the module on the machines that matter.
   ```
       measurementsFile =  os.path.join(os.path.expanduser("~"),\
@@ -56,11 +56,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add small sample fixtures inside the repository and register real unit tests.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

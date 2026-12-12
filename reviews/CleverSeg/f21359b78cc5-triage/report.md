@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Mask-null guard tests the wrong pointer, so a missing mask dereferences nullptr
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CleverSeg/vtkCleverSeg.cxx:110`](https://github.com/lassoan/SlicerCleverSegmentation/blob/f21359b78cc5d37999b3766c77eb2af7a2a04051/CleverSeg/vtkCleverSeg.cxx#L110): The condition was clearly meant to test maskLabelVolume, but it tests seedLabelVolume, which was already dereferenced on line 108 and is therefore always non-null. Consequently maskLabelVolume->GetScalarPointer() is called unconditionally; when the effect runs without masking (maskLabelVolume == nullptr, i.e. GetInput(2) is null), this dereferences a null pointer and crashes Slicer, potentially losing unsaved work. The Python side explicitly anticipates a null mask (SegmentEditorEffect.py line 64: 'maskExtent = self.clippedMaskImageData.GetExtent() if self.clippedMaskImageData else None'), which makes the null case plausible.
   ```
   	MaskPixelType* maskLabelVolumePtr = nullptr;
@@ -47,7 +47,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Check maskLabelVolume != nullptr (and that it is non-empty) before calling GetScalarPointer, and leave maskLabelVolumePtr null otherwise.
 
 ### D2. Masked voxels keep uninitialized result labels and can seed region growing
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CleverSeg/vtkCleverSeg.cxx:203`](https://github.com/lassoan/SlicerCleverSegmentation/blob/f21359b78cc5d37999b3766c77eb2af7a2a04051/CleverSeg/vtkCleverSeg.cxx#L203): In the 'with mask' branch only distanceVolumePtr is written for masked voxels; resultLabelVolumePtr[index] is never assigned. vtkImageData::AllocateScalars (line 121) does not zero the buffer, so masked voxels contain arbitrary bytes. Because the growth loop treats any non-zero label as a seed (line 280: 'if (resultLabelVolumePtr[idxCenter] != 0 && !visited[idxCenter])'), garbage labels inside the masked-out region can be expanded into the result, producing spurious segments and non-deterministic output that is then copied into the segmentation via DeepCopy (SegmentEditorEffect.py line 79).
   ```
   				if (maskLabelVolumePtr[index] != 0)
@@ -59,7 +59,7 @@ single; category soundness; raised by deepseek
   Suggestion: Set resultLabelVolumePtr[index] = 0 for masked voxels (or memset the result volume after AllocateScalars) so masked regions are guaranteed to stay unlabeled.
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

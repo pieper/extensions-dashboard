@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyPI package installed into Slicer's shared Python at module import
-severity dispute; category environment; raised by deepseek, haiku
+severity dispute; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`BigImageViewer/BigImageViewer.py:17`](https://github.com/gaoyi/SlicerBigImage/blob/15af77d3d348e9a3dce63131ca1a1ce9ddfcaea6/BigImageViewer/BigImageViewer.py#L17): Slicer imports every scripted module at startup for discovery, so this `pip_install("tiffslide")` runs for all users of the extension, including those who never open BigImageViewer, and installs an unpinned package (with its own dependencies) into Slicer's shared environment. This is the exact pattern the review policy blocks: installation at import/startup, without consent, that can perturb the interpreter for other modules.
   ```
   try:
@@ -47,7 +47,7 @@ severity dispute; category environment; raised by deepseek, haiku
   Suggestion: Move the import into a function that runs after an explicit user action (for example, when a WSI is selected), and show a confirmation before installing.
 
 ### D2. BigImageViewer self-test depends on sample data that is not registered
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`BigImageViewer/BigImageViewer.py:1476`](https://github.com/gaoyi/SlicerBigImage/blob/15af77d3d348e9a3dce63131ca1a1ce9ddfcaea6/BigImageViewer/BigImageViewer.py#L1476): Both module CMakeLists register `slicer_add_python_unittest` for BigImageViewer.py and NgffImageIO.py, but `registerSampleData()` is entirely commented out, so `SampleData.downloadSample('BigImageViewer1')` fails and the BigImageViewer test cannot pass in CI or at runtime. This makes the declared test coverage ineffective.
   ```
   inputVolume = SampleData.downloadSample('BigImageViewer1')
@@ -62,7 +62,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Restore the sample-data registration (with a checksum) or rewrite the test to use a small generated image.
 
 ### D3. Gland detection button calls an attribute that is never defined
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`BigImageViewer/BigImageViewer.py:979`](https://github.com/gaoyi/SlicerBigImage/blob/15af77d3d348e9a3dce63131ca1a1ce9ddfcaea6/BigImageViewer/BigImageViewer.py#L979): The gland-detection path reads self.kerasModelSegmentColonGland, but the only assignment is commented out, so clicking 'detectGlandButton' raises AttributeError. Downstream, processSegmentGland also calls an undefined method, so this feature cannot work as shipped.
   ```
     def onDetectGlandButton(self):
@@ -72,7 +72,7 @@ single; category soundness; raised by haiku
   Suggestion: Remove or hide the button until a model is loaded, or load the model explicitly and handle its absence with a user-visible error.
 
 ### D4. Keras-based logic calls an undefined method and uses removed numpy.float
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`BigImageViewer/BigImageViewer.py:1329`](https://github.com/gaoyi/SlicerBigImage/blob/15af77d3d348e9a3dce63131ca1a1ce9ddfcaea6/BigImageViewer/BigImageViewer.py#L1329): `processSegmentGland` calls `segment2DRGBImageRandomSampleDividePrior` and the gland/nuclei handlers use `self.kerasModelSegmentColonGland`, which is only referenced in commented-out code; the model kernels are therefore never defined. Also `imgArray.astype(numpy.float)` uses a type removed in NumPy 1.24+. Any invocation (e.g. by script, since the UI button is disabled) raises NameError/AttributeError instead of processing.
   ```
   imgArray.astype(numpy.float)
@@ -85,7 +85,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Delete the dead Keras code paths or implement them completely; replace numpy.float with float or numpy.float64.
 
 ### D5. NgffImageIO attribute export raises NameError
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`NgffImageIO/NgffImageIO.py:117`](https://github.com/gaoyi/SlicerBigImage/blob/15af77d3d348e9a3dce63131ca1a1ce9ddfcaea6/NgffImageIO/NgffImageIO.py#L117): In `xarrayFromVolume`, the loop variable is `attributeName` but the dict is assigned with the undefined name `key`, so any volume node that carries node attributes raises NameError at write time and the writer returns False after logging. Nodes created by other Slicer modules routinely carry attributes, so Zarr export fails silently for them.
   ```
   attrs[key] = volumeNode.GetAttribute(attributeName)
@@ -99,7 +99,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use attrs[attributeName] = volumeNode.GetAttribute(attributeName).
 
 ### D6. Unpinned runtime pip installs of scikit-image/zarr/dask/xarray can move Slicer-bundled numpy/scipy
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BigImageViewer/BigImageViewer.py:1199`](https://github.com/gaoyi/SlicerBigImage/blob/15af77d3d348e9a3dce63131ca1a1ce9ddfcaea6/BigImageViewer/BigImageViewer.py#L1199): `installPreRequisites()` runs on 'Load WSI' and the on-the-fly hematoxylin toggle, and NgffImageIO's `installRequiredPythonPackages()` runs on every Zarr read/write, both calling `slicer.util.pip_install` with bare package names and no confirmation. scikit-image, dask and xarray declare numpy/scipy requirements, so pip may upgrade or downgrade the numpy/scipy that Slicer itself is built against, breaking Slicer and other extensions for that user; nothing is shown to the user about what is being installed.
   ```
           slicer.util.pip_install("scikit-image")
@@ -115,15 +115,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Pin tested versions, and check that installs do not downgrade Slicer-bundled packages.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

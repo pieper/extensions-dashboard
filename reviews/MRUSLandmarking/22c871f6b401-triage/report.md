@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. "Update landmark curves" deletes every markup curve node in the scene, not just its own
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MRUSLandmarking/MRUSLandmarking.py:672`](https://github.com/koegl/SlicerMRUSLandmarking/blob/22c871f6b4011b7426ce5f53d42f9a93791367b5/MRUSLandmarking/MRUSLandmarking.py#L672): Pressing 'Update landmark curves' iterates over all vtkMRMLMarkupsCurveNode nodes in the whole MRML scene and removes them, with no confirmation and no check that they were created by this module. Any curve a user drew manually (e.g. a trajectory or measurement curve) or produced with another extension is destroyed together with its measurements; if the user has not saved the scene the geometry is lost.
   ```
               # delete old curve nodes
@@ -39,7 +39,7 @@ single; category safety; raised by deepseek
   Suggestion: Only remove the curve nodes this module created (track their IDs in self.curve_nodes / set an attribute), or ask the user before removing nodes it does not own.
 
 ### D2. Debug button with hardcoded personal developer paths ships in the user UI
-severity dispute; category safety; raised by deepseek, flash-lite, haiku
+severity dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`MRUSLandmarking/MRUSLandmarking.py:799`](https://github.com/koegl/SlicerMRUSLandmarking/blob/22c871f6b4011b7426ce5f53d42f9a93791367b5/MRUSLandmarking/MRUSLandmarking.py#L799): onMisc1Button (wired to a button labelled 'misc1' in Resources/UI/MRUSLandmarking.ui:416) walks that absolute path, loads every NRRD and writes '/Users/fryderykkogl/Desktop/temp/<name>.nii.gz' (line 815), silently swallowing all errors with a bare except. On any other machine it is dead code, but it is a shipped path-writing routine that targets a folder the user never selected, and it documents the author's local dataset layout. It should not be part of a distributed extension.
   ```
               main_path = "/Users/fryderykkogl/Data/TCIA/3. TCIA cases - images and segmentations/nrrd"
@@ -61,7 +61,7 @@ severity dispute; category safety; raised by deepseek, flash-lite, haiku
   Suggestion: Remove onMisc1Button and the misc1 button from MRUSLandmarking.ui, or move it to a developer-only script. Do not ship hardcoded user paths. Replace bare except with specific exceptions and report errors.
 
 ### D3. Unbounded while loop in update_circle_node can freeze the Slicer GUI
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`MRUSLandmarking/MRUSLandmarkingLib/utils_views.py:133`](https://github.com/koegl/SlicerMRUSLandmarking/blob/22c871f6b4011b7426ce5f53d42f9a93791367b5/MRUSLandmarking/MRUSLandmarkingLib/utils_views.py#L133): The loop terminates only if the currently displayed background (or foreground) volume ID appears in the VolumeCircle built from the input selectors. As soon as a view shows a volume that is not one of the selected ones (e.g. the 3-over-3 bottom row was filled from another layout, a linked composite node still points at an old volume, or a volume was deleted/replaced), the condition can never become true and the loop spins forever on the GUI thread. In practice Slicer hangs and the user must kill it, losing unsaved work. The shortcuts a/s and the landmark jumping (z/x) all reach this function.
   ```
       if direction == "forward":
@@ -71,11 +71,11 @@ single; category soundness; raised by deepseek
   Suggestion: Bound the traversal by VolumeCircle.current_length (or compare against a set of known IDs) and raise a clear error instead of looping.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

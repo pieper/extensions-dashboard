@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Inference script writes files into the installed nnunetv2 package in Slicer's shared Python
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AortaSegmentation/Scripts/run_inference.py:29`](https://github.com/esranko1/SlicerAortaSegmentation/blob/5fc3905dce9a6c55ef314b05ddaba41b2cd83870/AortaSegmentation/Scripts/run_inference.py#L29): Every inference run copies topology_losses.py and nnUNetTrainerAorta.py into the site-packages tree of the nnunetv2 package that the NNUNet extension installed into Slicer's shared Python. This modifies an environment shared with other extensions and with users who never open this module, is never reverted, and fails with PermissionError on read-only or system-wide Slicer installs (making inference fail after the model download). It also means the extension's behaviour depends on mutable state inside a third-party package.
   ```
       nnunetv2_dir = Path(nnunetv2.__file__).parent
@@ -42,7 +42,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Avoid writing into site-packages. Load the custom trainer from the bundled directory, for example by passing a custom trainer path through nnU-Net's supported mechanisms or by setting up a separate import path that does not modify the installed package. If copying is kept, document it clearly and make it idempotent.
 
 ### D2. Model weights have no stated license or training-data terms
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`AortaSegmentation/AortaSegmentation.py:22`](https://github.com/esranko1/SlicerAortaSegmentation/blob/5fc3905dce9a6c55ef314b05ddaba41b2cd83870/AortaSegmentation/AortaSegmentation.py#L22): The module downloads a 100 MB model zip from a GitHub release and the code is MIT. Nothing in the repo states the license for the weights or the terms of the training data, so the distribution permission for the downloaded model is unclear. Users and the index cannot confirm that redistribution or use is allowed.
   ```
   MODEL_DOWNLOAD_URL = "https://github.com/esranko1/SlicerAortaSegmentation/releases/download/model-v1/aorta_nnunet_model.zip"
@@ -50,15 +50,15 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE/terms file for the model weights, and state the training-data source and whether its terms allow redistribution and use.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

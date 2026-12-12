@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Built-in test uses output-type strings and parameter names the effect does not define
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`SegmentEditorWrapSolidify/SegmentEditorWrapSolidify.py:126`](https://github.com/sebastianandress/Slicer-SurfaceWrapSolidify/blob/600681438bca4ab900511d8677b7cb3046767dc2/SegmentEditorWrapSolidify/SegmentEditorWrapSolidify.py#L126): The effect's parameter is ARG_CARVE_HOLES_IN_OUTER_SURFACE = 'carveHolesInOuterSurface' (SegmentEditorEffect.py:948), so 'carveCavities' is silently ignored and the 'carveCavities' variants of the test are identical to 'none'. Combined with exact-volume assertions (lines 179-189) this makes the test both weaker than intended and fragile across Slicer/VTK versions. The test is also not registered as a ctest (SegmentEditorWrapSolidify/CMakeLists.txt:29 is commented out).
   ```
         effect.setParameter("carveCavities", False)
@@ -45,11 +45,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Update the test to the defined option values and parameter names, register it with slicer_add_python_unittest, and confirm that it passes in CI.
 
 ### D2. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D3. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 

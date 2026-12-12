@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Unpinned `pip_install('torchio')` can pull PyPI torch or downgrade Slicer-bundled numpy/scipy
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`TorchIOModule/TorchIOModule.py:91`](https://github.com/fepegar/SlicerTorchIO/blob/ddd293b48f026be0fed8558c01cb5a9159c3a26c/TorchIOModule/TorchIOModule.py#L91): When a user opens the TorchIO Transforms module and torchio is missing, this installs the latest torchio into Slicer's shared Python environment. torchio declares torch, numpy, scipy, SimpleITK and nibabel as requirements, so pip's resolver may download a CPU torch wheel from PyPI (replacing the PyTorch-extension-managed torch, losing CUDA support and breaking other extensions) or downgrade numpy/scipy if the current torchio release pins an upper bound. The mitigation at line 65-67 (install torch via PyTorchUtils first) only covers the case where the installed torch satisfies torchio's requirement. The install is at least user-confirmed and not done at import/startup.
   ```
       slicer.util.pip_install('torchio')
@@ -41,7 +41,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Install torchio with --no-deps and list its non-torch runtime dependencies explicitly, or pin a compatible version. Ensure PyTorch comes only from the PyTorch extension, and make sure the confirmation dialog states which packages will change.
 
 ### D2. getNodesFromSubject passes a keyword the function does not accept
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`TorchIOModule/TorchIOModule.py:143`](https://github.com/fepegar/SlicerTorchIO/blob/ddd293b48f026be0fed8558c01cb5a9159c3a26c/TorchIOModule/TorchIOModule.py#L143): getVolumeNodeFromTorchIOImage is defined as `def getVolumeNodeFromTorchIOImage(self, image, outputVolumeNode=None)` (line 107), so passing `name=name` raises TypeError. getColin()/getNodesFromSubject() are not called from the GUI, so this is currently latent, but any caller (or a future UI hook) would fail immediately.
   ```
         nodes[name] = self.getVolumeNodeFromTorchIOImage(image, name=name)
@@ -54,11 +54,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Pass a node or name that the function supports, for example add a name parameter that is used as the node name, and cover getColin with a test.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

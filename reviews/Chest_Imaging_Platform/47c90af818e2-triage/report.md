@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Auto-update widget would clone develop HEAD from GitHub and overwrite the installed extension
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`Scripted/CIP_/CIP/ui/AutoUpdateWidget.py:87`](https://github.com/acil-bwh/SlicerCIP/blob/47c90af818e2ef4bdd4420d9a7b2fec7307afe23/Scripted/CIP_/CIP/ui/AutoUpdateWidget.py#L87): If re-enabled, this code removes a folder (shutil.rmtree), clones https://github.com/acil-bwh/SlicerCIP.git at whatever develop points to, and copies the downloaded tree over the user's installed extension directory (dir_util.copy_tree with a path derived from Util.CIP_MODULE_ROOT_DIR/..), i.e. remote code fetch and execution on next Slicer start with no review or opt-in. Today it cannot execute: the import is commented out in Scripted/CIP_/CIP/ui/__init__.py:9 and Scripted/CIP_BodyComposition/CIP_BodyComposition.py:258, and it references a nonexistent constant (SlicerUtil.CIP_DEFAULT_GIT_REPO_FOLDER vs SlicerUtil.GIT_REPO_FOLDER, SlicerUtil.py:36), so it would raise AttributeError if enabled. Latent and not blocking, but the file is packaged and shipped.
   ```
   repo = Repo.clone_from(SlicerUtil.CIP_GIT_REMOTE_URL, self.updateFolder)
@@ -36,7 +36,7 @@ single; category safety; raised by deepseek
   Suggestion: Delete AutoUpdateWidget.py and its CMakeLists entry, or make any update an explicit, user-confirmed action that never overwrites the installed extension.
 
 ### D2. Colors color-map reader is broken on Python 3 (bytes split with str)
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`Scripted/CIP_/CIP/logic/Colors.py:33`](https://github.com/acil-bwh/SlicerCIP/blob/47c90af818e2ef4bdd4420d9a7b2fec7307afe23/Scripted/CIP_/CIP/logic/Colors.py#L33): The file is opened in binary mode ('r+b'), so each line is bytes. line.split(" ") with a str delimiter then raises TypeError. Any caller of Colors.ChestRegions() or Colors.ChestTypes() will fail. Opening with r+b also requires write permission on the installed read-only resource files. This is inferred from the code, not run.
   ```
   for line in open(f, "r+b"):
@@ -45,7 +45,7 @@ single; category soundness; raised by haiku
   Suggestion: Open with mode 'r' (text, or 'rb' with a bytes delimiter), and drop '+' since the file is only read.
 
 ### D3. Removed numpy aliases (np.int, np.float) break modules on current Slicer
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Scripted/CIP_/CIP/logic/Util.py:396`](https://github.com/acil-bwh/SlicerCIP/blob/47c90af818e2ef4bdd4420d9a7b2fec7307afe23/Scripted/CIP_/CIP/logic/Util.py#L396): np.int and np.float were removed in numpy 1.24, which current Slicer ships; Util.centroid() and GeometryTopologyData's lps_to_ijk_transformation_matrix_array ('dtype=np.float)', geometry_topology_data.py:57) therefore raise AttributeError at runtime, breaking centroid-based labelling and any structure reading/writing path in the shared CIP library used by several modules.
   ```
   np.asarray(np.round(mean, 0), np.int)
@@ -58,11 +58,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use int or np.int64. Replace ex.message with str(ex).
 
 ### D4. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

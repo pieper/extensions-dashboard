@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Core processing hand-off uses np.save of a ragged list and default np.load, which breaks on modern numpy
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`diffusionqclib/diffusionqclib/gradient_process.py:131`](https://github.com/pnlbwh/SlicerDiffusionQC/blob/3c5a458203806c087193c8a822b637baba55fbb9/diffusionqclib/diffusionqclib/gradient_process.py#L131): process() saves a Python list of arrays with different shapes (mri is 4-D, M is 3-D) via np.save. Modern numpy raises on ragged input, and loading the object array needs allow_pickle=True. grad_process() and the GUI depend on this temp file, so both CLI and visual modes can fail before any QC is computed.
   ```
   mri, M, grad_axis, slice_axis, totalGradients, visualMode= np.load(dqc_temp_file)
@@ -36,7 +36,7 @@ single; category soundness; raised by haiku
   Suggestion: Save the arrays separately with np.savez (or pickle explicitly with allow_pickle=True on both sides), and avoid storing the data in a temp file in HOME. Test on the numpy version bundled with the target Slicer.
 
 ### D2. GUI calls exit(0) from a table-selection handler, which can terminate Slicer and lose review work
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SlicerDiffusionQC/gradqclib/slicerUserInteraction.py:251`](https://github.com/pnlbwh/SlicerDiffusionQC/blob/3c5a458203806c087193c8a822b637baba55fbb9/SlicerDiffusionQC/gradqclib/slicerUserInteraction.py#L251): gradientUpdate() is connected to the table's selectionChanged signal. When the selection is empty, selectedIndexes()[0] raises and the except branch calls exit(0), which terminates the whole Slicer process. Unsaved Keep/Discard/Sure decisions are lost, and the comment only says the hack is for closing the scene.
   ```
   try:
@@ -47,7 +47,7 @@ single; category soundness; raised by haiku
   Suggestion: Return from the handler when there is no selection. Do not call exit() inside Slicer; disconnect observers on scene close instead.
 
 ### D3. Unpinned --upgrade pip installs into a PYTHONPATH prefix that can shadow Slicer-bundled packages
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`SuperBuild/External_python-diffusionqclib.cmake:18`](https://github.com/pnlbwh/SlicerDiffusionQC/blob/3c5a458203806c087193c8a822b637baba55fbb9/SuperBuild/External_python-diffusionqclib.cmake#L18): The SuperBuild installs plumbum, nibabel, and pynrrd with --upgrade into python_packages_DIR, which is prepended to Slicer's PYTHONPATH by the launcher. This can replace versions Slicer or other extensions rely on for all users, and the versions are not pinned or tested against Slicer's bundled packages.
   ```
   ${PYTHON_EXECUTABLE} -m pip install plumbum nibabel pynrrd
@@ -56,15 +56,15 @@ single; category environment; raised by haiku
   Suggestion: Avoid --upgrade; pin version ranges compatible with the Slicer release; check that nibabel/pynrrd are not already provided by Slicer, and document any shadowing.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

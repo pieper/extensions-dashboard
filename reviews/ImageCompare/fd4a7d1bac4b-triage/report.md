@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No check that the three selected volumes share geometry or that inputs are in HU
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SyntheticCTEvaluation/SyntheticCTEvaluation.py:193`](https://github.com/pzaffino/SlicerImageCompare/blob/fd4a7d1bac4b138fce9e2ff1c9f1dae3ae489b21/SyntheticCTEvaluation/SyntheticCTEvaluation.py#L193): The selectors accept any scalar volume and label map; nothing verifies identical size, spacing, origin or direction, and nothing checks that inputs are CT in HU. Mismatched shapes raise a numpy broadcast error shown as a traceback; equal shapes on different grids produce a silently wrong element-wise 'difference', so MAE/ME reported by the module can be wrong without warning. The sitkLabelUInt8 cast also truncates label values above 255.
   ```
       gtCT_sitk = sitk.Cast(sitkUtils.PullVolumeFromSlicer(gtCTVolumeName), sitk.sitkFloat32)
@@ -39,7 +39,7 @@ single; category soundness; raised by deepseek
   Suggestion: Refuse to run or resample when geometry differs (compare size/spacing/origin/direction), warn when inputs are not CT, and avoid the uint8 label cast.
 
 ### D2. Registered unittest is a non-functional stub that always errors
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SyntheticCTEvaluation/SyntheticCTEvaluation.py:324`](https://github.com/pzaffino/SlicerImageCompare/blob/fd4a7d1bac4b138fce9e2ff1c9f1dae3ae489b21/SyntheticCTEvaluation/SyntheticCTEvaluation.py#L324): SyntheticCTEvaluationLogic defines no `hasImageData` method (the only occurrence in the repo is this call), so `logic.hasImageData(volumeNode)` raises AttributeError. Since SyntheticCTEvaluation/CMakeLists.txt line 26 registers this file with `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)`, the module's ctest always fails and the actual metrics (MAE/ME, Dice plot, difference map) are never verified; the downloaded FA volume is also unrelated to the workflow.
   ```
       volumeNode = slicer.util.getNode(pattern="FA")
@@ -56,11 +56,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Replace the assertion with a real check, for example calling logic.run() on the FA data with a constructed mask, and assert on the returned MAE/ME. Consider a more stable data source.
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

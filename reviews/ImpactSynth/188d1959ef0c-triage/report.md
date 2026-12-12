@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Python package installation into Slicer's environment is triggered by the module, per the docs
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`README.md:134`](https://github.com/vboussot/SlicerImpactSynth/blob/188d1959ef0c6782fcebc9a533b0ccb9964410bf/README.md#L134): Opening the module modifies Slicer's shared Python environment; TUTORIAL.md:12-14 repeats this. The actual install code lives in the KonfAI extension, which is not in this repository, so I could not verify whether the user is asked before installing, whether pinned versions of Slicer-bundled packages (numpy, scipy, SimpleITK) are downgraded, or whether PyTorch is pulled via pip rather than the SlicerPyTorch extension. The README does correctly state that PyTorch comes from SlicerPyTorch.
   ```
   2. Restart Slicer and open **Impact Synth** (category **Image Synthesis**). On the first opening, `konfai-apps` is installed into Slicer's Python.
@@ -41,7 +41,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Document exactly which packages and versions are installed, confirm with the user before a large download, and confirm no Slicer-bundled packages (numpy, SimpleITK, torch, vtk, opencv) are downgraded or pulled in with bundled Qt/VTK. Provide the KonfAI install-logic source for review.
 
 ### D2. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

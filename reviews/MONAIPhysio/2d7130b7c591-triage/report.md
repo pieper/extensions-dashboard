@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyTorch is installed by pip/light-the-torch with exact pins and PyTorch index URLs, and PyTorchUtils is not declared
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py:212`](https://github.com/Project-MONAI/monai-physio-slicer/blob/2d7130b7c591adfb490529d74f4b63dc77975dde/MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py#L212): The extension's setup button installs PyTorch itself: exact pins (`torch==2.14.1+cu132`), a PyTorch wheel index URL, `--force-reinstall`, and light-the-torch when PyTorchUtils happens to be importable. The Extensions Index policy requires PyTorch to be installed only through the Slicer PyTorch extension, with PyTorchUtils declared in `build_dependencies` and `EXTENSION_DEPENDS`; here the catalog entry has `build_dependencies: []` and CMakeLists.txt line 12 says `set(EXTENSION_DEPENDS "NA")`, so PyTorchUtils is not guaranteed to be present and the pip fallback is the normal path. A user who clicks setup replaces the torch/torchvision in Slicer's shared Python with a pinned build, which can break other extensions that rely on the installed torch, and the fallback path is exactly the pattern the policy asks reviewers to block.
   ```
           index = ["--extra-index-url", f"https://download.pytorch.org/whl/{backend}"]
@@ -39,7 +39,7 @@ single; category environment; raised by deepseek
   Suggestion: Depend on the PyTorch extension (add `PyTorchUtils` to `build_dependencies` and `EXTENSION_DEPENDS`) and install PyTorch only through `PyTorchUtils.PyTorchUtilsLogic().installTorch(...)`; drop the pip/`--extra-index-url`/`--force-reinstall` fallback and the exact `torch==` pins, or make the extension refuse to run without the PyTorch extension.
 
 ### D2. Non-commercial research-only model weights downloaded by the extension are not covered by its Apache-2.0 license
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`README.md:24`](https://github.com/Project-MONAI/monai-physio-slicer/blob/2d7130b7c591adfb490529d74f4b63dc77975dde/README.md#L24): The extension downloads NV-Segment-CTMR weights (README.md line 231-233 says they are licensed for non-commercial academic research use only) and TotalSegmentator heartchambers_highres, which requires a non-commercial academic license (MONAIPhysioSimulation.py lines 596-598). The repository's Apache-2.0 LICENSE.txt does not grant rights to these, and the catalog entry does not surface this restriction. Users in commercial settings could use these models in violation of their terms, and the Slicer catalog presents the extension as Apache-2.0.
   ```
   NV-Segment-CTMR, which the simulations download, has its own non-commercial
@@ -49,7 +49,7 @@ single; category license; raised by haiku
   Suggestion: State the third-party model terms prominently in the module help text and catalog description, and confirm the Slicer catalog's license expectations are met for distribution of an extension that triggers those downloads.
 
 ### D3. Torch install's second pass resolves dependencies without constraints, so Slicer-bundled packages can be changed
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py:203`](https://github.com/Project-MONAI/monai-physio-slicer/blob/2d7130b7c591adfb490529d74f4b63dc77975dde/MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py#L203): The second pass deliberately drops `--no-deps` and passes no constraints file, so pip resolves torch's own requirements (numpy, sympy, networkx, jinja2, filelock, ...) against Slicer's bundled packages. If any of those requirements is unsatisfied by the bundled version, pip will upgrade or downgrade a package Slicer ships, affecting every extension in that Slicer installation, not just users of this module. The same applies to the pip fallback at lines 214-215.
   ```
           for extra in (forced, []):
@@ -60,7 +60,7 @@ single; category environment; raised by deepseek
   Suggestion: Pass the same constraints file used for MONAI-Physio (see `bundled_constraints()`) to the torch install, or keep `--no-deps` for both passes and install only the specific missing dependencies explicitly.
 
 ### D4. scipy is not constrained, so installing antspyx's requirements can replace Slicer's bundled scipy
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py:320`](https://github.com/Project-MONAI/monai-physio-slicer/blob/2d7130b7c591adfb490529d74f4b63dc77975dde/MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py#L320): `bundled_constraints()` only constrains numpy, vtk, itk, SimpleITK and torch (line 254), while antspyx's scipy requirement is deliberately reduced to the bare name `scipy`. Slicer bundles scipy, so pip is free to install a different scipy version into Slicer's Python during setup, which can break Slicer modules and other extensions that were built against the bundled scipy. The docstring itself notes antspyx declares `scipy<1.16`, so a downgrade is a realistic outcome.
   ```
       install([*base, ants, "--no-deps"])
@@ -69,11 +69,11 @@ single; category environment; raised by deepseek
   Suggestion: Add `scipy` (and any other package Slicer bundles that the dependency tree touches) to the constraint list in `bundled_constraints()` so the installed version is pinned rather than re-resolved.
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D6. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 

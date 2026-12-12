@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Patient CT volumes uploaded over unencrypted HTTP to a hard-coded IP address
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`DRAISegmentation/DRAISegmentation.py:33`](https://github.com/DeepReasoningAI/SlicerDRAISegmentation/blob/c23890d156c643b1afa48a3e0854ae9b0e377a09/DRAISegmentation/DRAISegmentation.py#L33): submitJob (lines 441-461) and downloadResult (lines 481-495) POST/GET against this URL, so the exported NIfTI of the patient's CT and the returned segmentation cross the public internet in cleartext. Anyone on the network path (clinic Wi-Fi, ISP, hosting provider) can read or modify the images and the returned mask. The module's own help text (line 59) and README.md:60-62 tell users data is 'securely processed', which is not true of plain HTTP, so consent is not fully informed. There is also no TLS certificate to authenticate the server, so a spoofed endpoint could return arbitrary label maps that a clinician would then use.
   ```
   DEFAULT_SERVER_URL = "http://209.20.158.219:8000"
@@ -40,7 +40,7 @@ partial; category safety; raised by deepseek, haiku
   ```
 
 ### D2. Blocking network I/O on the GUI thread freezes Slicer during upload, download and polling
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`DRAISegmentation/DRAISegmentation.py:409`](https://github.com/DeepReasoningAI/SlicerDRAISegmentation/blob/c23890d156c643b1afa48a3e0854ae9b0e377a09/DRAISegmentation/DRAISegmentation.py#L409): _onRunClicked calls submitJob directly on the GUI thread with timeout=300; a large CT upload can block the whole application for minutes with no progress and no way to cancel (the Cancel button cannot be clicked while the event loop is blocked). _pollStatus (line 294) likewise performs a 15 s-timeout GET every 5 s on the GUI thread, and downloadResult blocks for up to 300 s.
   ```
           if HAS_REQUESTS:
@@ -53,7 +53,7 @@ single; category soundness; raised by deepseek
   Suggestion: Move upload/download to a worker thread (e.g. ctk.QLabel or a QThread/QRunnable) and report progress via signals; keep only the timer-driven status check on the GUI thread with a short timeout.
 
 ### D3. Exported patient volumes and downloaded results are left in temp folders indefinitely
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DRAISegmentation/DRAISegmentation.py:431`](https://github.com/DeepReasoningAI/SlicerDRAISegmentation/blob/c23890d156c643b1afa48a3e0854ae9b0e377a09/DRAISegmentation/DRAISegmentation.py#L431): exportVolume and downloadResult (line 483, 'tempfile.mkdtemp(prefix="drai_result_")') create directories that are never removed, so a copy of the patient's CT and the segmentation stay on disk after the session, on shared or multi-user machines too. This contradicts the 'No data is retained' statement shown to users (lines 172-173) and leaves PHI-derived files behind.
   ```
           tmpDir = tempfile.mkdtemp(prefix="drai_")
@@ -69,7 +69,7 @@ partial; category safety; raised by deepseek, haiku
   ```
 
 ### D4. No terms of service or privacy policy for the cloud service that receives patient data
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`README.md:58`](https://github.com/DeepReasoningAI/SlicerDRAISegmentation/blob/c23890d156c643b1afa48a3e0854ae9b0e377a09/README.md#L58): The extension's core function is a remote service, but the repository contains only the BSD-3 code license; there is no link to service terms, a privacy policy, a data-processing agreement, or any statement of who operates 209.20.158.219 and under which jurisdiction data is handled. Users (and their institutions) have no documented basis for the retention/deletion claims made in the UI, and no way to verify them.
   ```
   ## Data Privacy
@@ -80,7 +80,7 @@ single; category license; raised by deepseek
   Suggestion: Publish and link service terms and a privacy policy covering upload, retention, deletion, subprocessors and jurisdiction, and reference them from the consent dialog and README.
 
 ### D5. Persistent device identifier sent to the vendor server automatically on module open, without consent
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DRAISegmentation/DRAISegmentation.py:400`](https://github.com/DeepReasoningAI/SlicerDRAISegmentation/blob/c23890d156c643b1afa48a3e0854ae9b0e377a09/DRAISegmentation/DRAISegmentation.py#L400): DRAISegmentationWidget.setup() calls self.logic.ensureDeviceRegistered() (line 90) as soon as the module panel is opened, which POSTs a UUID persisted in QSettings (getDeviceId, lines 379-386) to /api/v1/register. This happens before, and independently of, the consent dialog at line 226, so merely opening the module contacts a third-party server and transmits a stable per-installation identifier. The consent dialog and privacy notice never mention this registration.
   ```
       def ensureDeviceRegistered(self):
@@ -96,15 +96,15 @@ partial; category safety; raised by deepseek, haiku
   ```
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Hard torch==2.2.2 and numpy<2 pins on macOS downgrade Slicer-bundled packages
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`MOOSE/MOOSE.py:101`](https://github.com/mprires/SlicerMOOSE/blob/d9526c1e0814bad1eb49349a73684544f690d078/MOOSE/MOOSE.py#L101): On macOS the module pip-installs an exact torch pin and forces numpy<2 into Slicer's Python. numpy is a package Slicer bundles; pinning/downgrading it can break Slicer core and other extensions for users who never open MOOSE. The policy explicitly lists exact torch pins and pins of Slicer-bundled packages (numpy) as blocking environment changes.
   ```
               slicer.util.pip_install('torch==2.2.2 "numpy<2"')
@@ -41,7 +41,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Route torch through the PyTorch extension with a version range, and find a way to run moosez without downgrading Slicer's NumPy (for example an isolated environment or a subprocess with its own site-packages), or document and gate the change behind explicit user consent.
 
 ### D2. PyTorch installed with pip_install("torch") on Linux instead of PyTorchUtils
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`MOOSE/MOOSE.py:92`](https://github.com/mprires/SlicerMOOSE/blob/d9526c1e0814bad1eb49349a73684544f690d078/MOOSE/MOOSE.py#L92): On Linux the module installs torch directly from PyPI into Slicer's shared Python environment, bypassing the PyTorch extension. This is exactly the pattern the review policy forbids: it can install a torch build incompatible with Slicer's CUDA/VTK stack, and it affects every user of that Slicer installation, not just users of MOOSE. The Windows branch (lines 73-90) already does it correctly via PyTorchUtils.installTorch, so the same approach should be used on Linux.
   ```
           elif sys.platform.startswith("linux"):
@@ -56,7 +56,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Use the PyTorch extension on all platforms (PyTorchUtilsLogic.installTorch with a version requirement), as the Windows branch already does, and update README lines 10-11 to match.
 
 ### D3. moosez pip-installed into Slicer's Python pulls torch from PyPI and can upgrade numpy
-severity dispute; category environment; raised by deepseek, haiku
+severity dispute; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote partly verified) [`MOOSE/MOOSE.py:62`](https://github.com/mprires/SlicerMOOSE/blob/d9526c1e0814bad1eb49349a73684544f690d078/MOOSE/MOOSE.py#L62): moosez depends on torch (and on numpy/scipy and other scientific packages). Installing it with pip_install resolves those dependencies from PyPI inside Slicer's environment, so on Linux/Windows it can install or upgrade torch and numpy independently of the PyTorch extension, and on macOS the numpy<2 constraint is applied to a Slicer-bundled package. The policy names this exact case (packages that pull torch from PyPI, e.g. nnunetv2) as requiring the dedicated extension's install logic instead.
   ```
               requirements = "moosez>=3.1.1"
@@ -73,11 +73,11 @@ severity dispute; category environment; raised by deepseek, haiku
   Suggestion: Ask for confirmation before installing, and list the packages and approximate download size.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 

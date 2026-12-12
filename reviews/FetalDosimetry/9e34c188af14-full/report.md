@@ -6,6 +6,7 @@
 - Context: pull request 2471 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-10T10:52:45Z; cost $0.92
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -88,7 +89,7 @@ single; category soundness; raised by gpt; outcome after cross-examination: **re
 - gemini on re-check: **real: yes, major**: In FetalDosimetry/FetalDosimetry.py:1011-1025, self.lastPet and self.lastCt are stored when onCompute runs and exportPdfButton is enabled. If the user subsequently modifies GUI inputs (such as petSelector, ctSelector, nuclideCombo, sourceMap, etc.) without clicking Compute again, and clicks Export PDF, onExportPdf (line 1195) calls self.reportMeta() (lines 1154-1180) which reads the current GUI widget states rather than the parameters used when self.lastPet / self.lastCt were computed. This can produce a PDF report with mismatched metadata and dose results.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: ok (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - gpt on re-check: **rating blocking**: The demonstrated data-loss path warrants blocking safety: FetalDosimetry/FetalDosimetryLib/logic.py:447-450 removes the first matching named table with `slicer.mrmlScene.RemoveNode(old)`, and lines 390-391 clear reused tables. The scene can subsequently be saved with data missing. I inspected computation and table-writing paths, startup sample-data registration (FetalDosimetry.py:64-94), and searched source for network, process execution, deserialization and file operations; this is not an exhaustive dependency or runtime audit. Exact repository revision could not be independently resolved with available tools.
 - gemini on re-check: **rating ok**: Inspected all Python files in FetalDosimetry and FetalDosimetryLib. There are no network calls, subprocess invocations, eval/exec, unsafe deserialization, or hidden behaviors. File exports (exportCsv, exportPdf) use user-selected paths from QFileDialog. Updating the module's own named output tables in the MRML scene (D1) is normal Slicer module behavior, not a safety defect.

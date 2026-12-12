@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. EXTENSION_DEPENDS is empty but the catalog declares build_dependencies (SlicerRT, MarkupsToModel)
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`CMakeLists.txt:13`](https://github.com/netstim/SlicerNetstim/blob/4e3d55a8ce9eb999e991792269cec85e82b3ee4d/CMakeLists.txt#L13): The catalog entry lists build_dependencies ["SlicerRT", "MarkupsToModel"] but the extension's CMakeLists declares no dependencies, so the two disagree. In the code I inspected I found no use of SlicerRT or MarkupsToModel (WarpDrive uses the in-extension FiducialRegistrationVariableRBF CLI and slicer.modules.antsregistrationcli; LeadOR optionally uses OpenIGTLinkIF/SlicerIGT/SlicerDMRI). Either the entry is stale or a real dependency is undeclared; both make the build configuration inconsistent with the index.
   ```
   set(EXTENSION_DEPENDS "") # Specified as a list or "NA" if no dependencies
@@ -41,7 +41,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Set EXTENSION_DEPENDS to the runtime dependencies (for example "SlicerRT MarkupsToModel" if they are needed) or justify why they are build-only and keep the two consistent.
 
 ### D2. Lead-DBS handoff overwrites the user's normalization transform files in place, with no backup
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py:23`](https://github.com/netstim/SlicerNetstim/blob/4e3d55a8ce9eb999e991792269cec85e82b3ee4d/WarpDrive/WarpDriveLib/Helpers/LeadDBSCall.py#L23): applyChanges sends the forward warp path as both the input and the output of CompositeToGridTransform. Clicking Save with the harden option therefore replaces the user's Lead-DBS forward_transform and inverse_transform files. If the CLI fails midway, or the user's correction is wrong, the original normalization is lost. The overwrite is the intended feature, but nothing backs up the original or warns the user before it is replaced.
   ```
   "inputTransform1File": forwardWarpPath,
@@ -51,7 +51,7 @@ single; category safety; raised by haiku
   Suggestion: Write to a new file (or keep a timestamped backup of the original transform) and only replace the Lead-DBS file after the CLI reports success. Show a clear confirmation dialog before overwriting.
 
 ### D3. Runtime pip_install of fury/dipy can install a second VTK into Slicer's Python environment
-partial; category environment; raised by deepseek, flash-lite
+partial; category environment; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CurveToBundle/CurveToBundle.py:788`](https://github.com/netstim/SlicerNetstim/blob/4e3d55a8ce9eb999e991792269cec85e82b3ee4d/CurveToBundle/CurveToBundle.py#L788): saveBundleAsTrk() installs fury and dipy into Slicer's shared Python environment on first use, without asking the user. fury declares a dependency on the PyPI `vtk` package, so pip can install a standalone VTK wheel next to Slicer's bundled VTK bindings, which is the pattern the review policy calls out (packages that bring their own VTK) and can break Slicer and other extensions for users who never open this module. dipy additionally pulls nibabel/h5py and may upgrade numpy/scipy. (Dependency metadata is from knowledge of those packages, not verified in this repository.)
   ```
   slicer.util.pip_install('fury')
@@ -66,11 +66,11 @@ partial; category environment; raised by deepseek, flash-lite
   Suggestion: Declare required python dependencies in the extension metadata/build dependencies or prompt the user before installing packages.
 
 ### D4. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

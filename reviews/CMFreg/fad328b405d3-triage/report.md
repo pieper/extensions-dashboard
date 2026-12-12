@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. BRAINSFit options passed as single argv strings, so registration parameters are not applied
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Growing/Growing.cxx:186`](https://github.com/DCBIA-OrthoLab/CMFreg/blob/fad328b405d3bb6a793b1e2464e120ef5dbf73bb/Growing/Growing.cxx#L186): itksysProcess_SetCommand passes each vector element as one argv entry, so BRAINSFit receives the literal argument "--minimumStepLength 0.0000001" instead of two arguments. The intended step length / iteration count is therefore never applied (or the CLI aborts on an unrecognized argument), silently changing the registration result the user gets. The same pattern appears in NonGrowing/NonGrowing.cxx:191-192 and in the ResampleScalarVectorDWIVolume calls (Growing.cxx:239, 252).
   ```
   		args.push_back("--minimumStepLength 0.0000001");
@@ -45,7 +45,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Split each flag and value into separate argv entries, e.g. push_back("--numberOfIterations") and push_back("10000"), and verify the BRAINSFit command line with a test run.
 
 ### D2. Child-process failures are ignored; module reports success with missing or stale output
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Growing/Growing.cxx:211`](https://github.com/DCBIA-OrthoLab/CMFreg/blob/fad328b405d3bb6a793b1e2464e120ef5dbf73bb/Growing/Growing.cxx#L211): Run() returns the child exit value (or 1 on error) but every call site discards it, and main() unconditionally returns EXIT_SUCCESS. If BRAINSFit or ResampleScalarVectorDWIVolume is missing (FindProgram returns an empty string, printed but never checked) or fails, Slicer's CLI framework still reports the module as completed and the user is left with no output volume or a stale one. Same in NonGrowing.cxx:205/219/233, ApplyMatrix.cxx:185, MaskCreation.cxx:178, LabelAddition.cxx:177.
   ```
   	Run(args,0);
@@ -62,7 +62,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Check the return value of each Run() call and return EXIT_FAILURE with a clear message when a step fails.
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

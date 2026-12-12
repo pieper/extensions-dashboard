@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Downgrade of Slicer's numpy through pip_uninstall/pip_install("numpy<2")
-partial; category environment; raised by deepseek, flash-lite
+partial; category environment; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`HeadCTDeid/HeadCTDeid.py:2507`](https://github.com/payabvashlab/SlicerHeadCTDeid/blob/7ba2ff738079fa8c98c57bf1507a5865419cd52f/HeadCTDeid/HeadCTDeid.py#L2507): If the (just reinstalled) torch is older than 2.3, the code uninstalls numpy and installs 'numpy<2' into Slicer's environment, downgrading a package Slicer bundles. Extensions and Slicer internals built against numpy 2.x can then fail to import for every user of that Slicer installation, including users who never open this module.
   ```
               if version.parse(torch.__version__) < version.parse("2.3"):
@@ -44,7 +44,7 @@ partial; category environment; raised by deepseek, flash-lite
   Suggestion: Remove programmatic uninstallation of Slicer-bundled numpy and downgrading/pinning numpy to <2.
 
 ### D2. Florence-2 loaded with trust_remote_code=True from an unpinned community repo
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HeadCTDeid/HeadCTDeid.py:68`](https://github.com/payabvashlab/SlicerHeadCTDeid/blob/7ba2ff738079fa8c98c57bf1507a5865419cd52f/HeadCTDeid/HeadCTDeid.py#L68): The default model id points at a third-party 'community' mirror and the revision is left empty; on the remote-code path (lines 1033-1034, 1418-1419) weights are fetched and the repository's Python module is executed in Slicer's interpreter. Whoever controls that Hub repository (or a tag/tip change) can therefore execute arbitrary code with the user's privileges, on a machine that holds medical images. The code itself notes the model is loaded from the network on first run (~1.5 GB) without an explicit opt-in dialog.
   ```
   FLORENCE_MODEL_ID = "florence-community/Florence-2-large"
@@ -54,7 +54,7 @@ single; category safety; raised by deepseek
   Suggestion: Pin the model to a commit hash, prefer the native transformers Florence-2 implementation (already supported) so trust_remote_code is unnecessary, and require explicit user consent before the first download.
 
 ### D3. Full batch processing runs on the GUI thread
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HeadCTDeid/HeadCTDeid.py:2468`](https://github.com/payabvashlab/SlicerHeadCTDeid/blob/7ba2ff738079fa8c98c57bf1507a5865419cd52f/HeadCTDeid/HeadCTDeid.py#L2468): process() walks all patient folders, runs the DICOM/face pipeline and waits (wait_for_all_subprocesses timeout 7200 s) directly inside the Qt slot, so Slicer freezes for the duration of a batch and cannot process events or let the user cancel; progress bar updates are posted from the same blocked thread.
   ```
               summary = self.logic.process(
@@ -63,7 +63,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the pipeline in a slicer.util.ProcessedEvent / worker thread or CLI, with the progress bar driven by queued signals and a working Cancel.
 
 ### D4. Global warning suppression at module import
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HeadCTDeid/HeadCTDeid.py:32`](https://github.com/payabvashlab/SlicerHeadCTDeid/blob/7ba2ff738079fa8c98c57bf1507a5865419cd52f/HeadCTDeid/HeadCTDeid.py#L32): This runs when the scripted module is imported, i.e. at Slicer startup for anyone with the extension installed, and silences every Python warning for the entire Slicer session, including deprecation warnings other extensions and Slicer core rely on users/developers seeing. It is a process-wide side effect from a module the user never opened.
   ```
   warnings.filterwarnings("ignore")
@@ -76,7 +76,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Scope the filter to the specific code paths that need it, using catch_warnings(), or remove it.
 
 ### D5. Remote code executed from an unpinned Hugging Face repository
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`HeadCTDeid/HeadCTDeid.py:1406`](https://github.com/payabvashlab/SlicerHeadCTDeid/blob/7ba2ff738079fa8c98c57bf1507a5865419cd52f/HeadCTDeid/HeadCTDeid.py#L1406): The fallback Florence-2 load uses trust_remote_code=True. FLORENCE_MODEL_REVISION defaults to an empty string, so the code fetched from the florence-community repository is not pinned to a commit. A change to that repository would run new Python code on the user's machine with no review. This is a supply-chain risk rather than a confirmed compromise, and it depends on the transformers version installed.
   ```
   kw = {"trust_remote_code": True,

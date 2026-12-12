@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. AMASSS force-downgrades numpy in Slicer's shared Python to 1.26.4
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`AMASSS/AMASSS.py:75`](https://github.com/DCBIA-OrthoLab/SlicerAutomatedDentalTools/blob/ceebe4eaf7294428e2670edff84b9c18a4ee17d9/AMASSS/AMASSS.py#L75): fix_numpy_version() runs after the AMASSS install step and calls slicer.util.pip_install('numpy==1.26.4') whenever numpy >= 2.0 is present. Slicer bundles numpy; replacing it with an exact pin affects every user of that Slicer, including users who never open AMASSS, and can break other extensions and Slicer's own modules. This is the exact pattern the review policy asks to block (exact pin/downgrade of a Slicer-bundled package).
   ```
           logger.info(f'numpy {installed_version} is incompatible with torch: reinstalling numpy=={NUMPY_PINNED_VERSION}')
@@ -37,7 +37,7 @@ single; category environment; raised by deepseek
   Suggestion: Do not pin numpy in Slicer's Python. Install the ML stack in a separate environment (as the SlicerConda path already does) or use the NNUNet/PyTorch extensions, and let them own the numpy/torch compatibility.
 
 ### D2. torch/torchvision/torchaudio installed into Slicer's Python with pip, not via PyTorchUtils
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`AMASSS/AMASSS.py:170`](https://github.com/DCBIA-OrthoLab/SlicerAutomatedDentalTools/blob/ceebe4eaf7294428e2670edff84b9c18a4ee17d9/AMASSS/AMASSS.py#L170): install_function() calls slicer.util.pip_install with CUDA-index arguments for torch, torchvision and torchaudio in Slicer's own interpreter (both the Windows and the non-Windows branch, lines 158-206). The policy requires PyTorch to be installed through the Slicer PyTorch extension (PyTorchUtils, listed in build_dependencies and EXTENSION_DEPENDS); direct pip installs of torch with index URLs and exact CUDA builds can leave Slicer's Python with a torch that other extensions cannot use.
   ```
                           arguments = torch_install_arguments()
@@ -49,7 +49,7 @@ single; category environment; raised by deepseek
   Suggestion: Declare PyTorch as a build dependency and install through PyTorchUtils, or keep torch entirely inside the SlicerConda environment.
 
 ### D3. Exact torch pins and an unofficial pytorch3d wheel index used by the Conda environment setup
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ADT/ADTLib/env/install_pytorch.py:66`](https://github.com/DCBIA-OrthoLab/SlicerAutomatedDentalTools/blob/ceebe4eaf7294428e2670edff84b9c18a4ee17d9/ADT/ADTLib/env/install_pytorch.py#L66): install_torch() runs pip with exact torch/torchvision pins from download.pytorch.org and installs pytorch3d wheels from a personal GitHub Pages index (WHEEL_INDEX = "https://ImageMindAnalytics.github.io/pytorch3d-wheels/simple/", line 35). Mitigating: per ADT/ADTLib/env/conda.py this module is imported inside the SlicerConda environment, not Slicer's Python, so it does not touch Slicer's shared interpreter. Remaining risk is supply chain: wheels built by an individual account are installed and imported into an environment that processes patient scans, with no hash pinning.
   ```
   TORCH_PINS = {
@@ -64,7 +64,7 @@ partial; category environment; raised by deepseek, haiku
   ```
 
 ### D4. Packages installed at user action into Slicer's shared Python without a size or consent gate
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`Medical_Data_Anonymizer_Module/Medical_Data_Anonymizer_Module.py:420`](https://github.com/DCBIA-OrthoLab/SlicerAutomatedDentalTools/blob/ceebe4eaf7294428e2670edff84b9c18a4ee17d9/Medical_Data_Anonymizer_Module/Medical_Data_Anonymizer_Module.py#L420): Medical_Data_Anonymizer_Module.py:420-428 pip-installs presidio, pandas, python-docx, lxml and others into Slicer's own interpreter. CNE.py:61-62 installs llama-cpp-python from an external index. These affect all extensions and the wider Slicer session. SurgMovPred.py:171 forces numpy==2.4.0, which can downgrade or change the numpy Slicer bundles.
   ```
   slicer.util.pip_install('presidio-analyzer')
@@ -73,7 +73,7 @@ single; category environment; raised by haiku
   ```
 
 ### D5. nnunetv2 installed into Slicer's Python, pulling torch from PyPI
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AMASSS/AMASSS.py:886`](https://github.com/DCBIA-OrthoLab/SlicerAutomatedDentalTools/blob/ceebe4eaf7294428e2670edff84b9c18a4ee17d9/AMASSS/AMASSS.py#L886): nnunetv2 is in the AMASSS requirement list and is installed with pip_install into Slicer's Python. nnunetv2 declares an unbounded torch dependency, so pip resolves torch from PyPI's default build, which is exactly the case the policy names ('for example nnunetv2; use the NNUNet extension's install logic instead'). The extension already declares NNUNet in EXTENSION_DEPENDS, so the extension's own install logic is available.
   ```
   ('pydicom', '3.0.2'),('einops',None),('nibabel',None),('nnunetv2', '>=2.8.0'),
@@ -81,15 +81,15 @@ single; category environment; raised by deepseek
   Suggestion: Use the NNUNet extension's installation path instead of pip-installing nnunetv2 into Slicer's Python.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (ok, concern)**
 Ratings: deepseek unknown, flash-lite ok, haiku concern
 
 

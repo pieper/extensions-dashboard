@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Missing-requirement install is not --no-deps and can upgrade or downgrade Slicer-bundled packages
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ConnectToSupervisely/moduleLib/utils.py:167`](https://github.com/supervisely-ecosystem/SlicerConnectToSupervisely/blob/5280d7a007948ac0486b57edaf55aefdb6479c6a/ConnectToSupervisely/moduleLib/utils.py#L167): get_missing_requirements() only filters on top-level names that are absent, but pip then resolves each requirement's own dependencies, which can replace numpy, requests or other packages Slicer bundles. The dialog text claims "Packages already installed in 3D Slicer are not changed" (utils.py:200), which is not guaranteed for transitive dependencies. The backup/restore mechanism (utils.py:55-109) mitigates but does not prevent the breakage.
   ```
   slicer.util.pip_install(" ".join(shlex.quote(r) for r in missing))
@@ -36,7 +36,7 @@ single; category environment; raised by deepseek
   Suggestion: Install with --no-deps and verify each requirement against the installed version, or install into an isolated environment; correct the dialog wording.
 
 ### D2. Module setup pip-installs Supervisely and its requirements into Slicer's shared Python with no way to decline
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`ConnectToSupervisely/moduleLib/utils.py:163`](https://github.com/supervisely-ecosystem/SlicerConnectToSupervisely/blob/5280d7a007948ac0486b57edaf55aefdb6479c6a/ConnectToSupervisely/moduleLib/utils.py#L163): import_supervisely() is called from setup() of both widgets (labelingJobsAnnotating.py:79, labelingJobsReviewing.py:80), so simply opening the module runs pip_install into Slicer's shared Python. The preceding SuperviselyDialog is type="info" with only an OK button, so the user cannot cancel; the only escape is closing Slicer. This changes the interpreter for every other extension in that Slicer installation.
   ```
   slicer.util.pip_install(f"--no-deps supervisely=={SUPERVISELY_VERSION}")
@@ -54,7 +54,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for explicit confirmation before downloading and installing (the current dialog is informational only). Document the packages that will be added to Slicer's environment. Check that the transitive set does not include Qt/VTK bundles or packages Slicer pins, such as numpy or requests, and state this in the README.
 
 ### D3. Network downloads and uploads run synchronously on the GUI thread
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`ConnectToSupervisely/moduleLib/baseLogic.py:247`](https://github.com/supervisely-ecosystem/SlicerConnectToSupervisely/blob/5280d7a007948ac0486b57edaf55aefdb6479c6a/ConnectToSupervisely/moduleLib/baseLogic.py#L247): downloadData() calls VolumeProject.download() and uploadAnnObjectChangesToServer() performs per-segment uploads and per-object removals directly inside the button handler under waitCursor. For large volume projects the Slicer UI freezes for the whole transfer and the progress bar cannot repaint reliably; the same applies to _filterVolumeJobs(), which issues one project.get_info_by_id() call per project on the GUI thread.
   ```
   self._dowloadProject()
@@ -62,7 +62,7 @@ single; category soundness; raised by deepseek
   Suggestion: Move the transfer into a slicer.util.createProgressDialog-driven worker thread or a CLI, and update the UI from the main thread.
 
 ### D4. Slicer is restarted automatically after the install, without an explicit save prompt in the extension's flow
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ConnectToSupervisely/moduleLib/utils.py:202`](https://github.com/supervisely-ecosystem/SlicerConnectToSupervisely/blob/5280d7a007948ac0486b57edaf55aefdb6479c6a/ConnectToSupervisely/moduleLib/utils.py#L202): After installing, the code calls slicer.util.restart() (utils.py:208) and also on the failure path (utils.py:217). A user who opens the module with an unsaved scene loses in-memory work; the extension gives no save prompt and no cancel option.
   ```
   3D Slicer will be restarted after installation.
@@ -70,7 +70,7 @@ single; category environment; raised by deepseek
   Suggestion: Ask the user to save and confirm the restart, or defer the restart until the user chooses it.
 
 ### D5. clear() wipes the entire MRML scene, including data the extension did not load
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ConnectToSupervisely/moduleLib/utils.py:247`](https://github.com/supervisely-ecosystem/SlicerConnectToSupervisely/blob/5280d7a007948ac0486b57edaf55aefdb6479c6a/ConnectToSupervisely/moduleLib/utils.py#L247): clear() is called on team change, job change, logout, job finish and submit (labelingJobsAnnotating.py:176,198,301; labelingJobsReviewing.py:179,201,299). It removes every node in the scene, so any volume, segmentation or unsaved annotation the user loaded independently is destroyed without a dedicated confirmation. The save prompt only appears when self.logic.volume is set and only covers the extension's own annotations.
   ```
   slicer.mrmlScene.Clear()
@@ -78,15 +78,15 @@ single; category safety; raised by deepseek
   Suggestion: Remove only the nodes the extension created (track their IDs) and confirm before clearing anything else.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

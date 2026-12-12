@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Deprecated `returnNode=True` loadVolume call likely breaks volume loading on Slicer 5.x
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`VolBrainVolumeCalculator/VolBrainVolumeCalculator.py:568`](https://github.com/niyaziacer/SlicerVolBrain/blob/4910a7ff3f6b20fa9e1f07c04f334616e82ffb6d/VolBrainVolumeCalculator/VolBrainVolumeCalculator.py#L568): In Slicer 5.x `slicer.util.loadVolume` returns the loaded node directly and the `returnNode` argument is deprecated/ignored, so indexing the result with `[1]` raises TypeError ('vtkMRMLScalarVolumeNode' object is not subscriptable). Because the exception is caught in onApplyButton (lines 255-258) and only printed, the user would see the module finish with 'Complete! 0 structures calculated' instead of an error. Even if `returnNode` is still honoured, a failed load yields None and `SetName` raises AttributeError with the same silent outcome.
   ```
           # Load NIfTI file
@@ -38,7 +38,7 @@ single; category soundness; raised by deepseek
   Suggestion: Use `volumeNode = slicer.util.loadVolume(filePath)` and check for None, reporting failure with slicer.util.errorDisplay.
 
 ### D2. Per-file failures are swallowed; UI reports success with zero results
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`VolBrainVolumeCalculator/VolBrainVolumeCalculator.py:255`](https://github.com/niyaziacer/SlicerVolBrain/blob/4910a7ff3f6b20fa9e1f07c04f334616e82ffb6d/VolBrainVolumeCalculator/VolBrainVolumeCalculator.py#L255): Any failure while loading or computing a category (bad file, unsupported API, empty label map causing np.max to raise at line 594) is only written to the Python console. The user, who typically does not have the console open, then gets 'Complete! {len(allResults)} structures calculated' and a message box at lines 277/285, so a total failure looks like a successful run with no structures.
   ```
               except Exception as e:
@@ -56,7 +56,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Remove previous labelmap, color, and segmentation nodes for the category before creating new ones, and avoid duplicate entries in loadedNodes.
 
 ### D3. Segment name/color assignment likely never matches (Label_N lookup)
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`VolBrainVolumeCalculator/VolBrainVolumeCalculator.py:649`](https://github.com/niyaziacer/SlicerVolBrain/blob/4910a7ff3f6b20fa9e1f07c04f334616e82ffb6d/VolBrainVolumeCalculator/VolBrainVolumeCalculator.py#L649): ImportLabelmapToSegmentationNode names segments after the label map's color node entries (the anatomical names set at lines 620/625), not 'Label_<n>', so GetSegmentIdBySegmentName returns an empty string and the renaming/coloring block is dead code. It happens to be harmless only because the color table already carries the names.
   ```
               for labelInt in uniqueLabels:
@@ -74,11 +74,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Look up segments by the label value or by segment index after import (or use the color table name), and verify with a test on a small synthetic labelmap.
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

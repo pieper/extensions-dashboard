@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Opening the Stereotaxia module clears the whole MRML scene without confirmation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`Stereotaxia/Stereotaxia.py:321`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/Stereotaxia/Stereotaxia.py#L321): setup() ends with self.selectora_botones("Inicializa") (line 278), which reaches this branch and calls slicer.mrmlScene.Clear(0). Any user who merely selects the Stereotaxia module in the module selector loses the current scene (loaded volumes, segmentations, annotations, unsaved planning work) with no prompt and no undo.
   ```
           if modo == "Inicializa":
@@ -37,7 +37,7 @@ single; category safety; raised by deepseek
   Suggestion: Do not clear the scene from setup(). Ask for confirmation (slicer.util.confirmOkCancelDisplay) or only clear when the user explicitly presses 'Inicializa'.
 
 ### D2. All fiducial and line markup nodes in the scene are deleted without confirmation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Stereotaxia/Recursos/utilitarios.py:56`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/Stereotaxia/Recursos/utilitarios.py#L56): Inicializa_Escena() calls this for vtkMRMLMarkupsFiducialNode and vtkMRMLMarkupsLineNode (Stereotaxia/Stereotaxia.py:560-561, StereotaxiaLite/StereotaxiaLite.py:225-226). Every markup node in the scene, including ones the user created for other purposes, is removed without warning whenever 'Registración' or 'Inicializa' is pressed.
   ```
       def Borra_nodos_por_clase(self, clase):
@@ -49,7 +49,7 @@ single; category safety; raised by deepseek
   Suggestion: Only remove nodes this module created (track their IDs), or ask for confirmation before deleting user markups.
 
 ### D3. No clinical-use disclaimer or validation statement for a neurosurgical targeting tool
-partial; category utility; raised by deepseek, haiku
+partial; category utility; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`README.md:3`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/README.md#L3): The extension computes coordinates and angles that a surgeon would dial into a physical stereotactic frame, yet neither README.md nor the module help texts state that it is not a medical device, that results must be verified, or how the method was validated. Users have no basis to judge whether the output is safe to use clinically.
   ```
   [3DSlicer](https://www.slicer.org/) extension for computing stereotactic frame coordinates for neurosurgery planning allowing to work with stereotactic arc settings using a Micromar or Leksell Stereotactic device.
@@ -62,7 +62,7 @@ partial; category utility; raised by deepseek, haiku
   Suggestion: Add a prominent not-for-clinical-use disclaimer, state the validation status and the frame geometry assumptions, and document what users must verify before surgery.
 
 ### D4. Saved sessions (including patient images) are written into the extension installation directory
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Stereotaxia/Stereotaxia.py:785`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/Stereotaxia/Stereotaxia.py#L785): guarda() (and StereotaxiaLite/StereotaxiaLite.py:397-400) calls SaveSceneToSlicerDataBundleDirectory into <extension install dir>/Archivo/... . On a read-only or system-wide Slicer installation this raises an uncaught exception; otherwise patient data is silently stored inside the application's extension folder, invisible to the user and lost on extension update/reinstall. The JSON is opened with mode 'a' (line 803), so a second save appends invalid JSON.
   ```
           ref_time = time.strftime("%Y%m%d-%H%M%S")
@@ -80,7 +80,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Ask the user for an output folder, or write to a user-writable directory such as slicer.app.temporaryPath or a documents folder. Use a context manager and report errors to the user.
 
 ### D5. StereotaxiaLite also clears the scene on module open
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`StereotaxiaLite/StereotaxiaLite.py:116`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/StereotaxiaLite/StereotaxiaLite.py#L116): setup() calls self.selectora_botones("Inicializa") at line 105, so opening StereotaxiaLite wipes the current scene exactly like Stereotaxia. A user following the README tutorial (load CT, then open the module) loses the volume just loaded.
   ```
           if modo == "Inicializa":
@@ -89,7 +89,7 @@ single; category safety; raised by deepseek
   Suggestion: Remove the automatic call from setup() and require an explicit, confirmed user action before clearing.
 
 ### D6. StereotaxiaLite imports a Recursos package that its CMake does not install
-single; category packaging; raised by haiku
+single; category packaging; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`StereotaxiaLite/CMakeLists.txt:5`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/StereotaxiaLite/CMakeLists.txt#L5): StereotaxiaLite.py imports Recursos (utilitarios, gestion_Fiduciarios, Maquina_Russell_Brown) at module top level. Its CMake installs only StereotaxiaLite.py and an icon. The module loads only if another extension directory happens to provide Recursos on sys.path, so it may fail to load in a clean install.
   ```
   set(MODULE_PYTHON_SCRIPTS
@@ -99,7 +99,7 @@ single; category packaging; raised by haiku
   Suggestion: Install the Recursos files from the Stereotaxia module into StereotaxiaLite, or make it depend on a shared package. Then test loading StereotaxiaLite in a clean Slicer with only this extension installed.
 
 ### D7. find_zFrame does not install the Python module and STL models it imports
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`find_zFrame/CMakeLists.txt:5`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/find_zFrame/CMakeLists.txt#L5): find_zFrame.py:396 does 'from Resources.segmentZframe import segment_zFrame_slicer' and find_zFrame.py:448 reads 'Resources/Leksell_Frame/ZFrame_<X>.stl', but neither Resources/segmentZframe.py, Resources/__init__.py nor the seven Leksell_Frame STL files are listed in MODULE_PYTHON_SCRIPTS/MODULE_PYTHON_RESOURCES. In an installed extension the segmentation and 'Generate Model' buttons fail with ImportError / missing-file errors even though the files exist in the source repository.
   ```
   set(MODULE_PYTHON_SCRIPTS
@@ -119,7 +119,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Add Resources/segmentZframe.py, Resources/__init__.py and Resources/Leksell_Frame/* (or the STL files needed) to MODULE_PYTHON_SCRIPTS / MODULE_PYTHON_RESOURCES, then verify on a built package.
 
 ### D8. probeView looks up slice nodes by view name and crashes on Apply
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`probeView/probeView.py:208`](https://github.com/JBeninca/SlicerStereotaxia/blob/4cb5d19136b8b1debddc7c8ef96a2604f274d4ec/probeView/probeView.py#L208): 'Red', 'Yellow' and 'Green' are slice view names, not MRML node names, so GetNodesByName returns an empty collection and GetItemAsObject(0) returns None; setSlicePoseFromSliceNormalAndPosition then dereferences None (sliceNormal[1]) and raises. The module's only function (reorienting slices along the trajectory) therefore does not work.
   ```
       if en_Red:
@@ -129,19 +129,19 @@ single; category soundness; raised by deepseek
   Suggestion: Use slicer.app.layoutManager().sliceWidget('Red').mrmlSliceNode() (or slicer.mrmlScene.GetNodeByID('vtkMRMLSliceNodeRed')) and guard against None.
 
 ### D9. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, minor)**
 Ratings: deepseek blocking, flash-lite ok, haiku minor
 
 ### D10. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D11. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D12. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

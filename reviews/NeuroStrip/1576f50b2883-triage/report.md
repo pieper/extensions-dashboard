@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Missing NeuroStrip/CMakeLists.txt: extension cannot be configured or installed
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`CMakeLists.txt:22`](https://github.com/dyollb/SlicerNeuroStrip/blob/1576f50b2883dede76ac284782caf166b6b3760c/CMakeLists.txt#L22): The top-level CMakeLists.txt adds the NeuroStrip subdirectory, but the repository has no NeuroStrip/CMakeLists.txt (directory listing shows only NeuroStrip.py, Resources/Icons/NeuroStrip.png, Resources/Icons/NeuroStrip1.png, Resources/UI/NeuroStrip.ui). CMake configuration of the catalog entry therefore fails, and even if it did not, nothing would install NeuroStrip.py, the .ui file or the icons, so the module would not load from the Extension Manager build.
   ```
   add_subdirectory(NeuroStrip)
@@ -41,7 +41,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Add NeuroStrip/CMakeLists.txt that installs NeuroStrip.py and the Resources/ folder (UI, Icons) into the extension's lib/Slicer-X/qt-scripted-modules directories, following the standard ScriptedLoadableModule template, then confirm the extension builds in the Slicer extension CI.
 
 ### D2. Direction matrix copy is wrong: list passed to GetIJKToRASDirections and identity hardcoded
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`NeuroStrip/NeuroStrip.py:339`](https://github.com/dyollb/SlicerNeuroStrip/blob/1576f50b2883dede76ac284782caf166b6b3760c/NeuroStrip/NeuroStrip.py#L339): vtkMRMLVolumeNode.GetIJKToRASDirections expects a vtkMatrix4x4 (or a wrapped C array), not a Python list, so this call is likely to raise a TypeError after the (expensive) prediction has already run, making Apply fail with 'Failed to compute results.' Even if it did not raise, the direction is overwritten with identity rather than the input volume's orientation, so results for oblique or non-axially-aligned MRI would be misoriented in the scene. The same pattern is repeated at lines 357-359 for the masked volume.
   ```
   outputMask.SetAndObserveImageData(tempMaskNode.GetImageData())
@@ -53,7 +53,7 @@ single; category soundness; raised by deepseek
   Suggestion: Use `outputMask.SetIJKToRASMatrix(tempMaskNode.GetIJKToRASMatrix())` (or copy the input volume's IJKToRAS matrix) instead of building an identity list, and add a test with a non-identity direction.
 
 ### D3. Unpinned pip install of neurostrip[cpu] into Slicer's shared Python environment
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`NeuroStrip/NeuroStrip.py:31`](https://github.com/dyollb/SlicerNeuroStrip/blob/1576f50b2883dede76ac284782caf166b6b3760c/NeuroStrip/NeuroStrip.py#L31): The module installs a third-party package with no version constraint into the Slicer Python environment shared by all extensions. The transitive dependency set of `neurostrip[cpu]` (onnxruntime, and possibly torch or pinned numpy) could not be inspected from this repository, so it cannot be confirmed that it does not pull PyTorch from PyPI, does not pin/downgrade numpy or other Slicer-bundled packages, or does not bundle its own Qt/VTK. Any such dependency would affect users who never open this module, and an unpinned install means the code that runs changes silently over time.
   ```
   def installPythonDependencies() -> None:
@@ -71,15 +71,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Remember the user's decline for the session, state the approximate download size in the prompt, and check that the neurostrip dependency set does not pin or replace packages Slicer bundles.
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

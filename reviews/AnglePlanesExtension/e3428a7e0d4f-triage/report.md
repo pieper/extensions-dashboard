@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Adding a landmark before any plane exists raises KeyError in updateAllLandmarkComboBox
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`AnglePlanes/AnglePlanes.py:1107`](https://github.com/DCBIA-OrthoLab/AnglePlanes-Extension/blob/e3428a7e0d4f86c43e39ffa4c679759cb79f6783/AnglePlanes/AnglePlanes.py#L1107): onPointAddedEvent (line 1027) calls updateAllLandmarkComboBox for every new landmark. If no plane has been created yet, selectPlaneForMidPoint is empty and planeControlsDictionary[''] raises KeyError inside a VTK observer callback, so the landmark bookkeeping (landmarkDescription) is left half-updated and the user sees a Python error in the console. The same unguarded lookup exists in onChangeMiddlePointFiducialNode (lines 272-275).
   ```
           key = self.interface.selectPlaneForMidPoint.currentText
@@ -37,7 +37,7 @@ single; category soundness; raised by deepseek
   Suggestion: Return early when the combo box text is empty or the key is not in planeControlsDictionary.
 
 ### D2. Module help text says the module is an unusable alpha
-partial; category utility; raised by deepseek, haiku
+partial; category utility; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`AnglePlanes/AnglePlanes.py:28`](https://github.com/DCBIA-OrthoLab/AnglePlanes-Extension/blob/e3428a7e0d4f86c43e39ffa4c679759cb79f6783/AnglePlanes/AnglePlanes.py#L28): The module help shown to users states the module is unusable, which contradicts the working UI and discourages use, while README.md (13 lines) gives no workflow, no sample data and no statement that the computed angles are not a validated clinical measurement. For a quantification tool used in craniofacial analysis this leaves users without guidance on correctness or limitations.
   ```
               This is an alpha version of the module.
@@ -52,7 +52,7 @@ partial; category utility; raised by deepseek, haiku
   Suggestion: Update the help text to match the current state, add a short tutorial in README.md (inputs, landmark placement, plane definition, angle output), and document any validation or intended-use limits.
 
 ### D3. Plane files are loaded with pickle.load, allowing code execution from a shared file
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnglePlanes/AnglePlanes.py:1582`](https://github.com/DCBIA-OrthoLab/AnglePlanes-Extension/blob/e3428a7e0d4f86c43e39ffa4c679759cb79f6783/AnglePlanes/AnglePlanes.py#L1582): The 'Load planes' button (connected at line 142) opens any file the user picks and unpickles it. A .p file received from a colleague, a course or a data-sharing site can execute arbitrary Python with the user's privileges as soon as it is opened; the saved content is only a dict of 4x4 matrices, so pickle is not needed. The UI even describes the format as a text file ('Save the positions of the red/green/yelow planes as a txt file', AnglePlanes.ui:493), which makes users less suspicious of the binary file they are asked to open.
   ```
               fileObj = open(filename, "rb")
@@ -67,7 +67,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Replace pickle with JSON (or a validated numeric format) for saving and loading plane matrices, validate shape and type of loaded values, and use a with-block for file handling.
 
 ### D4. nodeRemovedCallback removes all DisplayModifiedEvent observers of a model node
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnglePlanes/AnglePlanes.py:209`](https://github.com/DCBIA-OrthoLab/AnglePlanes-Extension/blob/e3428a7e0d4f86c43e39ffa4c679759cb79f6783/AnglePlanes/AnglePlanes.py#L209): When any model node is removed from the scene, this callback strips every observer of DisplayModifiedEvent on that node, not just the one added at line 201. Other loaded modules (and Slicer internals) that observe display changes on that node lose their callbacks, which can leave other extensions in an inconsistent state. The same pattern is used for the scene-level observers added directly with AddObserver at line 144, which cleanup() never removes.
   ```
               callData.RemoveObservers(callData.DisplayModifiedEvent)
@@ -75,7 +75,7 @@ single; category soundness; raised by deepseek
   Suggestion: Store the observer tag returned by AddObserver and remove it with RemoveObserver(tag); register the scene observer through VTKObservationMixin.addObserver so cleanup() removes it.
 
 ### D5. time.sleep(0.08) inside the point-modified observer freezes the GUI and can lose the observer
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`AnglePlanes/AnglePlanes.py:1066`](https://github.com/DCBIA-OrthoLab/AnglePlanes-Extension/blob/e3428a7e0d4f86c43e39ffa4c679759cb79f6783/AnglePlanes/AnglePlanes.py#L1066): Every landmark drag fires onPointModifiedEvent, which removes its own observer, does surface projection and ROI recomputation on the GUI thread, then sleeps 80 ms before re-adding the observer. Dragging a landmark therefore stutters the 3D view, and if any call in between raises (e.g. projectOnSurface on a model without polydata, or findROI on a missing hardenModelID) the observer is never re-added and landmark editing silently stops working for the rest of the session.
   ```
           time.sleep(0.08)
@@ -91,15 +91,15 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Remove the sleep and use a debounced QTimer or a guard flag so that re-entrant callbacks are handled without blocking.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

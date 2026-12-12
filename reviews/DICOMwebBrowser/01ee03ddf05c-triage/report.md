@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Google Cloud access token is attached based on a substring match of the user-entered URL
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DICOMwebBrowser/DICOMwebBrowser.py:564`](https://github.com/lassoan/SlicerDICOMwebBrowser/blob/01ee03ddf05c7ee08331636923e8180f8f16e5a4/DICOMwebBrowser/DICOMwebBrowser.py#L564): The decision to send a live GCP OAuth access token (obtained from `gcloud auth print-access-token`) is made by testing whether the string 'googleapis.com' occurs anywhere in the URL the user typed. A URL such as https://attacker.example/collect?googleapis.com or https://googleapis.com.attacker.example/rs passes the test, and the bearer token is then sent to that host, exposing the user's Google Cloud credentials. The same substring pattern is used for the Kheops token path (line 567).
   ```
     if "googleapis.com" in self.serverUrl:
@@ -45,7 +45,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Parse the URL with qt.QUrl and compare the host exactly (or host suffix '.googleapis.com') before attaching the token.
 
 ### D2. NameError in error handler: traceback not imported at module level
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified, other lines) [`DICOMwebBrowser/DICOMwebBrowser.py:610`](https://github.com/lassoan/SlicerDICOMwebBrowser/blob/01ee03ddf05c7ee08331636923e8180f8f16e5a4/DICOMwebBrowser/DICOMwebBrowser.py#L610): `traceback` is only imported inside the except block of studySelected (line 660), so it is not a module-level name. Any failure during download or loading (network error, DICOMUtils failure) raises NameError inside the handler; the user gets no error dialog and only a console traceback, so the failure is effectively swallowed.
   ```
     except Exception as error:
@@ -62,7 +62,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add 'import traceback' at module level, or use slicer.util.errorDisplay with traceback imported in the function. Also restore the disabled widgets in a finally block.
 
 ### D3. Server-supplied StudyInstanceUID is concatenated into a cache file path (path traversal write)
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`DICOMwebBrowser/DICOMwebBrowser.py:626`](https://github.com/lassoan/SlicerDICOMwebBrowser/blob/01ee03ddf05c7ee08331636923e8180f8f16e5a4/DICOMwebBrowser/DICOMwebBrowser.py#L626): The study UID comes from the DICOMweb server's QIDO-RS JSON response and is used verbatim as a filename; later `with open(cacheFile, 'w') as f: json.dump(series, f)` writes attacker-influenced JSON to that path. A malicious or compromised server returning a StudyInstanceUID such as '../../../../home/user/.config/something' causes the extension to create/overwrite a .json file outside the cache directory with content the server controls. Series downloads are hashed (line 749) but the study cache is not.
   ```
       self.selectedStudyInstanceUID = self.studyInstanceUIDWidgets[row].text()
@@ -80,7 +80,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Hash the study UID for the cache filename (as connectToServer does with hashlib.md5), or validate that the UID matches DICOM UID syntax (digits and dots only).
 
 ### D4. dicomweb-client is pip-installed into Slicer's shared Python, unpinned and without confirmation when missing
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DICOMwebBrowser/DICOMwebBrowser.py:112`](https://github.com/lassoan/SlicerDICOMwebBrowser/blob/01ee03ddf05c7ee08331636923e8180f8f16e5a4/DICOMwebBrowser/DICOMwebBrowser.py#L112): When dicomweb-client is not installed, opening the module immediately runs pip_install with only a progress dialog and no confirmation (the confirmOkCancelDisplay at line 107 is only reached in the version-too-old branch). The requirement is a lower bound only, so pip may also upgrade Slicer-bundled packages that dicomweb-client depends on (requests, pydicom, requests-auth), changing the environment for every other module and extension in that Slicer installation. The install also happens on the GUI thread.
   ```
       except ModuleNotFoundError:
@@ -103,15 +103,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask the user for confirmation before the first install, as is already done for the upgrade path. Document which dependencies get installed.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

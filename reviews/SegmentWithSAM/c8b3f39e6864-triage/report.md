@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Unpinned PyTorch installed via pip outside the PyTorch extension
-partial; category environment; raised by flash-lite, haiku
+partial; category environment; raised by flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **flash-lite** (major, high confidence, quote verified) [`SegmentWithSAM/SegmentWithSAM.py:251`](https://github.com/mazurowski-lab/SlicerSegmentWithSAM/blob/c8b3f39e6864a466bb7519aa453c723a95b51b85/SegmentWithSAM/SegmentWithSAM.py#L251): 
   ```
                   torch = torchLogic.installTorch(
@@ -48,7 +48,7 @@ partial; category environment; raised by flash-lite, haiku
   Suggestion: Remove the direct pip torch install and use PyTorchUtilsLogic.installTorch (with version requirements) for all platforms, or fail with a clear message if torch is missing.
 
 ### D2. Cloning repository and moving folders at runtime in module setup
-partial; category soundness; raised by flash-lite, haiku
+partial; category soundness; raised by flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **flash-lite** (major, high confidence, quote verified) [`SegmentWithSAM/SegmentWithSAM.py:224`](https://github.com/mazurowski-lab/SlicerSegmentWithSAM/blob/c8b3f39e6864a466bb7519aa453c723a95b51b85/SegmentWithSAM/SegmentWithSAM.py#L224): 
   ```
           if not os.path.exists(self.resourcePath("UI") + "/../../../sam2_configs"):
@@ -69,7 +69,7 @@ partial; category soundness; raised by flash-lite, haiku
   Suggestion: Package sam2/ and sam2_configs/ through CMake (install them as Python files of the module), so the code shipped is the code reviewed; drop the runtime clone. If a runtime fetch is kept, pin a commit SHA and ask for confirmation first.
 
 ### D3. opencv-python installed instead of opencv-python-headless
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified, other lines) [`SegmentWithSAM/SegmentWithSAM.py:214`](https://github.com/mazurowski-lab/SlicerSegmentWithSAM/blob/c8b3f39e6864a466bb7519aa453c723a95b51b85/SegmentWithSAM/SegmentWithSAM.py#L214): opencv-python ships its own Qt libraries, which can conflict with Slicer's bundled Qt when imported in the same process. The package is installed into Slicer's shared environment for all users once the module is opened.
   ```
   try:
@@ -80,11 +80,11 @@ single; category environment; raised by haiku
   Suggestion: Use opencv-python-headless, or avoid cv2 entirely (cv2.cvtColor and connectedComponents are easily replaced with numpy/SimpleITK/skimage).
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

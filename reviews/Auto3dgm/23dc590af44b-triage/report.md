@@ -28,12 +28,12 @@
 ## Disagreements (start here)
 
 ### D1. Committed prebuilt binary extension module for CPython 3.6 Windows, unused by the code
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote no quote) [`Auto3dgm/auto3dgm_nazar/lap_windows/_lapjv.cp36-win_amd64.pyd`](https://github.com/ToothAndClaw/SlicerAuto3dgm/blob/23dc590af44bdb2cafb460cdc1728cf5b43cce9d/Auto3dgm/auto3dgm_nazar/lap_windows/_lapjv.cp36-win_amd64.pyd): A 99 KB compiled .pyd for CPython 3.6 win_amd64 is committed to the repository and installed with the extension (Auto3dgm/CMakeLists.txt installs the whole auto3dgm_nazar directory). Current Slicer releases use Python 3.9+, so the binary cannot load, and a search shows nothing in the extension imports lap_windows (only its own __init__.py/lapmod.py/tests reference it). Committed binaries of unverified provenance that are not needed should not ship; the upstream 'lap' package is the normal source.
   Suggestion: Delete lap_windows (or exclude it from the install rule) and, if the solver is needed, depend on the upstream package installed on demand.
 
 ### D2. Long-running alignment runs synchronously on the GUI thread with no progress or error reporting
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Auto3dgm/Auto3dgm.py:281`](https://github.com/ToothAndClaw/SlicerAuto3dgm/blob/23dc590af44bdb2cafb460cdc1728cf5b43cce9d/Auto3dgm/Auto3dgm.py#L281): runAll performs farthest-point subsampling plus an all-pairs Procrustes/assignment alignment (Correspondence computes n*n pairs, since has_pair at correspondence.py:128-135 always returns False) and mosek solves, all on the Qt main thread. Slicer freezes with no progress bar or cancel for the whole run, and failures surface only as tracebacks in the Python console rather than a dialog. The same applies to the individual step buttons.
   ```
       def allStepsButtonOnLoad(self):
@@ -45,7 +45,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the pipeline in a CLI module or a worker thread with slicer.util.progress / a progress dialog, and wrap failures in a user-visible error dialog.
 
 ### D3. No license terms for the Slicer module code itself
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`Readme.md:1`](https://github.com/ToothAndClaw/SlicerAuto3dgm/blob/23dc590af44bdb2cafb460cdc1728cf5b43cce9d/Readme.md#L1): The only license file in the repository is Auto3dgm/auto3dgm_nazar/LICENSE (MIT, 'Copyright (c) 2018 Julie Winchester et al.'), which covers the vendored auto3dgm_nazar package. There is no LICENSE at the repository root and the Readme states no terms, so distribution permission for the Slicer-specific code (Auto3dgm/Auto3dgm.py, meshviewer/) is not stated. The bundled three.js/jquery/OpenCTM assets do carry their own notices.
   ```
   # Welcome to Slicer Auto3dgm!
@@ -57,7 +57,7 @@ single; category license; raised by deepseek
   Suggestion: Add a root LICENSE (or explicit terms in the Readme) covering the Slicer module code, and keep the vendored MIT notice.
 
 ### D4. Unpinned pip_install('mosek') into Slicer's shared Python when the module widget is constructed
-severity dispute; category environment; raised by deepseek, flash-lite, haiku
+severity dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Auto3dgm/Auto3dgm.py:72`](https://github.com/ToothAndClaw/SlicerAuto3dgm/blob/23dc590af44bdb2cafb460cdc1728cf5b43cce9d/Auto3dgm/Auto3dgm.py#L72): The install happens in Auto3dgmWidget.__init__, i.e. as soon as the module is opened, and installs an unpinned package into Slicer's shared Python environment, affecting every other extension in that Slicer installation. There is a confirmation dialog, which is why this is not blocking, but the dialog text also tells users to drop a license file into the installed extension's lib folder (wiped on extension update, and often not writable). The dependency is also proprietary (see license finding).
   ```
         try:
@@ -88,7 +88,7 @@ severity dispute; category environment; raised by deepseek, flash-lite, haiku
   Suggestion: Show an explicit error or disable the Run buttons when mosek is unavailable, and check the import before running an analysis step.
 
 ### D5. Visualize buttons clear the user's MRML scene without confirmation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Auto3dgm/Auto3dgm.py:845`](https://github.com/ToothAndClaw/SlicerAuto3dgm/blob/23dc590af44bdb2cafb460cdc1728cf5b43cce9d/Auto3dgm/Auto3dgm.py#L845): Clicking 'View Phase 1 alignment' or 'View Phase 2 alignment' (Auto3dgm.py:386-401) calls viewAlignedMeshWithinSlicer, which unconditionally clears the whole MRML scene. Any unsaved work in the user's current scene (loaded volumes, segmentations, markups, other module state) is discarded with no prompt and no undo. Fix: ask for confirmation, or load into a new scene / separate view without clearing.
   ```
       def viewAlignedMeshWithinSlicer(viewMeshFolder, viewLmkFolder):
@@ -97,7 +97,7 @@ single; category safety; raised by deepseek
   Suggestion: Prompt with slicer.util.confirmOkCancelDisplay before clearing, or avoid clearing and only remove the nodes this module created.
 
 ### D6. meshviewer starts an unauthenticated HTTP server on all interfaces with unsanitized path handling
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`meshviewer/web_view_mesh/viewer.py:20`](https://github.com/ToothAndClaw/SlicerAuto3dgm/blob/23dc590af44bdb2cafb460cdc1728cf5b43cce9d/meshviewer/web_view_mesh/viewer.py#L20): serve_viewer() binds to ("", 8000), i.e. every network interface, and the overridden translate_path bypasses SimpleHTTPRequestHandler's '..' sanitization by plain string concatenation. Any host on the same network can therefore request e.g. /../../../../home/<user>/... and read any file the Slicer user can read, and the /mesh prefix serves the user's chosen mesh directory (their research/medical surface data) with no authentication. Reachable when a user launches the installed 'meshviewer' CLI module (meshviewer/meshviewer.py -> web_view_mesh.viewer.serve_viewer); the Auto3dgm module's own server button is commented out, which limits but does not remove the exposure. Fix: bind to 127.0.0.1 and normalize/validate the resolved path against the allowed roots.
   ```
     def translate_path(self, path):
@@ -120,27 +120,27 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Bind to 127.0.0.1, normalize with os.path.normpath/realpath and verify the result stays under the intended root (return 404 otherwise), or use SimpleHTTPRequestHandler's own translate_path logic. Document the server's exposure.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D9. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D10. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D11. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D12. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,12 +28,12 @@
 ## Disagreements (start here)
 
 ### D1. Missing License File
-single; category license; raised by flash-lite
+single; category license; raised by flash-lite; outcome after cross-examination: **not re-checked**
 - **flash-lite** (blocking, high confidence, quote no quote) no file cited: The repository does not contain a license file or licensing terms specifying how the extension may be used or distributed. Under the review policy, missing distribution permission is a blocking admission requirement.
   Suggestion: Add a LICENSE file (e.g., MIT, Apache 2.0, or similar) to the repository to grant clear distribution and usage permissions.
 
 ### D2. No license file or license terms anywhere in the repository
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/tokjun/CurveMaker/blob/32e2b08ae427074f0d4c98261d53857c9962382f/README.md#L1): The repository listing contains only CMakeLists.txt, CurveMaker.png, README.md, CurveMaker/CMakeLists.txt, CurveMaker/CurveMaker.py, the icon and the Testing CMakeLists files; a case-insensitive search for 'license|copyright|BSD|MIT|apache' over all text files returned no matches. Without any license or copyright grant, users and the extension index have no permission to redistribute the module, so the distribution-permission admission requirement is unmet.
   ```
   CurveMaker
@@ -52,7 +52,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file (for example BSD or MIT) at the repository root and reference it in the README and the module metadata.
 
 ### D3. distanceToPoint() returns a scalar that the caller unpacks as a tuple
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`CurveMaker/CurveMaker.py:952`](https://github.com/tokjun/CurveMaker/blob/32e2b08ae427074f0d4c98261d53857c9962382f/CurveMaker/CurveMaker.py#L952): updateTargetFiducialsTable() does '(err, evec) = self.logic.distanceToPoint(pos, extrapolate)' (line 613). Before any curve has been generated CurvePoly is None, so distanceToPoint returns a float and the unpacking raises TypeError, breaking the Distance table as soon as a target markups node is selected before pressing 'Generate Curve'.
   ```
   if self.CurvePoly == None:
@@ -67,7 +67,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Return a tuple, for example `return (numpy.Inf, numpy.array([0.0, 0.0, 0.0]))`, and fix the caller's unpacking accordingly.
 
 ### D4. setup() assumes a 3D view exists and crashes in layouts without one
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CurveMaker/CurveMaker.py:368`](https://github.com/tokjun/CurveMaker/blob/32e2b08ae427074f0d4c98261d53857c9962382f/CurveMaker/CurveMaker.py#L368): When the module is opened while the current layout has no 3D view (for example 'Red slice only' or a custom slice-only layout), layoutManager.threeDWidget(0) returns None, so .threeDView() raises AttributeError during setup() and the module panel fails to build. The scalar bar is also bound to whichever 3D view happened to be first, and is never re-bound or detached.
   ```
   layout = slicer.app.layoutManager()
@@ -78,11 +78,11 @@ single; category soundness; raised by deepseek
   Suggestion: Guard the 3D-view lookup (skip scalar-bar setup when no 3D view is available) and attach the scalar bar lazily when curvature display is enabled, or use the view's own renderer via a layout observer.
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

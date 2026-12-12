@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Core algorithm is unvetted third-party code downloaded from PyPI at runtime
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`Tis_Seg/Tis_Seg.py:427`](https://github.com/MarinaSandonis/SlicerTissueSegmentation/blob/2da4acb749caf5c8e08382557cfc4b5b0e2fd015/Tis_Seg/Tis_Seg.py#L427): All segmentation logic (ThighSegmentation, AbdomenSegmentation, ColorSegmentation) lives in the PyPI package 'TisSegLibrary', which is fetched and executed with the user's privileges the first time the module is opened. Nothing in the repository pins a version, hash or source URL, so the code that actually runs is whatever PyPI serves at that moment; the package's publisher identity, license and contents could not be verified from this repository. A compromised or typosquatted package would run arbitrary code inside Slicer on every user's machine.
   ```
       try: 
@@ -39,7 +39,7 @@ single; category safety; raised by deepseek
   Suggestion: Vendor the algorithm in the extension repository (or pin an exact version with a hash and document the source repository), and state the package's license and provenance in the README.
 
 ### D2. Installs into the shared Slicer Python environment on module enter, without pins
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`Tis_Seg/Tis_Seg.py:143`](https://github.com/MarinaSandonis/SlicerTissueSegmentation/blob/2da4acb749caf5c8e08382557cfc4b5b0e2fd015/Tis_Seg/Tis_Seg.py#L143): The install step runs on each enter() (line 143), and the packages it installs (scikit-learn, scikit-image) pull their own numpy/scipy requirements from PyPI. This can downgrade or replace packages that Slicer bundles and affect other extensions, including for users who never use this module's functions.
   ```
         self.logic.installRequiredPythonPackages()
@@ -48,7 +48,7 @@ single; category environment; raised by haiku
   Suggestion: Move the install to an explicit, user-confirmed action, check the installed numpy/scipy/SimpleITK versions before installing, and use the Slicer-provided packages wherever possible.
 
 ### D3. Long segmentation runs on the GUI thread with no progress and no error handling
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Tis_Seg/Tis_Seg.py:374`](https://github.com/MarinaSandonis/SlicerTissueSegmentation/blob/2da4acb749caf5c8e08382557cfc4b5b0e2fd015/Tis_Seg/Tis_Seg.py#L374): onApplyButton/onApplyButtonAbdo call logic.process/processAbdo synchronously; the only concession to responsiveness is a single processEvents(). Slicer freezes for the whole run with no progress bar or cancel. If tisseglibrary raises (bad input, missing package, ROI without visible segments), the exception propagates out of the slot and the lines that restore the button never run, leaving the Apply button permanently disabled and labelled 'Working...' until the module is reloaded.
   ```
       self.ui.applyButton.text = 'Working...'
@@ -60,15 +60,15 @@ single; category soundness; raised by deepseek
   Suggestion: Wrap the call in try/except/finally that restores the button state and reports the error with slicer.util.errorDisplay, and run the computation in a CLI or worker thread with progress reporting.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

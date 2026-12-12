@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Bundled PSF model files are not installed by CMake, so Advanced PSF fails in the installed extension
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SPECTRecon/CMakeLists.txt:21`](https://github.com/PyTomography/SlicerSPECTRecon/blob/012dad91bd6e78eac23509a1dc0aec3a08749bc3/SPECTRecon/CMakeLists.txt#L21): MODULE_PYTHON_RESOURCES lists only the icon, the .ui and three JSON files. The 14 files in SPECTRecon/Resources/Data/PSF_models/*.pt are never installed, yet AdvancedPSF.get_psf_operator builds a path under Resources/Data/PSF_models and calls torch.load on it (AdvancedPSF.py:26-35). In an extension-manager installation, checking 'Advanced PSF' therefore raises FileNotFoundError instead of reconstructing.
   ```
   set(MODULE_PYTHON_RESOURCES
@@ -39,7 +39,7 @@ single; category packaging; raised by deepseek
   Suggestion: Add the PSF model files (e.g. Resources/Data/PSF_models/*.pt) to MODULE_PYTHON_RESOURCES, or download them on demand with user consent.
 
 ### D2. Catalog entry build_dependencies is empty while the extension declares EXTENSION_DEPENDS "PyTorch"
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:13`](https://github.com/PyTomography/SlicerSPECTRecon/blob/012dad91bd6e78eac23509a1dc0aec3a08749bc3/CMakeLists.txt#L13): The extension imports PyTorchUtils and raises InstallError if the PyTorch extension is absent (SPECTRecon.py:22-25), and the catalog entry supplied for review has "build_dependencies": []. The index therefore does not declare the PyTorch extension as a dependency of this entry, so the packaged dependency metadata and the index metadata disagree and the extension manager cannot be relied on to install PyTorch first; users who install only SPECTRecon hit the InstallError path.
   ```
   set(EXTENSION_DEPENDS "PyTorch") # Specified as a list or "NA" if no dependencies
@@ -52,7 +52,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Set build_dependencies in the catalog entry to ["PyTorch"] to match EXTENSION_DEPENDS.
 
 ### D3. Exactly pinned pip packages installed on module open, plus a silent multi-GB PyTorch download
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`SPECTRecon/SPECTRecon.py:29`](https://github.com/PyTomography/SlicerSPECTRecon/blob/012dad91bd6e78eac23509a1dc0aec3a08749bc3/SPECTRecon/SPECTRecon.py#L29): ensure_packages_installed() is called from setup() (SPECTRecon.py:152), i.e. as soon as the user opens the module, and runs slicer.util.pip_install for dill==0.3.9, torchquad==0.4.1, pytomography==3.3.2, spectpsftoolbox==0.1.0 and beautifulsoup4==4.13.3 with no confirmation dialog and no cancel button. PyTorch is installed through PyTorchUtils (correct path) but with askConfirmation=False, so a multi-gigabyte download starts without consent. The exact pins and pytomography's transitive requirements (numpy/scipy/pydicom are Slicer-bundled) can change the shared Slicer Python environment for every user of that Slicer installation.
   ```
       if not torchLogic.torchInstalled():
@@ -64,7 +64,7 @@ single; category environment; raised by deepseek
   Suggestion: Ask the user before installing (or at least before the torch download), avoid exact pins where possible, and verify/constrain pytomography's transitive requirements so Slicer-bundled numpy/scipy/pydicom are not upgraded or downgraded.
 
 ### D4. Pinned pip packages installed into Slicer's Python environment without confirmation
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SPECTRecon/SPECTRecon.py:40`](https://github.com/PyTomography/SlicerSPECTRecon/blob/012dad91bd6e78eac23509a1dc0aec3a08749bc3/SPECTRecon/SPECTRecon.py#L40): On first opening the module, setup() calls ensure_packages_installed(), which pip-installs pytomography==3.3.2, torchquad, spectpsftoolbox, dill and beautifulsoup4 into the shared Slicer Python. No user confirmation is requested and the packages are not isolated. Transitive requirements can change packages Slicer relies on or other extensions use. The rubric treats installs without user confirmation as a concern.
   ```
   missing_all = required_packages - installed_packages
@@ -76,7 +76,7 @@ single; category environment; raised by haiku
   Suggestion: Ask the user for confirmation before installing, show the package list and approximate size, and check resolved dependencies (numpy, scipy, pydicom, torch) against Slicer's bundled versions. Use the PyTorch extension's install logic for torch and avoid pulling torch from PyPI through pytomography.
 
 ### D5. Registered test script name does not match the actual file (simind_To_dicom.py vs simind_to_dicom.py)
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SPECTRecon/Logic/CMakeLists.txt:2`](https://github.com/PyTomography/SlicerSPECTRecon/blob/012dad91bd6e78eac23509a1dc0aec3a08749bc3/SPECTRecon/Logic/CMakeLists.txt#L2): The repository contains SPECTRecon/Testing/Python/simind_to_dicom.py (lower-case 'to'), which is also what SPECTRecon.py:118 imports. On case-sensitive filesystems the registered ctest points at a non-existent path, so the SIMIND converter test can never run and the extension's CI test coverage silently disappears.
   ```
   slicer_add_python_unittest(SCRIPT ./../Testing/Python/simind_To_dicom.py SLICER_ARGS --no-main-window)
@@ -89,7 +89,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Correct the filename to simind_to_dicom.py.
 
 ### D6. store_recons path uses volume_node before assignment, so 'store iterations' and uncertainty estimation always fail
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SPECTRecon/Logic/SPECTReconLogic.py:171`](https://github.com/PyTomography/SlicerSPECTRecon/blob/012dad91bd6e78eac23509a1dc0aec3a08749bc3/SPECTRecon/Logic/SPECTReconLogic.py#L171): volume_node is only created on line 174, after it is dereferenced on line 173. Whenever the user ticks 'store iterations' (SPECTRecon.py:563 store_recons=self.ui.storeItersCheckBox.checked), reconstruct() raises UnboundLocalError after the whole reconstruction has already run, so the result is lost and the progress dialog is never closed. compute_uncertainty() depends on self.stored_recon_iters, so the uncertainty feature can never work either.
   ```
           if store_recons:  # Store information for accessing later
@@ -109,15 +109,15 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Move the storage after create_volume_node_from_recon and key it on the returned node's ID. Add a test covering store_recons=True.
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

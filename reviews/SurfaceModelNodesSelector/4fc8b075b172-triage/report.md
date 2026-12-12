@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Apply wipes the entire MRML scene without confirmation
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`SurfaceModelNodesSelector/SurfaceModelNodesSelector.py:384`](https://github.com/saimasafdar2021/Slicer_SurfaceModelNodesSelector/blob/4fc8b075b172918f01ceddeed9d48613fd5c59d0/SurfaceModelNodesSelector/SurfaceModelNodesSelector.py#L384): process() is invoked from the Apply button (line 280) and calls slicer.mrmlScene.Clear(0) once per .ply file. Any nodes the user has loaded — models, volumes, segmentations, markups, unsaved work — are deleted from the scene with no warning, no undo, and no prompt. A user who loads their own data, then points the module at a folder and clicks Apply, loses that session's work. This is a concrete path to unintended data destruction.
   ```
               slicer.util.saveNode(markupsNode, os.path.join(dataDirectoryPath, modelFileName+".mrk.json"))
@@ -42,7 +42,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Remove the Clear call. Remove the created markups and model nodes explicitly (slicer.mrmlScene.RemoveNode) after saving, and only those nodes.
 
 ### D2. Silently overwrites files in the user's input folder
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SurfaceModelNodesSelector/SurfaceModelNodesSelector.py:355`](https://github.com/saimasafdar2021/Slicer_SurfaceModelNodesSelector/blob/4fc8b075b172918f01ceddeed9d48613fd5c59d0/SurfaceModelNodesSelector/SurfaceModelNodesSelector.py#L355): Outputs are written into the same directory the user selected as input: models_ids.csv (line 356) and <modelname>.mrk.json (line 384). If files with those names already exist there (e.g. from a previous run or a user's own annotations), they are overwritten without any prompt or backup. The README does document that outputs go to the same directory, but there is no overwrite check.
   ```
           filepath = dataDirectoryPath+'/models_ids.csv'
@@ -57,7 +57,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Warn before overwriting, use os.path.join, and document the outputs in the module help.
 
 ### D3. pandas is imported but never declared or installed
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`SurfaceModelNodesSelector/SurfaceModelNodesSelector.py:351`](https://github.com/saimasafdar2021/Slicer_SurfaceModelNodesSelector/blob/4fc8b075b172918f01ceddeed9d48613fd5c59d0/SurfaceModelNodesSelector/SurfaceModelNodesSelector.py#L351): pandas is not part of Slicer's bundled Python and the extension neither declares it (build_dependencies is empty, EXTENSION_DEPENDS is "NA") nor installs it. On a stock Slicer install, clicking Apply raises ModuleNotFoundError, which tryWithErrorDisplay shows as "Failed to compute results." The DataFrame is only used to iterate a list of filenames, so the dependency is avoidable.
   ```
           import pandas as pd
@@ -73,15 +73,15 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use the csv module, or declare and install pandas explicitly through a user-confirmed step.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

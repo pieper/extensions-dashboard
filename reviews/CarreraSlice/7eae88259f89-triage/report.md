@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Effect depends on the Editor module, which was removed in Slicer 5
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`src/carreraslice_wrap/CarreraSliceEffect.py:1274`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/carreraslice_wrap/CarreraSliceEffect.py#L1274): The module registers itself as an Editor extension (`slicer.modules.editorExtensions['CarreraSliceEffect'] = KSliceEffectExtension`, line 1293) and manipulates `slicer.modules.EditorWidget` (line 358) and `EditorLib` (line 3). The Editor module and its editor-extension mechanism were replaced by Segment Editor in Slicer 5, so even after a Python 3 port the effect has no host module and cannot be used.
   ```
       parent.dependencies = ["Editor"]
@@ -36,7 +36,7 @@ single; category soundness; raised by deepseek
   Suggestion: Either target the Segment Editor effect API, or state an explicit Slicer 4.x-only requirement and do not publish for current Slicer.
 
 ### D2. No license or copyright terms anywhere in the repository
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`src/carreraslice_wrap/Logic/vtkSlicerKSliceLogic.cxx:7`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/carreraslice_wrap/Logic/vtkSlicerKSliceLogic.cxx#L7): The repository root contains only CMakeLists.txt, README, data/, scripts/ and src/; there is no LICENSE or COPYRIGHT file (confirmed by directory listing and by searching for license/copyright strings). The Slicer-derived headers refer to a COPYRIGHT.txt that is not present, and the README (3 lines) states no terms. Without any license, users and the extension index have no permission to redistribute the extension binaries or source.
   ```
     See COPYRIGHT.txt
@@ -45,7 +45,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file (any OSI-approved license compatible with the bundled third-party code) and a COPYRIGHT.txt, and reference it from the README.
 
 ### D3. No top-level license for the repository; bundled GPL code and undeclared terms for the extension
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`src/util/getopt/getopt_pp.h:9`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/util/getopt/getopt_pp.h#L9): `getopt_pp` (duplicated in src/util/getopt/ and src/sfm_local_chanvese/util/getopt/) is GPL-3.0-or-later. It is currently not compiled (neither directory is added by any CMakeLists), but it is distributed in the source tree alongside code with no license at all, which is an inconsistent licensing situation for anyone redistributing the repository.
   ```
   it under the terms of the GNU General Public License as published by
@@ -60,7 +60,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file at the repo root that covers the extension itself, and state how the GPLv3 getopt sources and the Apache-headed sources are licensed in the combined work.
 
 ### D4. Scripted module is Python 2 only and cannot be imported in Slicer 5
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`src/carreraslice_wrap/CarreraSliceEffect.py:259`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/carreraslice_wrap/CarreraSliceEffect.py#L259): CarreraSliceEffect.py is the module's only installed script (src/carreraslice_wrap/CMakeLists.txt:12-16) and uses Python 2 print statements throughout (lines 260, 414, 557-558, 726, 800, 809, 836, 840, 1048, 1076, 1102, 1131, 1155) plus `except Exception, e` (line 141) and `xrange` (line 307). Under Slicer 5's Python 3 the file raises SyntaxError at import, so the extension never appears in the Editor and every user who installs it gets a broken module.
   ```
         if not orient:
@@ -75,7 +75,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Port the scripted module to Python 3 (print(), range, dict methods, 'except ... as e'), state the supported Slicer versions, and test the module loads in a current Slicer.
 
 ### D5. Build uses VTK_USE_FILE, removed in VTK 9 / Slicer 5
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`src/CMakeLists.txt:28`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/CMakeLists.txt#L28): Slicer 5 ships VTK 9, which no longer defines VTK_USE_FILE; `include(${VTK_USE_FILE})` therefore fails at configure time (empty argument or missing file), so the extension cannot be configured against a current Slicer. The same pattern appears in src/KViewerMain/KSlice_python/CMakeLists.txt:26.
   ```
   find_package(VTK REQUIRED)
@@ -84,7 +84,7 @@ single; category packaging; raised by deepseek
   Suggestion: Drop the VTK_USE_FILE include and rely on the VTK targets exported by Slicer (`${VTK_LIBRARIES}`), as the rest of the file already does.
 
 ### D6. Global compiler flags force-overridden and install prefix pointed at Slicer_DIR
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`src/CMakeLists.txt:56`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/CMakeLists.txt#L56): These FORCE-set CMAKE_C_FLAGS/CMAKE_CXX_FLAGS discard the flags Slicer requires (C++ standard, -fPIC on macOS, sanitizer/ABI defines), which can produce binaries that fail to link or load against Slicer's libraries; `LINUX` is not a standard CMake variable so the branch is never taken and the `-Wl,--no-undefined` linker flag is misplaced in compile flags. Line 92 additionally does `set(CMAKE_INSTALL_PREFIX ${Slicer_DIR} CACHE PATH ...)`, which can direct extension installs into the Slicer installation tree.
   ```
     if(LINUX)
@@ -94,7 +94,7 @@ single; category packaging; raised by deepseek
   Suggestion: Remove the forced flag overrides and the install-prefix override; use `CMAKE_SYSTEM_NAME STREQUAL "Linux"` if platform-specific flags are really needed.
 
 ### D7. Logic libraries built without Python wrapping although Python code imports them
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`src/carreraslice_wrap/Logic/CMakeLists.txt:30`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/carreraslice_wrap/Logic/CMakeLists.txt#L30): CarreraSliceEffect.py does `import vtkSlicerCarreraSliceModuleLogicPython` (line 485) and `import vtkSlicerFastGrowCutSegmenterModuleLogicPython` (line 444), but neither src/carreraslice_wrap/Logic/CMakeLists.txt nor src/fastGrowCut/Logic/CMakeLists.txt passes WRAP_PYTHON to SlicerMacroBuildModuleLogic. Without wrapping those Python modules are not generated, so the effect fails with ImportError even on a Slicer version where the rest of the code works. I could not read Slicer's macro definition to confirm the default, hence medium confidence.
   ```
   SlicerMacroBuildModuleLogic(
@@ -106,7 +106,7 @@ single; category packaging; raised by deepseek
   Suggestion: Add WRAP_PYTHON to both SlicerMacroBuildModuleLogic calls (or verify the macro's default in the targeted Slicer version).
 
 ### D8. destroy() raises NameError before restoring Editor shortcuts and observers
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`src/carreraslice_wrap/CarreraSliceEffect.py:1224`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/src/carreraslice_wrap/CarreraSliceEffect.py#L1224): `getNode` is a Slicer console convenience, not a name available inside a module file; stopping the bot would raise NameError here and leave the temporary '-UserInput' volume in the scene.
   ```
       slicer.mrmlScene.RemoveNode( getNode(self.uiName) )
@@ -122,7 +122,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use slicer.util.getNode(self.uiName) (or check for None), and put the shortcut restoration in a try/finally so it runs even if an earlier cleanup step fails.
 
 ### D9. force_clean.sh moves the contents of unchecked directories, which can hit root if run without arguments
-severity dispute; category safety; raised by deepseek, haiku
+severity dispute; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, high confidence, quote verified) [`scripts/force_clean.sh:16`](https://github.com/ikolesov/CarreraSlice/blob/7eae88259f89a302cf59c74b2baed7add0eb15ef/scripts/force_clean.sh#L16): This script moves every file out of two user-supplied directories into /tmp; it is not invoked by the build, but a user running it with the wrong arguments (e.g. a home directory) would lose files. Unquoted `ls` output also breaks on paths with spaces.
   ```
   mv  `ls $1/*`  "$tmp_dir"
@@ -140,23 +140,23 @@ severity dispute; category safety; raised by deepseek, haiku
   Suggestion: Validate that $1 and $2 are non-empty directories before moving anything, quote the glob expansion, and replace the mv of ls output with a checked loop or rm of build outputs.
 
 ### D10. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D11. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D12. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D13. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D14. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 

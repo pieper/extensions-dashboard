@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Conditional LayerDisplayableManager dependency is not declared in the catalog entry
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified, other lines) [`CMakeLists.txt:66`](https://github.com/ALive-research/Slicer-Liver/blob/8d2ffdb4d01e19f40d9f4d1c47b0374d5f8a7a66/CMakeLists.txt#L66): When the build Slicer does not ship LayerDM in core, the root CMakeLists appends LayerDisplayableManager to EXTENSION_DEPENDS and LiverResections/CMakeLists.txt:43 then calls `find_package(LayerDisplayableManager REQUIRED)`. The catalog entry's build_dependencies lists only SlicerVMTK, SegmentEditorExtraEffects and ExtraMarkups, so on a Slicer without core LayerDM the extension cannot configure. This is conditional on the Slicer version the index builds against, which I could not verify.
   ```
       list(APPEND EXTENSION_DEPENDS LayerDisplayableManager)
@@ -41,7 +41,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Confirm which Slicer versions the entry targets. Make the catalog build_dependencies match EXTENSION_DEPENDS for each supported Slicer version, or drop the 5.12 path if it is not supported.
 
 ### D2. TotalSegmentator installed via pip_install pulls PyTorch from PyPI into Slicer's shared Python
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`LiverSegmentation/LiverSegmentationLib/ToolWrappers/TotalSegmentator.py:43`](https://github.com/ALive-research/Slicer-Liver/blob/8d2ffdb4d01e19f40d9f4d1c47b0374d5f8a7a66/LiverSegmentation/LiverSegmentationLib/ToolWrappers/TotalSegmentator.py#L43): ensureBackendInstalled() runs `slicer.util.pip_install(TOTALSEGMENTATOR_REQUIREMENT)` (line 169). TotalSegmentator's PyPI requirements include torch (and nnunetv2), so accepting the dialog installs a PyPI torch build into the Slicer Python environment rather than using the Slicer PyTorch extension's PyTorchUtils. That can shadow/replace the torch that other extensions and Slicer's own AI modules rely on, and it affects every user of that Slicer installation, not just the surgeon who clicked OK. The review policy names exactly this pattern (packages that pull torch from PyPI as a dependency, e.g. nnunetv2) as a change request.
   ```
   TOTALSEGMENTATOR_REQUIREMENT = "TotalSegmentator>=2.4.0"
@@ -54,15 +54,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Route the install through the PyTorch extension (ensure PyTorchUtils is installed and use its torch-install logic), or use the NNUNet extension's install logic, and document the download size and dependencies. Consider pinning an upper bound.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Default endpoint is a public third-party server over unencrypted HTTP
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py:84`](https://github.com/NVIDIA/ai-assisted-annotation-client/blob/2706251c9c8444e2a6e7f6fe9943a1a45e2c9da2/slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py#L84): If the user leaves the server field empty (the documented default: slicer-plugin/README.md:19 'If server address is left empty then a default public server will be used'), the master volume is uploaded with plain HTTP to a university-hosted public server. The consent dialog names the address, but the data travels unencrypted over the internet, so anyone on the network path can read the medical image. The same plain-HTTP default also exists in AIAALogic.setServer (line 980, 'http://skull.cs.queensu.ca:8123'), which is inconsistent with the UI default.
   ```
           serverUrl = self.ui.serverComboBox.currentText
@@ -44,7 +44,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Make the default explicit, state in the dialog which host will receive the data, and make the two defaults consistent. Clarify the data-handling policy of the default servers in the documentation.
 
 ### D2. TLS certificate verification disabled for all HTTPS AIAA requests
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`py_client/client_api.py:615`](https://github.com/NVIDIA/ai-assisted-annotation-client/blob/2706251c9c8444e2a6e7f6fe9943a1a45e2c9da2/py_client/client_api.py#L615): Both AIAAUtils.http_method (line 618) and AIAAUtils.http_multipart (line 643) build HTTPS connections with ssl._create_unverified_context(), which disables certificate and hostname validation. This file is copied verbatim into the extension at build time (slicer-plugin/NvidiaAIAA/CMakeLists.txt:6-9), so every Slicer user gets it. A user who configures an https:// AIAA server (the only safe option for patient data) is still exposed to man-in-the-middle interception of the uploaded volume and of the returned labelmap, and cannot detect an impersonated server.
   ```
           if parsed.scheme == 'https':
@@ -60,7 +60,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use ssl.create_default_context() (or the Slicer/system CA store) and drop the unverified context. Document any opt-in for self-signed servers, and apply the same change to line 643 in http_multipart.
 
 ### D3. `traceback` used but never imported: all error paths raise NameError
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py:199`](https://github.com/NVIDIA/ai-assisted-annotation-client/blob/2706251c9c8444e2a6e7f6fe9943a1a45e2c9da2/slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py#L199): The module imports json, logging, os, shutil, tempfile, time, numpy, SimpleITK, qt, sitkUtils, slicer, vtk (lines 1-18) but never `traceback`, while traceback.format_exc() is called in every except block (lines 203, 387, 422, 425, 504, 506, 593, 596). When the server is unreachable - the most common failure, e.g. the default public server being down - fetchAIAAModels raises NameError instead of showing the intended message; because it is called from activate() (line 698), activating the effect can fail outright. In the segmentation/annotation/deepgrow handlers the NameError replaces the error dialog, so the user gets no feedback and the failure is only printed to the Python console.
   ```
           except:
@@ -77,11 +77,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Add 'import traceback' at the top of SegmentEditorEffect.py. Also add it to the fetchAIAAModels handler at line 203.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

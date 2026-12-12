@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Deep-feature mode implies PyTorch-class dependencies installed via pip, not via the PyTorch extension
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:231`](https://github.com/radiuma-com/SlicerPySERA/blob/cff96861e0541080592bc2be99cba02d8d72f837/README.md#L231): The UI offers resnet50/vgg16/densenet121 (PySera.py:1289) and the README tells users to preinstall 'deep learning dependencies used by PySERA'. If pysera declares torch/torchvision as requirements, `pip_install('pysera')` will pull PyTorch from PyPI into Slicer's environment, which the review policy forbids (PyTorch must come through the PyTorch extension / PyTorchUtils). I could not read pysera's metadata, so this is unverified but plausible and needs an author answer before admission.
   ```
   deep learning dependencies used by PySERA (if you enable deep features)
@@ -36,7 +36,7 @@ single; category environment; raised by deepseek
   Suggestion: Confirm pysera's declared dependencies. If it requires torch, install it through PyTorchUtils, add PyTorch to build_dependencies/EXTENSION_DEPENDS, and gate deep mode behind that.
 
 ### D2. Feature extraction runs on the GUI thread with no progress reporting
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PySERA/PySera.py:1437`](https://github.com/radiuma-com/SlicerPySERA/blob/cff96861e0541080592bc2be99cba02d8d72f837/PySERA/PySera.py#L1437): onCompute calls the whole PySERA pipeline synchronously after a single processEvents(); for batch folders or deep features this freezes Slicer for minutes to hours with no progress bar and no cancel. README:568 confirms 'Slicer may temporarily appear unresponsive'. Additionally _wait_for_readable_file (PySera.py:464-476) sleeps up to 40 s inside a QTimer callback, blocking the event loop again.
   ```
   output_csv, result = self.logic.run_single_case(image_path, mask_path, params)
@@ -52,7 +52,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Run the extraction in a worker thread or subprocess with progress reporting and a cancel button.
 
 ### D3. Non-commercial phantom data committed in an MIT-licensed extension repo without notice
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`Data/ct_radiomics_phantom/README.md:12`](https://github.com/radiuma-com/SlicerPySERA/blob/cff96861e0541080592bc2be99cba02d8d72f837/Data/ct_radiomics_phantom/README.md#L12): The repository ships 61 DICOM files and a NIfTI phantom under CC BY-NC 3.0. Redistribution is permitted with attribution, but the non-commercial restriction applies to users, and the top-level README (which lists Data/ct_radiomics_phantom in the repository structure) never mentions it. Users in commercial settings could unknowingly use NC-licensed data.
   ```
   The phantom is licensed under the Creative Commons Attribution-NonCommercial 3.0 Unported Licence.
@@ -66,7 +66,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: State the data license in the top-level README, or remove the phantom from the repo and link to its source (CancerData) instead. Confirm that the data is not required by the module.
 
 ### D4. Unpinned pip install of 'pysera' into Slicer's shared Python without user confirmation
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PySERA/PySera.py:209`](https://github.com/radiuma-com/SlicerPySERA/blob/cff96861e0541080592bc2be99cba02d8d72f837/PySERA/PySera.py#L209): On the first Run, _ensure_package_available installs the PyPI package 'pysera' into Slicer's Python environment with no confirmation dialog, no version pin and no hash. This affects the shared interpreter used by all modules and persists after the extension is uninstalled; a future or compromised PyPI release is installed automatically. The same pattern is in PySeraCLIModule.py:32. The README (line 223) documents the auto-install but the user is never asked at runtime.
   ```
   slicer.util.pip_install(package_name)
@@ -80,7 +80,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Pin a tested pysera version, confirm with the user before installing (for example with slicer.util.confirmOkCancelDisplay), and document which transitive packages are installed. Deep mode should go through the PyTorch extension rather than pip.
 
 ### D5. parameters.yaml / parameters.json are not installed, so an installed extension loses all configuration
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PySERA/CMakeLists.txt:10`](https://github.com/radiuma-com/SlicerPySERA/blob/cff96861e0541080592bc2be99cba02d8d72f837/PySERA/CMakeLists.txt#L10): PySera.py:123-124 resolves YAML_PATH/JSON_PATH next to the module file and load_parameters() (PySera.py:145-174) is executed at import. MODULE_PYTHON_RESOURCES installs only the icon, so in a catalog-installed extension neither parameter file exists: CFG_FILE, RDEF and CLI_MAP all become {} and _build_cli_kwargs (PySera.py:265-293) returns essentially only extraction_mode/categories/dimensions. Every advanced setting the user picks in the GUI (BinSize, DataType, interpolation, resegmentation, IVH, num_workers, ...) is silently dropped and PySERA runs with its own defaults, producing results that do not match the displayed parameters.
   ```
   Resources/Icons/SlicerPySERA_png_icon.png
@@ -88,19 +88,19 @@ single; category packaging; raised by deepseek
   Suggestion: Add parameters.yaml and parameters.json to MODULE_PYTHON_RESOURCES in PySERA/CMakeLists.txt (and to the CLI module's resources), and show a visible error instead of silently falling back to empty defaults.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

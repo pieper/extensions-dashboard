@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Python package installed into Slicer's environment at module import
-severity dispute; category environment; raised by deepseek, flash-lite, haiku
+severity dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) `flywheelconnect/flywheel_connect.py` line 36: This code runs at import of the module file, i.e. whenever Slicer loads the extension's module (including for users who never open the Flywheel panel, since scripted modules are imported at startup). It silently pip-installs a third-party package into Slicer's shared Python environment with no user confirmation, which can break Slicer or other extensions and is exactly the import-time installation the index policy asks reviewers to block.
   ```
   if not importlib.util.find_spec("fw_pyqt_management"):
@@ -49,7 +49,7 @@ severity dispute; category environment; raised by deepseek, flash-lite, haiku
   Suggestion: Pin the version from required_modules.json, prompt the user before installing, and install only from the widget setup rather than at module import.
 
 ### D2. 'Clear Cache' recursively deletes a user-specified directory without confirmation
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `flywheelconnect/flywheel_connect.py` line 447: The cache directory is free text entered by the user (onCacheDirTextBoxChanged, lines 300-309) and persisted in the config; the validator regex is loose. Clicking 'Clear Cache' then recursively deletes that path (or `<path>/<instance>`, and `<path>` itself when no instance is set yet) with no confirmation and no check that the directory is actually a Flywheel cache. A user who points the cache at an existing data folder loses its contents irreversibly.
   ```
       def on_clear_cache_pushed(self):
@@ -67,7 +67,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Add a confirmation dialog, restrict the cache root to a dedicated subfolder (e.g. require a 'flywheel_cache' suffix), and refuse to delete paths outside it.
 
 ### D3. AttributeError in selection handler: .main_window on setChecked() result
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `flywheelconnect/flywheel_connect.py` line 596: `QCheckBox.setChecked()` returns None, so `.main_window` raises AttributeError every time the tree selection changes while the 'As Analysis' box is checked. The exception is raised inside the selectionChanged slot, so the checkbox state is not corrected and Qt prints a traceback; the intended behaviour (unchecking when the selection is not a valid analysis target) never happens.
   ```
           if self.asAnalysisCheck.isChecked():
@@ -76,7 +76,7 @@ single; category soundness; raised by deepseek
   Suggestion: Replace with `self.asAnalysisCheck.setChecked(analysis_valid)`.
 
 ### D4. Connecting to Flywheel clears the whole MRML scene without confirmation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `flywheelconnect/flywheel_connect.py` line 433: Pressing 'Connect Flywheel' unconditionally clears the scene with close=False, so any unsaved work in the current Slicer session (loaded volumes, segmentations, annotations) is destroyed with no save prompt and no confirmation dialog. README.md lines 132-136 document the behaviour, but documentation does not prevent the loss for a user who clicks Connect while working.
   ```
   slicer.mrmlScene.Clear(0)
@@ -84,7 +84,7 @@ single; category safety; raised by deepseek
   Suggestion: Ask for confirmation (or offer to save the scene) before clearing, and only clear when the scene is non-empty.
 
 ### D5. PyQt6/PyQt6-sip declared as dependencies, bringing a second Qt
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) `pyproject.toml` line 20: poetry.lock resolves pyqt6 6.7.1 together with pyqt6-qt6 6.7.2 (lines 792-823). If the runtime-installed `fw-pyqt-management` (or any other install path) resolves these declared dependencies, a full Qt 6 runtime is installed into Slicer's environment alongside Slicer's own Qt, which is a known source of crashes and import conflicts for the whole application. I could not verify whether `fw-pyqt-management` actually depends on PyQt6, so this is a risk rather than a confirmed install.
   ```
   PyQt6 = "^6.2.3"
@@ -99,7 +99,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Confirm whether fw-pyqt-management truly requires PyQt6 at runtime; if so, document it or avoid installing it into Slicer's Python environment.
 
 ### D6. check_requirements() at import installs a pinned third-party package
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `flywheelconnect/flywheel_connect.py` line 41: Resources/required_modules.json pins `fw-pyqt-management` to version 0.0.6 with `"upgrade": false`, and this call executes at import time. The behaviour of `check_requirements` (what it installs, whether it downgrades anything Slicer bundles) is inside a third-party package I could not inspect, so the exact set of packages modified in Slicer's environment is unverified; the call site itself is import-time installation without consent.
   ```
   check_requirements(REQUIRED_MODULES)
@@ -107,19 +107,19 @@ single; category environment; raised by deepseek
   Suggestion: Do not call dependency installation at import; if a pinned helper package is required, document it and install it only after explicit user confirmation, and state which packages it pulls in.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D9. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D10. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

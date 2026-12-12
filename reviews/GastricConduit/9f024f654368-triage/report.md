@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Downloaded weight zip extracted with extractall and no member-path validation or integrity check
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`GastricConduit/GastricConduitLib/download.py:85`](https://github.com/dhnihaoya/SlicerGastricConduit/blob/9f024f654368bc1b2dad2722adaf0c5d9bf8ad3e/GastricConduit/GastricConduitLib/download.py#L85): extractall() writes every member of the downloaded archive into the extension folder with no uncompressed-size limit and no member-name check. CPython's zipfile strips absolute paths and '..' components, so classic zip-slip is mitigated, but a tampered or unexpectedly large archive could still fill the disk or scatter files inside the install tree.
   ```
   with zipfile.ZipFile(zip_path, "r") as zf:
@@ -46,7 +46,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Validate each ZipInfo name resolves inside dest before extracting (or use a safe extraction helper). Pin an expected SHA-256 for the weight asset in the code and verify it before extraction. Restrict the asset URL to the expected github.com repo path. Document how checkpoints are loaded and whether weights_only loading is used.
 
 ### D2. Existing segmentation node is overwritten without confirmation
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GastricConduit/GastricConduitLib/widget.py:436`](https://github.com/dhnihaoya/SlicerGastricConduit/blob/9f024f654368bc1b2dad2722adaf0c5d9bf8ad3e/GastricConduit/GastricConduitLib/widget.py#L436): If the user has an existing segmentation node selected in the Segmentation selector (the selector allows selecting any node, not only a newly created one), Apply replaces its entire content with the inference result via Copy(). Any segments the user had in that node — including manual edits — are destroyed with no warning, and the volume label then reports the new mask. The panel text 'Create new segmentation on Apply' suggests a new node, so this behavior is not what the UI implies.
   ```
   if existing is not None:
@@ -58,7 +58,7 @@ single; category soundness; raised by deepseek
   Suggestion: Either always create a new segmentation node, or ask for confirmation before overwriting a non-empty selected node.
 
 ### D3. Model weights have no stated license or data provenance
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`README.md:74`](https://github.com/dhnihaoya/SlicerGastricConduit/blob/9f024f654368bc1b2dad2722adaf0c5d9bf8ad3e/README.md#L74): The MIT license covers the repository code, but the extension's core asset is the Dataset003 fold-5 nnU-Net checkpoint downloaded from the author's GitHub release (download.py:14-17). Neither README nor any file I read states the terms under which those weights may be redistributed or used, nor the source/consent basis of the post-esophagectomy CT training data. Users and the index therefore have no evidence that distributing the weights is permitted, and hospitals cannot judge whether the derived model carries research-only or data-use restrictions.
   ```
   ## License
@@ -68,7 +68,7 @@ single; category license; raised by deepseek
   Suggestion: Add an explicit license/terms statement for the weight zip (e.g. CC-BY-NC-4.0, or MIT if intended) and a short data-provenance note (institution, ethics approval/consent, de-identification) in README and next to the release asset.
 
 ### D4. No license or redistribution terms for the downloaded model weights
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`README.md:34`](https://github.com/dhnihaoya/SlicerGastricConduit/blob/9f024f654368bc1b2dad2722adaf0c5d9bf8ad3e/README.md#L34): The extension's MIT license covers only the code. The weights (Dataset003 fold-5 checkpoint, trained on the author's data, presumably with nnU-Net) are fetched from GitHub Releases, and the repository gives no terms for them, nor any statement about the training-data license or whether the weights may be used clinically or commercially. Users cannot tell what they are allowed to do with the model.
   ```
   First Apply downloads the weights (`Dataset003_GastricConduit_fold5.zip`) from this repo's GitHub Releases into `GastricConduit/Resources/ML/`.
@@ -76,7 +76,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE or model-card section for the weights stating the terms, the training-data source and its license, and any use restrictions.
 
 ### D5. Unguarded exception in _run_segmentation leaves the panel permanently busy
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GastricConduit/GastricConduitLib/widget.py:402`](https://github.com/dhnihaoya/SlicerGastricConduit/blob/9f024f654368bc1b2dad2722adaf0c5d9bf8ad3e/GastricConduit/GastricConduitLib/widget.py#L402): on_apply (widget.py:334-344) calls _set_busy(True) and then _run_segmentation() with no try/except. If Parameter() or startSegmentation() raises — e.g. after a SlicerNNUNetLib API change, a bad model path, or a CUDA init error — the exception escapes to the console, _set_busy(False) is never called, and the user is left with the Apply row hidden and the Stop row shown, with no error dialog. The only recovery is to press Stop or restart Slicer.
   ```
   step = step_size_for_mode(self._speed_preference())
@@ -89,7 +89,7 @@ single; category soundness; raised by deepseek
   Suggestion: Wrap the body of on_apply/_run_segmentation in try/except, report via slicer.util.errorDisplay, and always call _set_busy(False) in a finally block.
 
 ### D6. Weights are downloaded into the extension install directory
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`GastricConduit/GastricConduitLib/model_layout.py:11`](https://github.com/dhnihaoya/SlicerGastricConduit/blob/9f024f654368bc1b2dad2722adaf0c5d9bf8ad3e/GastricConduit/GastricConduitLib/model_layout.py#L11): download_weights() extracts a multi-hundred-MB zip into the installed extension folder (widget.py:366-367 also mkdirs it). On Windows/macOS installs under Program Files or the .app bundle this path is typically not writable, so the first Apply fails with a permission error; where it is writable, the weights are silently deleted on the next extension upgrade or reinstall, forcing a re-download. Slicer convention is a user-writable location (e.g. slicer.util.getUserResourceDirectory() or a user-chosen folder).
   ```
   def nnunet_folder() -> Path:
@@ -99,15 +99,15 @@ single; category soundness; raised by deepseek
   Suggestion: Store weights under the Slicer user settings/resource directory (or ask the user for a folder) and keep the install tree read-only.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

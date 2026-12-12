@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Model checkpoints downloaded from Dropbox without integrity verification, then unpickled
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`MultiverSeg/SegmentEditorMultiverSegLib/InstallLogic.py:11`](https://github.com/dalcalab/SlicerMultiverSeg/blob/6a2d3d57b26c0107274ae4926c0d8aa44afc8260/MultiverSeg/SegmentEditorMultiverSegLib/InstallLogic.py#L11): The two .pt files are pickle-based checkpoints fetched from personal Dropbox shared links and then loaded by the multiverseg/scribbleprompt code (SegmentationLogic.py:97-101 points the model weights at these paths). Nothing verifies size or hash after download, so a replaced/expired link, a compromised Dropbox account, or a tampered file results in arbitrary code execution via torch.load in the user's Slicer. The download is at least user-confirmed (74MB / 16MB prompts).
   ```
       MULTIVERSEG_FILE_NAME = "MultiverSeg_v0_nf256_res128.pt"
@@ -45,7 +45,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Verify a pinned checksum after download and before copying into the checkpoint directory. Host the weights on a stable, versioned location. Load with weights_only=True where supported. Note in the docs that the weights are pickled.
 
 ### D2. No license information for the downloaded model weights or the pip-installed package
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:84`](https://github.com/dalcalab/SlicerMultiverSeg/blob/6a2d3d57b26c0107274ae4926c0d8aa44afc8260/README.md#L84): The extension itself is Apache-2.0 (LICENSE.txt), but the two checkpoints it downloads (MultiverSeg_v0, ScribblePrompt_unet_v1) and the `multiverseg` package it installs from git are third-party material whose terms are not stated anywhere in the repository. I could not access those sources, so I cannot confirm that redistribution/use of the weights is permitted; this is unverified rather than proven incompatible.
   ```
   - [MultiverSeg official implementation](https://github.com/halleewong/MultiverSeg)
@@ -55,7 +55,7 @@ single; category license; raised by deepseek
   Suggestion: State the license of each downloaded checkpoint and of the multiverseg package in the README, and confirm the weights may be redistributed/downloaded by users.
 
 ### D3. PyTorch extension used at runtime but not declared in EXTENSION_DEPENDS / build_dependencies
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:12`](https://github.com/dalcalab/SlicerMultiverSeg/blob/6a2d3d57b26c0107274ae4926c0d8aa44afc8260/CMakeLists.txt#L12): InstallLogic.py:118 imports PyTorchUtils and InstallLogic.py:130-139 installs the PyTorch extension from the extension server on demand, but the catalog entry declares `"build_dependencies": []` and CMake declares `EXTENSION_DEPENDS "NA"`. The index therefore does not know the extension needs PyTorch, and users get a runtime prompt plus a required Slicer restart instead of having the dependency resolved at install time.
   ```
   set(EXTENSION_DEPENDS "NA")
@@ -63,7 +63,7 @@ single; category environment; raised by deepseek
   Suggestion: Add `PyTorch` to `EXTENSION_DEPENDS` in CMakeLists.txt and to `build_dependencies` in the catalog entry, keeping the runtime check as a fallback.
 
 ### D4. Task contexts and model checkpoints are stored inside the extension installation directory
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MultiverSeg/SegmentEditorMultiverSegLib/ContextLogic.py:16`](https://github.com/dalcalab/SlicerMultiverSeg/blob/6a2d3d57b26c0107274ae4926c0d8aa44afc8260/MultiverSeg/SegmentEditorMultiverSegLib/ContextLogic.py#L16): By default user-created tasks (PNG images and masks of the user's data) are written to `<extension>/MultiverSeg/Context` and the 90MB of checkpoints to `<extension>/MultiverSeg/Resources/Checkpoints` (InstallLogic.py:10). On macOS (/Applications) and Windows (Program Files) or a system-wide Linux install these paths are not writable, so task creation and model download fail; on any install the data is silently lost when the extension is updated or reinstalled. The user's own image data is also stored outside any user-chosen folder.
   ```
           self.contextRootPath = pathlib.Path(__file__).parent.joinpath("../Context").resolve()
@@ -78,7 +78,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Store context data in a user-data location (such as the Slicer application data directory). Add an assert or guard for activeContext being None before calling rmtree.
 
 ### D5. Unpinned third-party git repository pip-installed into Slicer's Python environment
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MultiverSeg/SegmentEditorMultiverSegLib/InstallLogic.py:159`](https://github.com/dalcalab/SlicerMultiverSeg/blob/6a2d3d57b26c0107274ae4926c0d8aa44afc8260/MultiverSeg/SegmentEditorMultiverSegLib/InstallLogic.py#L159): On first Initialize the user is asked to confirm, then pip installs the current HEAD of a third-party GitHub repository into Slicer's shared Python environment. There is no commit pin, so any future commit (or compromise of that account) executes arbitrary code in every user's Slicer at install time, and the package's own declared requirements can pull torch from PyPI or upgrade/downgrade numpy/scipy/torchvision that Slicer bundles. I could not inspect that repository's setup.py, so the exact dependency impact is unverified.
   ```
       def installMultiverSeg(cls):
@@ -92,19 +92,19 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pin to a specific release or commit (and ideally a hash) and document the transitive dependencies. Confirm that the package does not install torch or other Slicer-bundled packages, or constrain them.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: deepseek concern, flash-lite ok, haiku unknown
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Bare except blocks hide all processing failures from the user
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MSLesionSimulator/MSLesionSimulator.py:470`](https://github.com/CSIM-Toolkits/Slicer-LesionSimulatorExtension/blob/e17cad0079a5d01f2540df6439eb91cecbbfef35/MSLesionSimulator/MSLesionSimulator.py#L470): Every registration, mask generation, lesion deformation and space-restoration step (lines 464-512, 638-724, 732-770, 780-808) is wrapped in a bare `except:` that only writes an info-level log line. If registration or a CLI fails, the run continues and produces images in the wrong space or with no lesions, and the user sees only 'Processing completed' (line 810-811). For a tool whose output is used as simulated ground truth, silently wrong results are worse than an error.
   ```
   self.conformInputSpace(referenceVolume, inputT2Volume, inputT2Volume, regT2toRefTransform, numberOfThreads)
@@ -43,7 +43,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Clone each input into a new output node before any processing, write results only to new nodes, and state the behavior in the UI and docs if in-place modification is intended.
 
 ### D2. Bundled MNI152 templates and lesion database have no stated license or provenance
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`docs/index.md:143`](https://github.com/CSIM-Toolkits/Slicer-LesionSimulatorExtension/blob/e17cad0079a5d01f2540df6439eb91cecbbfef35/docs/index.md#L143): The extension ships MNI152_T1_1mm.nii.gz (10 MB) and MNI152_T1_1mm_brain.nii.gz (3 MB) plus ~2229 lesion label NIfTIs derived from manual MS lesion mark-ups. The only license statement (README.md:21 'Apache 2.0 - Read file: LICENSE') covers the code; nothing states the terms under which the MNI/ICBM template or the lesion database may be redistributed, nor the provenance/de-identification of the source lesion mark-ups. Users and the index cannot confirm distribution permission for this bundled data.
   ```
   T1 weighted MRI brain in axial orientation (provided by the ICBM-MNI152 non linear brain template)
@@ -51,7 +51,7 @@ single; category license; raised by deepseek
   Suggestion: Add a data-provenance/license section (or NOTICE file) stating the source and redistribution terms of the MNI152 templates and the lesion database, and confirm the mark-ups are de-identified and redistributable.
 
 ### D3. Compiled bytecode MSLesionSimulator.pyc committed next to the source
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MSLesionSimulator/CMakeLists.txt:5`](https://github.com/CSIM-Toolkits/Slicer-LesionSimulatorExtension/blob/e17cad0079a5d01f2540df6439eb91cecbbfef35/MSLesionSimulator/CMakeLists.txt#L5): The repository contains MSLesionSimulator/MSLesionSimulator.pyc (12777 bytes, binary) alongside MSLesionSimulator.py. CMake installs only the .py, so users do not load the .pyc, but a compiled blob in the source tree cannot be reviewed and could contain code different from the visible source; it also goes stale silently. Reviewers and users cannot verify what it contains.
   ```
   set(MODULE_PYTHON_SCRIPTS
@@ -61,7 +61,7 @@ single; category safety; raised by deepseek
   Suggestion: Delete MSLesionSimulator/MSLesionSimulator.pyc and add *.pyc / __pycache__ to .gitignore.
 
 ### D4. Failures are swallowed by bare except blocks and reported only to the log
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`MSLesionSimulator/MSLesionSimulator.py:471`](https://github.com/CSIM-Toolkits/Slicer-LesionSimulatorExtension/blob/e17cad0079a5d01f2540df6439eb91cecbbfef35/MSLesionSimulator/MSLesionSimulator.py#L471): Every processing step (registration, conform, deformation, longitudinal exams, and the return-to-original-space step) is wrapped in a bare except that logs at info level and continues. The user sees a completed run with missing or unprocessed modalities, and no error dialog. Examples include lines 638-643, 683-689 and 736-738. This is a silent-failure path for a medical image tool.
   ```
   except:
@@ -70,7 +70,7 @@ single; category soundness; raised by haiku
   Suggestion: Catch specific exceptions, log at warning or error level, show a message to the user, and abort or mark the run as failed when a requested output could not be produced.
 
 ### D5. Large binary data committed to git instead of downloaded on demand
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`MSLesionSimulator/CMakeLists.txt:9`](https://github.com/CSIM-Toolkits/Slicer-LesionSimulatorExtension/blob/e17cad0079a5d01f2540df6439eb91cecbbfef35/MSLesionSimulator/CMakeLists.txt#L9): The repository commits 2229 NIfTI files (951 + 945 + 139 + 118 + 76 in the five label directories) plus the 10 MB and 3 MB MNI152 templates, all packaged into every extension build. This bloats the source repository and every extension archive for all users, and the data cannot be updated without a new commit.
   ```
   file(GLOB MSSimulator_50_100_DATA RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "Resources/MSlesion_database/labels-database/50-100/*.nii.gz")
@@ -79,19 +79,19 @@ single; category packaging; raised by deepseek
   Suggestion: Move the lesion database and templates to ExternalData or a versioned download fetched on first use (with user confirmation), or at minimum document the total size.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D7. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

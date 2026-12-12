@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. All outputs are written into the installed extension directory, not a user or temporary folder
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`TutorialMaker/Lib/TutorialUtils.py:385`](https://github.com/SoniaPujolLab/SlicerTutorialMaker/blob/cd0096a98db81a258ad1c06586624bb416962112/TutorialMaker/Lib/TutorialUtils.py#L385): Screenshots, annotations, generated HTML/Markdown and newly created tutorial scripts (CreateTutorial.py:60 writes into <module>/Testing/) all go under the extension's own installation folder. On macOS/Linux the extension directory is frequently not writable by the user, so capture/save fails with a raw exception; and on every extension update the folder is replaced, silently destroying the author's annotations and generated tutorials. Slicer convention is to write to a user-selected or temporary directory.
   ```
   basePath = get_module_basepath("TutorialMaker") + "/Outputs/"
@@ -41,7 +41,7 @@ single; category soundness; raised by deepseek
   Suggestion: Store outputs under a user-writable location (e.g. slicer.app.defaultScenePath / a folder chosen with qt.QFileDialog, or a subfolder of the user settings directory) and keep only read-only resources in the module directory.
 
 ### D2. Developer-mode button downloads Python files from GitHub and then imports/executes them, unpinned
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`TutorialMaker/TutorialMaker.py:585`](https://github.com/SoniaPujolLab/SlicerTutorialMaker/blob/cd0096a98db81a258ad1c06586624bb416962112/TutorialMaker/TutorialMaker.py#L585): loadTutorialsFromRepos() fetches raw .py files from https://api.github.com/repos/SoniaPujolLab/SlicerTestTutorial (GitTools.py:39-79) and writes them into the installed module's Testing/ folder. Those files are later executed: runTutorialTestCases() writes Outputs/CurrentParsedTutorial.py and calls importlib.import_module("Outputs.CurrentParsedTutorial") (TutorialMaker.py:627), and the tutorial code itself runs arbitrary Slicer/Python calls. There is no revision pin, no hash/signature check, and no review of the fetched content, so anyone who can push to that repository (or compromise it) gets code execution on every user's machine that clicks "Fetch from GitHub". Mitigations present: the button is hidden unless Developer/DeveloperMode is on (TutorialMaker.py:137-140) and the user must confirm a dialog. Still, download-and-execute of unpinned remote code is a concrete path to harm.
   ```
   for TutorialRoot in files.dir("Tutorials"):
@@ -54,7 +54,7 @@ single; category safety; raised by deepseek
   Suggestion: Pin the tutorial repository to a specific commit (or a signed release asset), verify a checksum before writing, and show the user the list of files/commit being fetched. Better: ship tutorials as extension data and drop the runtime fetch, or make the fetched scripts data-only (no import/exec).
 
 ### D3. Fetches and executes remote tutorial Python from GitHub without pinning or confirmation
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified, other lines) [`TutorialMaker/TutorialMaker.py:272`](https://github.com/SoniaPujolLab/SlicerTutorialMaker/blob/cd0096a98db81a258ad1c06586624bb416962112/TutorialMaker/TutorialMaker.py#L272): TutorialMakerLogic.loadTutorialsFromRepos downloads every .py under Tutorials/ of SoniaPujolLab/SlicerTestTutorial (default branch, unpinned) into the module Testing folder. runTutorialTestCases later imports the rewritten file via importlib and runs it inside Slicer. A compromise or change in that repository gives arbitrary code execution for users who press the button. The user is only shown an info dialog.
   ```
   self.TutorialRepos = [
@@ -64,7 +64,7 @@ single; category safety; raised by haiku
   Suggestion: Require explicit user confirmation that names the repo and commit, pin to a commit SHA, verify checksums, or run the downloaded code only after the user has reviewed it. Document the trust model in the README.
 
 ### D4. Module test silently installs another extension (MONAIAuto3DSeg) into the user's Slicer
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`TutorialMaker/TutorialMaker.py:660`](https://github.com/SoniaPujolLab/SlicerTutorialMaker/blob/cd0096a98db81a258ad1c06586624bb416962112/TutorialMaker/TutorialMaker.py#L660): TutorialMakerTest.setUp() downloads and installs the MONAIAuto3DSeg extension with no confirmation, and the test is registered both as a build-time ctest (TutorialMaker/CMakeLists.txt:92) and as a user-runnable module test (Testing menu). Consequences: (a) any user who runs the TutorialMaker self-test gets a large third-party extension installed into their Slicer without being asked; (b) the extension build/CI can fail or hang on platforms where MONAIAuto3DSeg is unavailable, because EXTENSION_DEPENDS is "NA" (CMakeLists.txt:21) and build_dependencies is empty; (c) the test also permanently changes the application font and main-window size for the session.
   ```
   slicer.util.mainWindow().resize(1920, 1080)
@@ -77,15 +77,15 @@ single; category environment; raised by deepseek
   Suggestion: Remove the install call from setUp and skip the AI-based tutorial when MONAIAuto3DSeg is not installed (or declare it in EXTENSION_DEPENDS/build_dependencies and let the extension manager handle it). Restore the font/window size in tearDown.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

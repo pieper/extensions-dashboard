@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. FractalDimension.enter() references an undefined attribute and raises
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`FractalDimension/FractalDimension.py:165`](https://github.com/jmhuie/SlicerBiomech/blob/8a05f8da0543685658ba626a44e58b833b3b0621/FractalDimension/FractalDimension.py#L165): enter() is called every time the module is opened. It accesses self.segmentationSelector, which is never defined on the widget; the selector is stored as self.ui.segmentationSelector. This raises AttributeError on every module entry, so the default segmentation selection never works.
   ```
   if self.segmentationSelector.currentNode() is None:
@@ -36,7 +36,7 @@ single; category soundness; raised by haiku
   Suggestion: Use self.ui.segmentationSelector in enter() and guard for a missing widget.
 
 ### D2. eval() of a scene-persisted parameter string allows code execution from a shared .mrml file
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DentalDynamics/DentalDynamics.py:374`](https://github.com/jmhuie/SlicerBiomech/blob/8a05f8da0543685658ba626a44e58b833b3b0621/DentalDynamics/DentalDynamics.py#L374): The "Segments" and "FlipSegments" parameters are written as str() of a tuple (lines 552 and 581) and stored in the module's vtkMRMLScriptedModuleNode, which is saved inside the .mrml scene. When a user opens a scene received from a colleague or downloaded from a data repository and then opens the DentalDynamics module, updateGUIFromParameterNode() eval()s whatever string that node contains, so a crafted scene can execute arbitrary Python in the user's Slicer process. This is an unsafe-deserialization path from untrusted data, not just a style issue.
   ```
   self.ui.SegmentSelectorWidget.setSelectedSegmentIDs(eval(self._parameterNode.GetParameter("Segments")))
@@ -49,11 +49,11 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Replace eval with ast.literal_eval (or store the list as JSON) for both 'Segments' and 'FlipSegments' (lines 374 and 402).
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

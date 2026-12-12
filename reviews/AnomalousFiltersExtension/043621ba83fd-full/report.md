@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-18T03:14:52Z; cost $0.75
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -80,7 +81,7 @@ partial; category soundness; raised by gemini, gpt; outcome after cross-examinat
 - gemini on re-check: **real: yes, major**: In AADImageFilter/itkAnisotropicAnomalousDiffusionImageFilter.hxx (lines 38, 89-103, 110-151), AADDiffusionWeightedData/itkAnisotropicAnomalousDiffusionImageFilter.hxx (lines 33, 48-62, 69-110), AADEPIData/itkAnisotropicAnomalousDiffusionImageFilter.hxx, and IADImageFilter/itkIsotropicAnomalousDiffusionImageFilter.hxx (lines 34, 49-62, 68-101), the filters implement `ThreadedGenerateData` over thread subregions while performing `m_Iterations` diffusion steps in a loop. Each thread reads neighbor pixels from the shared `output` image via `laplaceIt` (which crosses subregion boundaries into adjacent threads' regions) while other threads concurrently initialize and overwrite their regions of `output` without any barrier synchronization between iterations. Furthermore, in AADImageFilter/itkAnisotropicAnomalousDiffusionImageFilter.hxx line 83, `maxGrad` (a member variable) is written unsynchronized across threads. This causes data races and thread-scheduling-dependent artifacts along subregion boundaries, making it a major soundness issue.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt concern
 - claude on re-check: **real: no, info**: I searched for network, subprocess, eval/exec, pip_install and download. The only URLs are metadata, docs and icons in CMakeLists.txt and README. The code is C++ ITK CLI filters that read and write local files. There is no telemetry, no downloading, no secrets, and no obfuscation. The LICENSE is Apache 2.0. The only memory-safety issue is the malformed-NRRD index (D1), which is an ordinary bug. I rate safety ok.
 - gpt on re-check: **rating blocking**: The D1 unchecked metadata-derived component index is a concrete memory-safety concern, not merely an ordinary imaging correctness bug: AADDiffusionWeightedData/AADDiffusionWeightedData.cxx:103-109 counts gradient metadata and lines 146-159 use "it.Set(dwiit.Get()[i]);" without checking actual component count. This warrants a blocking safety rating pending a bounds check; successful exploitation or disclosure was not demonstrated. I also inspected the four CLI entry points, filter implementations, top-level and module CMake files, and repository-wide searches for network, execution and deletion APIs. I could not run the extension, verify behavior of the external ITK implementation, or independently resolve the supplied commit.

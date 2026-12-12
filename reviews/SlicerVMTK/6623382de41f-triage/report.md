@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Default build bundles TetGen, whose license restricts commercial distribution
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CMakeLists.txt:43`](https://github.com/vmtk/SlicerExtension-VMTK/blob/6623382de41ff3b04025c5764995c594298259f7/CMakeLists.txt#L43): With the option defaulting to ON, the extension binaries published through the catalog contain TetGen. The module acknowledgement quotes the terms (CfdMeshGenerator.py:84-88): "distribution of it for any commercial purpose is permissible only by direct arrangement with the copyright owner". Users who install the extension get a component they may not redistribute commercially, and the restriction is only visible in the module's acknowledgement text and the CMake comment, not in the packaged license file (CMakeLists.txt:15 sets EXTENSION_LICENSE_FILE to Slicer's license).
   ```
   option(SlicerVMTK_USE_TetGen
@@ -43,7 +43,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Consider defaulting SlicerVMTK_USE_TetGen to OFF for redistributed builds, or state the restriction in the extension description shown in the Extensions Manager.
 
 ### D2. pip_install of pytetwild pulls pyvista and a pip VTK wheel into Slicer's Python
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified, other lines) [`CfdMeshGenerator/CfdMeshGenerator.py:759`](https://github.com/vmtk/SlicerExtension-VMTK/blob/6623382de41ff3b04025c5764995c594298259f7/CfdMeshGenerator/CfdMeshGenerator.py#L759): FTetWild.REQUIREMENT is "pytetwild==0.4.2" (FTetWild.py:27). The module's own comment at FTetWild.py:66-71 says pytetwild "imports pyvista at the top of its package ... without guarding it", i.e. pyvista is a declared dependency, so pip resolves and installs pyvista and its `vtk` dependency into Slicer's shared Python. That puts a second VTK (and a large dependency tree) into the environment of every user who ever presses Apply with fTetWild selected, which can shadow or conflict with Slicer's own VTK for all modules, not just this one. The code works around the import at runtime (stubbing sys.modules['pyvista']) but not the installation.
   ```
           if self.fTetWildPython is None:
@@ -52,11 +52,11 @@ single; category environment; raised by deepseek
   Suggestion: Install with the dependency excluded (e.g. pip_install(..., no_deps=True) plus an explicit minimal dependency list, or a --no-deps install of pytetwild), or install pytetwild into a separate environment in all cases rather than into Slicer's Python.
 
 ### D3. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

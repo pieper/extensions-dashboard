@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Downloaded zip is extracted into the user's home directory without verification or consent
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`VisSimCommon/VisSimCommon.py:209`](https://github.com/MedicalImageAnalysisTutorials/SlicerCochlea/blob/106bc0d823e08832732215b4692fe752de1b92a9/VisSimCommon/VisSimCommon.py#L209): checkVisSimTools() is reached from setGlobalVariables(), which every widget calls in setup(), so simply opening Cochlea Registration or Cochlea Segmentation downloads https://github.com/MedicalImageAnalysisTutorials/VisSimData/raw/master/VisSimToolsCochlea.zip (a mutable master branch) and extracts it directly into the user's home directory. The published OthersSHA256 is only used to decide whether to re-download an existing folder (line 195); the freshly downloaded archive is never checked, so tampered or unexpected content is written into $HOME, potentially overwriting existing files there. There is no confirmation dialog and no progress indication for what the description itself calls a multi-minute download.
   ```
   uFile = urlretrieve(othersWebLink, vissimZip)
@@ -47,7 +47,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Ask for explicit user confirmation before downloading, show the size, run the download in a progress-reporting or background context, verify the SHA256 of the zip before extraction, and extract into a dedicated subfolder rather than the home directory root.
 
 ### D2. External elastix/transformix failures are never detected
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`VisSimCommon/VisSimCommon.py:540`](https://github.com/MedicalImageAnalysisTutorials/SlicerCochlea/blob/106bc0d823e08832732215b4692fe752de1b92a9/VisSimCommon/VisSimCommon.py#L540): communicate() returns stderr as an empty string (never None) when no output was captured, so cTI is always 0 and chkElxER() never reports a failure. The callers then rely on cTI==0 (CochleaReg.py:332, CochleaSeg.py:488) and immediately os.rename() result files that may not exist, so a failed registration produces an unhandled exception or a silently wrong result instead of a user-visible error. The same construct is repeated in runTransformix (lines 584-587, 592-595).
   ```
   cTI=  subprocess.Popen(CmdList, env=self.elastixEnv,  stdout=subprocess.PIPE, universal_newlines=True)
@@ -66,7 +66,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use cTI.returncode after communicate(), capture stdout and stderr, and report the stderr text to the user. Do not call wait() before reading the pipes, which can deadlock when the child fills the pipe buffer.
 
 ### D3. Long elastix runs block the GUI thread and results are used without checking success
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CochleaReg/CochleaReg.py:215`](https://github.com/MedicalImageAnalysisTutorials/SlicerCochlea/blob/106bc0d823e08832732215b4692fe752de1b92a9/CochleaReg/CochleaReg.py#L215): onApplyBtnClick runs the whole cropping/registration/transformix pipeline synchronously in the GUI thread (only a single processEvents() before it), so Slicer freezes for the duration with no progress bar or cancel. logic.run() returns -1/False on missing points or errors, and that value is passed straight to fuseTwoImages(), which will raise on a non-node. Also self.fixedFiducialNode does not exist at all if the user presses Run before picking points (line 213 raises AttributeError).
   ```
   registeredMovingVolumeNode =self.logic.run( self.fixedSelectorCoBx.currentNode(),self.fixedFiducialNode, self.movingSelectorCoBx.currentNode(),self.movingFiducialNode )
@@ -75,7 +75,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the pipeline in a slicer.util.ProgressDialog / CLI-style worker thread, check the return value and show an error dialog, and validate that fiducial nodes exist before starting.
 
 ### D4. Model integrity check hashes chunk digests with an unsorted directory walk
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote partly verified) [`VisSimCommon/VisSimCommon.py:226`](https://github.com/MedicalImageAnalysisTutorials/SlicerCochlea/blob/106bc0d823e08832732215b4692fe752de1b92a9/VisSimCommon/VisSimCommon.py#L226): chkSHA256Sum hashes per-chunk digests rather than the file bytes, so the published OthersSHA256 cannot be reproduced with standard tools and the check is fragile (also depends on os.walk order). Related dead code: line 480 'ResampleBinPath + ".exe"' has no effect, and line 503 '#inputCropPath = inputCropIsoPath' means the resampled isotropic image produced by the ResampleScalarVolume call is never used.
   ```
   f1 = open(os.path.join(root,names), 'rb')
@@ -94,7 +94,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Compute a manifest of per-file SHA256 values over sorted relative paths, or hash the downloaded zip before extraction. Document the procedure so the constants can be regenerated.
 
 ### D5. Shell command strings built from volume node names executed with shell=True
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`VisSimCommon/VisSimCommon.py:519`](https://github.com/MedicalImageAnalysisTutorials/SlicerCochlea/blob/106bc0d823e08832732215b4692fe752de1b92a9/VisSimCommon/VisSimCommon.py#L519): fixed/moving/output/parameters are file paths derived from MRML volume node names (e.g. CochleaReg.py:247 movingVolumeNode.GetName()+"_dFld"). A node name containing a double quote or shell metacharacter (possible when a user loads a file with such a name, or via a scene created by someone else) breaks out of the quoting and executes arbitrary commands on Windows. The same pattern appears in runCropping (line 497, shell=(sys.platform == currentOS) is always True) and openResultsFolder (line 626, os.system('xdg-open ' + path)).
   ```
   Cmd = elastixBinPath + " -f " +fixed+" -m "+ moving +" -out "+ output +" -p "+ parameters
@@ -104,15 +104,15 @@ single; category safety; raised by deepseek
   Suggestion: Pass argument lists to subprocess without shell=True on all platforms (as already done for Linux/Mac in runElastix), and use subprocess with a list for xdg-open/open/explorer.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

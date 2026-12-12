@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. NeuroSegment imports a module file that only the Parcellation module installs
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`NeuroSegment/NeuroSegment.py:7`](https://github.com/HOA-2/SlicerNeuroSegmentation/blob/c930ff69af69086d6fb9c17f277471f832edb9b4/NeuroSegment/NeuroSegment.py#L7): NeuroSegment imports a library package that belongs to the NeuroSegmentParcellation module at module-import time. NeuroSegmentParcellationLibs has no __init__.py and none is listed in NeuroSegmentParcellation/CMakeLists.txt, so this only works if the other module's directory happens to be on sys.path (namespace package) when NeuroSegment is loaded; a load-order or install-layout change would make NeuroSegment fail to load with ImportError.
   ```
   from NeuroSegmentParcellationLibs import NeuroSegmentMarkupsIntersectionDisplayManager
@@ -41,11 +41,11 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Either declare the dependency on the parcellation module, or move the shared intersection display manager into a path NeuroSegment installs itself, and add it to MODULE_PYTHON_SCRIPTS. Import it inside the function that uses it, and confirm the module loads when Parcellation is not loaded first.
 
 ### D2. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -29,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. Out-of-bounds access in Zhang filter when nbClasses < 2
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`ZhangVesselness/ZhangVesselness.cxx:117`](https://github.com/R-Vessel-X/SlicerRVXVesselnessFilters/blob/1ea2647271f7601a6c6af3c60f2d23878f828dc3/ZhangVesselness/ZhangVesselness.cxx#L117): The nbClasses parameter has minimum 0 in the XML, and the code indexes initialMeans[0] and initialMeans[nbClasses-1] unconditionally. With nbClasses=0, the array has size 0 and initialMeans[0] is written, a heap out-of-bounds write. With nbClasses=1, estimatedMeans[nbClasses-2] reads index -1. A user who sets the parameter to a low value can crash Slicer or corrupt memory.
   ```
   EstimatorType::ParametersType initialMeans(nbClasses);
@@ -41,7 +41,7 @@ single; category soundness; raised by haiku
   Suggestion: Change the XML minimum to 2 and validate nbClasses >= 2 in DoIt, returning an error before indexing.
 
 ### D2. RORPO fetched from an unpinned branch and compiled at build time
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`CMakeLists.txt:45`](https://github.com/R-Vessel-X/SlicerRVXVesselnessFilters/blob/1ea2647271f7601a6c6af3c60f2d23878f828dc3/CMakeLists.txt#L45): Every build of the extension clones whatever `master` points to at that moment and compiles it into the distributed package. Builds are not reproducible, and a compromise or force-push of the RORPO repository would inject arbitrary code into the extension binaries users install, with no reviewable pin. This is build-time only (no user data is sent), so it is not a runtime safety issue, but it is the weakest link in the supply chain.
   ```
     FetchContent_Declare(
@@ -60,7 +60,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pin GIT_TAG to a specific commit SHA that was reviewed, and document the RORPO license and provenance. Consider a release tag over master.
 
 ### D3. Zhang module's optional mask input is documented by the author as hanging
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ZhangVesselness/ZhangVesselness.cxx:99`](https://github.com/R-Vessel-X/SlicerRVXVesselnessFilters/blob/1ea2647271f7601a6c6af3c60f2d23878f828dc3/ZhangVesselness/ZhangVesselness.cxx#L99): `maskVolume` is an exposed optional input in ZhangVesselness.xml (lines 109-116, described as "always use mask on liver"). When a user supplies it, the code path at lines 62-92 builds a masked duplicate and feeds it to itk::Statistics::ImageToListSampleAdaptor and StatisticsImageFilter, and the author's own comment states this hangs. In Slicer the CLI process would never finish; the user sees a stalled progress dialog and must cancel, with no error explaining why.
   ```
     // TODO : stats hangs when masked option is passed....
@@ -75,11 +75,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Resolve the masked-path hang or remove the mask option from the Zhang module until it is fixed.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

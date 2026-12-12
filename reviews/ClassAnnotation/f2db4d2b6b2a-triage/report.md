@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Substring match on 'output' silently skips dataset files
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`ClassAnnotation/ClassAnnotationLib/ClassAnnotationUtils.py:31`](https://github.com/lorenaromeo/SlicerClassAnnotation/blob/f2db4d2b6b2a626a7318aa50359fb01cb2538a1d/ClassAnnotation/ClassAnnotationLib/ClassAnnotationUtils.py#L31): Any directory whose full path contains the substring "output" is skipped, so a dataset stored under e.g. `/data/outputs_study/` or `/home/user/output/` yields no original files for any patient, and the module reports patients as missing/empty rather than explaining why.
   ```
   for root, _, files in os.walk(datasetPath):
@@ -44,11 +44,11 @@ partial; category soundness; raised by deepseek, haiku
   ```
 
 ### D2. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

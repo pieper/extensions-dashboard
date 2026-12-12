@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. AI dependency install upgrades Slicer-bundled pydicom and mutates sys.modules
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`BoneReconstructionPlanner/BRPLib/MOOSEHelper.py:65`](https://github.com/SlicerIGT/SlicerBoneReconstructionPlanner/blob/0ddb42405c7d2f2b512a06550220f7a8cbedc9a6/BoneReconstructionPlanner/BRPLib/MOOSEHelper.py#L65): The 'Install AI segmentations' button calls MOOSE's DependencyManager.install_all_dependencies(), and the author's own comment confirms this upgrades pydicom from the 2.x that Slicer bundles to 3.x. Replacing a package Slicer ships can break Slicer core modules and other extensions in the same process. The code then deletes pydicom/dicom2nifti/moosez entries from sys.modules (lines 73-84), which is a global side effect on the shared interpreter and can leave other extensions holding stale references. No confirmation dialog is shown before this install.
   ```
               print("Installing AI dependencies, this may take a while...")
@@ -38,7 +38,7 @@ single; category environment; raised by deepseek
   Suggestion: Show an explicit confirmation listing what will be installed/upgraded (including pydicom) before calling install_all_dependencies(), and avoid deleting entries from sys.modules; require a Slicer restart instead.
 
 ### D2. AI segmentation blocks the GUI thread with a progress dialog that never updates
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BoneReconstructionPlanner/BoneReconstructionPlanner.py:3786`](https://github.com/SlicerIGT/SlicerBoneReconstructionPlanner/blob/0ddb42405c7d2f2b512a06550220f7a8cbedc9a6/BoneReconstructionPlanner/BoneReconstructionPlanner.py#L3786): The nnUNet inference and the MOOSE segmentation run synchronously on the GUI thread (`dentalSegmentatorLogic.waitForSegmentationFinished()` in DentalSegmentatorHelper.py:132), and the progress dialog created here is never updated or given a chance to repaint before the work starts. Slicer appears frozen for the whole inference (minutes on CPU), and the module itself states the run cannot be cancelled: 'Not possible to stop the AI segmentation once started because it runs on SlicerPython' (MOOSEHelper.py:183).
   ```
       progressDialog = slicer.util.createProgressDialog(
@@ -51,7 +51,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the segmentation in a worker thread or CLI node and drive the progress dialog from the reported progress, with a working cancel path.
 
 ### D3. PyTorch used directly without declaring the PyTorch extension dependency
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`BoneReconstructionPlanner/BRPLib/DentalSegmentatorHelper.py:116`](https://github.com/SlicerIGT/SlicerBoneReconstructionPlanner/blob/0ddb42405c7d2f2b512a06550220f7a8cbedc9a6/BoneReconstructionPlanner/BRPLib/DentalSegmentatorHelper.py#L116): The extension imports torch at runtime but its build_dependencies and EXTENSION_DEPENDS (CMakeLists.txt:13) do not include PyTorchUtils. The policy expects PyTorch to come through the PyTorch extension. The installers it calls (nnUNet/MOOSE) may pull torch from PyPI into Slicer's shared Python environment.
   ```
               import torch
@@ -61,7 +61,7 @@ single; category environment; raised by haiku
   Suggestion: Add PyTorchUtils to build_dependencies and EXTENSION_DEPENDS, and route installation through the PyTorch extension's install logic; confirm the nnUNet/MOOSE installers do not install torch from PyPI.
 
 ### D4. matplotlib is pip-installed into Slicer's Python without asking the user
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BoneReconstructionPlanner/BRPLib/helperFunctions.py:1841`](https://github.com/SlicerIGT/SlicerBoneReconstructionPlanner/blob/0ddb42405c7d2f2b512a06550220f7a8cbedc9a6/BoneReconstructionPlanner/BRPLib/helperFunctions.py#L1841): The first time a user creates text labels on a surgical guide, the extension silently runs `pip install matplotlib` into Slicer's shared Python environment, with no confirmation dialog and no size warning. matplotlib is a large download and its dependency resolution can upgrade/downgrade numpy, which Slicer bundles; that change persists for every other module and extension in that Slicer installation, including for users who never asked for it. The policy requires user confirmation for such installs and forbids changing Slicer-bundled packages.
   ```
         logging.info("matplotlib is needed to create the text labels, installing it")
@@ -78,15 +78,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for user confirmation before pip_install, and pin or verify compatibility with Slicer-bundled packages.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

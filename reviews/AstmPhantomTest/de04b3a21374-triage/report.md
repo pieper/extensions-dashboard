@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Hidden developer unlock that bypasses calibration and injects simulated target hits
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`AstmPhantomTest/AstmPhantomTest.py:640`](https://github.com/Atracsys/SlicerAstmPhantomTest/blob/de04b3a2137407f38eff5f468a1331975a364b5e/AstmPhantomTest/AstmPhantomTest.py#L640): Typing the operator ID whose salted SHA-256 matches the hardcoded hash enables the 'dev shortcuts' panel, which includes hackCalib (injects calibration points from defaultCalibs.txt, AstmPhantomTest.py:823-842) and hackX/skipTest (AstmPhantomTest.py:1410-1412). The generated JSON/HTML report (EndSession, lines 1693-1946) records the operator as '******' but never records that shortcuts were used, so an accuracy report can be produced without real measurements and looks legitimate. This is not malicious, but it is concealed privileged behavior in a metrology tool whose output is used to qualify trackers.
   ```
         pw = '8ee930e3474f1b9a4a0d7524f3527b93f1ff2e4fa89a385f1ede01a15d7cc9e4'
@@ -46,7 +46,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Remove the dev shortcuts from production builds or gate them behind a developer-only build flag. If kept, record in the report JSON and HTML that shortcuts were used, and document the unlock in the README.
 
 ### D2. NameError in no-sample error path of point acquisition
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`AstmPhantomTest/AstmPhantomTestClasses/Pointer.py:280`](https://github.com/Atracsys/SlicerAstmPhantomTest/blob/de04b3a2137407f38eff5f468a1331975a364b5e/AstmPhantomTest/AstmPhantomTestClasses/Pointer.py#L280): When a 1-frame acquisition finishes with an empty accumulator, the intended warning dialog instead raises AttributeError inside the Qt timer slot, so the user is never told why the acquisition failed and the exception surfaces in the Slicer Python console.
   ```
             msgBox = qt.QMessageBox()
@@ -63,7 +63,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Replace `msgBoxsgBox` with `msgBox` on both lines, and add a test or manual check for the zero-sample case.
 
 ### D3. Scene and transform observers plus the OpenIGTLink connector are never released
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AstmPhantomTest/AstmPhantomTest.py:253`](https://github.com/Atracsys/SlicerAstmPhantomTest/blob/de04b3a2137407f38eff5f468a1331975a364b5e/AstmPhantomTest/AstmPhantomTest.py#L253): The scene observer is added with slicer.mrmlScene.AddObserver (not self.addObserver), and the transform-node observers are added directly on the nodes (lines 736-745: self.ptrRefNode.AddObserver(...)). cleanup() only calls self.removeObservers() (lines 796-800), so after the module widget is destroyed the scene still invokes onNodeAdded/onNodeChanged on a dead widget, which raises exceptions or can crash Slicer when nodes are added later. The connector created at lines 267-273 is also never Stop()ed or removed, so the OpenIGTLink connection stays alive after the module is closed.
   ```
       slicer.mrmlScene.AddObserver(slicer.vtkMRMLScene.NodeAddedEvent, self.onNodeAdded)
@@ -71,11 +71,11 @@ single; category soundness; raised by deepseek
   Suggestion: Register all observers through self.addObserver, remove the node observers in cleanup(), and call self.cnode.Stop()/RemoveNode in cleanup().
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

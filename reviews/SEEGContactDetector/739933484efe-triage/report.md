@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Default-on auto-save writes fixed filenames into the CT's folder, overwriting earlier results
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SEEGContactDetector/SEEGContactDetector.py:902`](https://github.com/EpiReC-ISARG/SlicerSEEGContactDetector/blob/739933484efeb08cf1b72d2507bf3b4795e3ac6b/SEEGContactDetector/SEEGContactDetector.py#L902): autoSave defaults to True (line 136) and the save path defaults to os.path.dirname of the CT file (lines 588-589, 666-667, 753-754). Every run silently writes CT_brain_mask_autosave.seg.nrrd, transform_T1_to_CT_autosave.h5, contacts_autosave.mrk.json and bolt_fiducials_autosave.mrk.json (also lines 867-870, 1098-1100) into the user's data folder. Processing a second patient whose CT sits in the same folder (common for a study/protocol directory) destroys the first patient's saved contact localizations without any prompt, and the names also collide with the sample-data files downloaded as SEEGContactDetector_*.
   ```
           # save updated fiducials
@@ -45,7 +45,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use timestamped or run-specific filenames, or confirm before overwriting. Do not write over the user's original fiducial file without asking.
 
 ### D2. Registered unittest runs the full HD-BET/pytorch pipeline although the comment says testing is disabled
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SEEGContactDetector/SEEGContactDetector.py:1499`](https://github.com/EpiReC-ISARG/SlicerSEEGContactDetector/blob/739933484efeb08cf1b72d2507bf3b4795e3ac6b/SEEGContactDetector/SEEGContactDetector.py#L1499): The module registers this test as a ctest (SEEGContactDetector/CMakeLists.txt:30). As written it downloads sample CT/T1/fcsv from GitHub and calls register_and_brain_mask, which invokes HDBrainExtraction and therefore downloads/installs PyTorch wheel plus model weights (line 860-861). On offline or resource-limited build machines this either fails or takes very long, so the extension's own test will be red or time out; the in-code comment contradicts the code.
   ```
           # Logic testing is disabled by default to not overload automatic build machines (pytorch is a huge package).
@@ -55,7 +55,7 @@ single; category packaging; raised by deepseek
   Suggestion: Set testLogic = False as the comment intends (or gate it behind an environment variable), and add a lightweight test that exercises only label parsing / load_electrodes / select_contact_points without network or pytorch.
 
 ### D3. pip installs of scipy / scikit-learn / scikit-image into Slicer's shared Python environment
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SEEGContactDetector/SEEGContactDetector.py:920`](https://github.com/EpiReC-ISARG/SlicerSEEGContactDetector/blob/739933484efeb08cf1b72d2507bf3b4795e3ac6b/SEEGContactDetector/SEEGContactDetector.py#L920): On first use the module installs scipy, scikit-learn and scikit-image with pip into Slicer's own site-packages (also lines 1112-1123, 1211-1216, 1266-1271). scikit-learn and scikit-image declare numpy/scipy dependencies, so pip can replace Slicer-bundled numpy/scipy with PyPI versions in the user's installation; that breakage is inherited by every other module and extension in that Slicer, including users who never open this module. The prompt only says a package is required, not that Slicer's environment is modified.
   ```
           try:
@@ -75,11 +75,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Install with constraints that keep the bundled numpy/scipy versions, or check the installed versions first and warn the user. Document the side effects of the install.
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

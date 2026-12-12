@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Default (local) mode writes the result in the cropped segmentation ROI, not in the fixed-image space
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentationAidedRegistration/SegmentationAidedRegistration.cxx:74`](https://github.com/gaoyi/SegmentationAidedRegistration/blob/21824aee103404753bcff3c3e2fcd1126401abca/SegmentationAidedRegistration/SegmentationAidedRegistration.cxx#L74): In the default branch (`deformableRegistrationLocally` defaults to true, XML line 51) the moving MRI is resampled onto `preEndo` - a region cropped to the nonzero segmentation plus 1/5 margin - and the final output is also warped onto `preEndo`. The node the user receives as 'Registered and warped Moving Grayscale-image' therefore has the geometry/size of a small cropped ROI, with fillInValue 0 outside it, instead of the fixed image's geometry. A user comparing it to the fixed image, or reusing it downstream, gets an apparently valid but truncated volume with no warning.
   ```
       ImageType::Pointer postToPreMRIAffine = gth818n::transformImage<ImageType, ImageType>(trans, postMRIFull, preEndo, fillInValue);
@@ -36,7 +36,7 @@ single; category soundness; raised by deepseek
   Suggestion: Warp into the fixed-image reference (`preMRIFull`) using the composed affine+demons field restricted to the ROI, or clearly label/document the output as ROI-cropped (e.g. write both a full-volume and an ROI result).
 
 ### D2. Geometry mismatches between the paired grayscale/segmentation inputs only print to stderr and processing continues
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentationAidedRegistration/SegmentationAidedRegistration.cxx:33`](https://github.com/gaoyi/SegmentationAidedRegistration/blob/21824aee103404753bcff3c3e2fcd1126401abca/SegmentationAidedRegistration/SegmentationAidedRegistration.cxx#L33): Only the largest possible region is compared (origin, spacing and direction are not), and even on mismatch no exit status is set and no error is returned - the program keeps registering and writes an output volume. A user who loads the wrong segmentation or an image with a different orientation silently receives a meaningless 'registered' volume presented as a valid result, which is exactly the kind of silent wrong output that matters for registration used in analysis.
   ```
     if (preMRIFull->GetLargestPossibleRegion() != preEndoFull->GetLargestPossibleRegion() )
@@ -54,7 +54,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Return a non-zero exit code after reporting the error.
 
 ### D3. No license text in the repository; only a `<license>Slicer</license>` placeholder
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentationAidedRegistration/SegmentationAidedRegistration.xml:8`](https://github.com/gaoyi/SegmentationAidedRegistration/blob/21824aee103404753bcff3c3e2fcd1126401abca/SegmentationAidedRegistration/SegmentationAidedRegistration.xml#L8): The repository (as listed in this submission) contains no LICENSE/COPYING file and no copyright headers in the C++ sources; the single word 'Slicer' in the CLI description is the only license statement. Distribution permission for the extension is therefore not evidenced in the source repository itself, and users/packagers cannot tell which terms apply. No bundled third-party binaries, weights or datasets were found (test data are only ExternalData .md5 references), so nothing else needs clearing.
   ```
       <license>Slicer</license>
@@ -67,7 +67,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file to the source repository with explicit terms and reference it from the XML and the .s4ext.
 
 ### D4. Registered test does not match the CLI interface
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`SegmentationAidedRegistration/Testing/Cxx/CMakeLists.txt:16`](https://github.com/gaoyi/SegmentationAidedRegistration/blob/21824aee103404753bcff3c3e2fcd1126401abca/SegmentationAidedRegistration/Testing/Cxx/CMakeLists.txt#L16): The module's parameter list (SegmentationAidedRegistration.xml lines 11-64) has no `sigma` parameter, so the generated CLI parser rejects `--sigma 2.5`; the test also passes only two positional arguments, mapping a scalar CT head volume to the `preEndoFileName` label input and supplying no moving image or output at all. The test therefore appears copy-pasted from another module and provides no actual regression coverage of this extension. Non-blocking per index policy, but it means CI green/red on this extension is uninformative.
   ```
   ExternalData_add_test(${CLP}Data NAME ${testname} COMMAND ${SEM_LAUNCH_COMMAND} $<TARGET_FILE:${CLP}Test>
@@ -84,7 +84,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Rewrite the test to pass the four inputs and the output parameter, and remove the unknown --sigma flag. Also make SegmentationAidedRegistrationTest.cxx implement the test function, since the shown file only fills the function map.
 
 ### D5. cmake_minimum_required(VERSION 2.8.9) breaks configuration with modern CMake
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CMakeLists.txt:1`](https://github.com/gaoyi/SegmentationAidedRegistration/blob/21824aee103404753bcff3c3e2fcd1126401abca/CMakeLists.txt#L1): CMake 4.x removes compatibility with versions < 3.5 and fails with 'Compatibility with CMake < 3.5 has been removed' unless CMAKE_POLICY_VERSION_MINIMUM is set. Since the extension is built from this top-level CMakeLists.txt by the extension build system, the entry risks not configuring at all on current toolchains. I could not build here, so this is a reasoned risk rather than an observed failure.
   ```
   cmake_minimum_required(VERSION 2.8.9)
@@ -92,19 +92,19 @@ single; category packaging; raised by deepseek
   Suggestion: Raise the minimum to a supported version (e.g. `cmake_minimum_required(VERSION 3.16...3.31)`).
 
 ### D6. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

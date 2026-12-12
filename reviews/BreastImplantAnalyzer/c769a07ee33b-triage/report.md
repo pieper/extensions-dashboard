@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Advanced "Seed Locality" slider is reset to 0 and never saved (parameter name mismatch)
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BreastImplantAnalyzer/BreastImplantAnalyzer.py:245`](https://github.com/lassoan/SlicerBreastImplantAnalyzer/blob/c769a07ee33b00cbbbed657cd28bb641accf1c82/BreastImplantAnalyzer/BreastImplantAnalyzer.py#L245): The GUI writes the slider value into a parameter named "Threshold", but updateGUIFromParameterNode reads "SeedLocality" (lines 217-220) and setDefaultParameters always sets "SeedLocality" to "0.0" (lines 416-417). Writing "Threshold" modifies the parameter node, which fires ModifiedEvent and calls updateGUIFromParameterNode, which sets the slider back to the stored "SeedLocality" value (0.0). The user therefore cannot change Seed Locality at all, even though the module help text (line 29) and the UI tooltip tell users to increase it when the segmentation leaks. The setting is also never persisted in the scene.
   ```
       self._parameterNode.SetNodeReferenceID("InputVolume", self.ui.inputSelector.currentNodeID)
@@ -42,7 +42,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use SetParameter("SeedLocality", ...) so that the value written matches the one read at line 217.
 
 ### D2. No license file for the extension; README only references the Slicer license
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`README.md:63`](https://github.com/lassoan/SlicerBreastImplantAnalyzer/blob/c769a07ee33b00cbbbed657cd28bb641accf1c82/README.md#L63): The extension distributes a patient breast MRI as sample data, but neither the README nor the module states where it came from, that it is de-identified, or under which terms it may be redistributed. Users and the index cannot verify that distribution of this image is permitted.
   ```
   ## Sample Data
@@ -57,11 +57,11 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file to the source repository with explicit terms (for example the Slicer/BSD-style text), and state the license of the bundled sample MRI data.
 
 ### D3. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

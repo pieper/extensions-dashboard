@@ -6,6 +6,7 @@
 - Context: pull request 2469 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-11T04:48:33Z; cost $0.58
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -58,14 +59,14 @@ single; category safety; raised by gpt; outcome after cross-examination: **real,
 - gemini on re-check: **real: yes, minor**: In `RedBrick/RedBrickLib/scene.py:59-64` and `109-117`, `self.recovery_path` is `self.path.parent / ".slicer-recovery" / (sha256(checkoutId) + ".npz")`, and `backup()`, `restore_recovery()`, and `clear_recovery()` do not check whether `.slicer-recovery` (or the `.npz` file) is a symlink, unlike `local_path` and `discover_checkouts` which explicitly resolve paths and reject symlinks (`RedBrick/RedBrickLib/annotations.py:17,23,62-65`). If a task folder contains a `.slicer-recovery` symlink pointing elsewhere and shares a `checkoutId`, `backup()` or `clear_recovery()` will write or unlink the `.npz` file in the target directory. Because this requires a pre-planted symlink inside the local workspace and only affects `<sha256>.npz` files, it is a minor path-validation inconsistency rather than a blocking issue.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, minor**: I read scene.py and annotations.py. I found no network use, no pip installs at import, no eval or pickle (np.load uses allow_pickle=False), and path handling is hardened (local_path, the symlink check in discover_checkouts). The only issues are the small hardening gaps in D1 and D2, so I rate safety ok to minor, not blocking.
 - gpt on re-check: **rating blocking**: Inspected module entry points and checkout reading, recovery and export in RedBrick.py, RedBrickLib/scene.py and annotations.py. The concrete data-loss paths in D1 and D2 support blocking: scene.py:509-512 says `shutil.copyfile(state["output"], backup)`, `backups.append((state["output"], backup if exists else None))`, `os.replace(path, state["output"])`, then `except Exception:`; scene.py:109-117 follows the recovery-directory symlink for snapshot replacement. This is a static review; Slicer execution, external dependencies, and exact revision resolution were not available.
 - gemini on re-check: **rating ok**: Checked `RedBrick/RedBrick.py`, `RedBrick/RedBrickLib/scene.py`, and `RedBrick/RedBrickLib/annotations.py`. The extension operates purely on local files in a user-selected workspace folder, makes no network calls, uses `np.load(..., allow_pickle=False)` (`RedBrick/RedBrickLib/scene.py:126`), validates relative paths against traversal (`RedBrick/RedBrickLib/annotations.py:55-66`), and has no unsafe deserialization, command execution, or malicious behavior. The two findings D1 and D2 are minor edge cases.
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (concern, ok)**
+rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: claude unknown, gemini ok, gpt concern
 - claude on re-check: **real: yes, minor**: The structure is reasonable: a backup timer, atomic temp-file replacement, digest checks and rollback. The remaining weaknesses are the non-atomic multi-file export (scene.py:503-518) and the unchecked recovery directory (scene.py:109-111). The export also does not follow the 'long work off the GUI thread' convention, but I rate that minor.
 - gpt on re-check: **rating concern**: Inspected RedBrick.py task lifecycle, RedBrickLib/scene.py loading, recovery and export, and RedBrickLib/annotations.py validation. scene.py:503-512 replaces originals sequentially and handles only caught exceptions: `os.replace(path, state["output"])` followed by `except Exception:`. After an interrupted export, annotations.py:196-203 may reject the mismatched mask, while scene.py:126-132 rejects a recovery snapshot if file digests have changed. This undermines the advertised crash-recovery workflow, despite the validation and rollback for ordinary caught failures. No runtime tests were possible.

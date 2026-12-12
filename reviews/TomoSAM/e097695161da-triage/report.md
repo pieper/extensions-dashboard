@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Embeddings .pkl is unpickled and auto-loaded from the image's folder without confirmation
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`TomoSAM/tomosamLib/tomosamLogic.py:140`](https://github.com/fsemerar/SlicerTomoSAM/blob/e097695161da163f06d529192179bf6b63262c1e/TomoSAM/tomosamLib/tomosamLogic.py#L140): pickle.load executes arbitrary code from the file. The path is not only chosen manually: tomosam.py:562-568 (importPKL) builds `<image basename>.pkl` next to any newly added volume and, if it exists, calls setCurrentPath on the path widget, whose currentPathChanged signal is wired to pathEmbeddings -> read_img_embeddings (tomosam.py:101, 469-480). A user who drags in a shared dataset (e.g. the sample data linked in README.md:16-17) that ships a companion .pkl therefore runs attacker-controlled code inside Slicer with no prompt. The pickle format is inherent to storing torch tensors, but the silent auto-load is not.
   ```
           with open(embeddings_filepath, 'rb') as f:
@@ -43,7 +43,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Replace pickle with a safe format (e.g. numpy .npz with allow_pickle=False, or safetensors), or at minimum warn the user before loading a .pkl and document the trust requirement. Do not auto-select a .pkl on volume load without confirmation.
 
 ### D2. Opening the module pip-installs segment-anything into Slicer's shared Python environment without asking
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified, other lines) [`TomoSAM/tomosamLib/tomosamLogic.py:38`](https://github.com/fsemerar/SlicerTomoSAM/blob/e097695161da163f06d529192179bf6b63262c1e/TomoSAM/tomosamLib/tomosamLogic.py#L38): setupPythonRequirements() is reached from create_sam(), which tomosam.py:152-153 calls from initializeParameterNode() on every module enter, so merely opening TomoSAM installs a package into the Slicer environment with no confirmation dialog. segment-anything's declared install requirements (torch, torchvision, opencv-python, pycocotools, numpy) mean pip may pull opencv-python, which bundles its own Qt and is known to break Slicer, and may upgrade/downgrade the numpy Slicer bundles. I could not inspect the pinned commit's setup.py in this environment, so the exact dependency set is unverified.
   ```
           try:
@@ -59,15 +59,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask the user for confirmation before installing, or declare the package in the extension's install flow with explicit consent. Confirm that the package's install_requires does not pull packages Slicer bundles (not verified here).
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

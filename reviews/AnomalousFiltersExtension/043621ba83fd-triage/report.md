@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. AAD module exposes a 'Homogeneity Level' parameter that is never applied
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AADImageFilter/AADImageFilter.xml:131`](https://github.com/CSIM-Toolkits/AnomalousFiltersExtension/blob/043621ba83fde1f88b53fc11e5149f23f8752866/AADImageFilter/AADImageFilter.xml#L131): AADImageFilter.cxx (read in full, 194 lines) never references `homoLevel` and never calls `filter->SetH(...)`, so the value stays at the class default m_H = 0.98 (itkAnisotropicAnomalousDiffusionImageFilter.hxx line 28). A user who moves the slider for the Logistic edge function sees no change in the result, which is misleading for a parameter documented as controlling smoothing of homogeneous regions.
   ```
         <name>homoLevel</name>
@@ -38,7 +38,7 @@ single; category soundness; raised by deepseek
   Suggestion: Add `filter->SetH(homoLevel);` in AADImageFilter.cxx, or remove the parameter from the XML.
 
 ### D2. AADEPIData is hard-wired to 4D input but its test feeds a 3D volume
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AADEPIData/AADEPIData.cxx:34`](https://github.com/CSIM-Toolkits/AnomalousFiltersExtension/blob/043621ba83fde1f88b53fc11e5149f23f8752866/AADEPIData/AADEPIData.cxx#L34): The reader is `itk::ImageFileReader<itk::Image<float,4>>` and `numberOfImages = size[3]`, so a 3D input either throws in the reader or yields an undefined volume count. The test (AADEPIData/Testing/Cxx/CMakeLists.txt line 20) passes `CTHeadAxial.nhdr`, a 3D scalar volume, so this test cannot succeed. The XML also never tells the user that a 4D (multi-volume) input is required, so a user selecting a normal T1 volume gets an opaque ITK exception.
   ```
       const unsigned int Dimension = 4;
@@ -46,7 +46,7 @@ single; category soundness; raised by deepseek
   Suggestion: Ship a 4D EPI test volume for this module, and state the 4D input requirement in AADEPIData.xml (or handle 3D input gracefully).
 
 ### D3. All four bundled tests pass a --sigma argument that no module XML declares
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AADImageFilter/Testing/Cxx/CMakeLists.txt:20`](https://github.com/CSIM-Toolkits/AnomalousFiltersExtension/blob/043621ba83fde1f88b53fc11e5149f23f8752866/AADImageFilter/Testing/Cxx/CMakeLists.txt#L20): The identical line appears in AADImageFilter, IADImageFilter, AADDiffusionWeightedData and AADEPIData Testing/Cxx/CMakeLists.txt. None of the four .xml files defines a `sigma` parameter (AADImageFilter.xml has iterations/q/timeStep/conductance/optFunction/edgeFunction/homoLevel; IADImageFilter.xml has D/iterations/timeStep/q). SlicerExecutionModel's generated PARSE_ARGS rejects unknown long flags, so every test exits with a parse error and the extension's test suite fails on every platform, giving no regression protection at all.
   ```
     --sigma 2.5 DATA{${INPUT}/CTHeadAxial.nhdr,CTHeadAxial.raw.gz} ${TEMP}/${CLP}Test.nhdr
@@ -62,7 +62,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Verify the test runs under ctest; if it fails, replace '--sigma 2.5' with a parameter that exists (e.g. '--iterations' / '--conductance') and regenerate the baseline, or drop the stale test. Apply the same fix to the IAD, AADEPIData, and AADDiffusionWeightedData test CMake files.
 
 ### D4. DWI module reuses one rescaler for all volumes, so every output volume is the last filtered volume
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AADDiffusionWeightedData/AADDiffusionWeightedData.cxx:214`](https://github.com/CSIM-Toolkits/AnomalousFiltersExtension/blob/043621ba83fde1f88b53fc11e5149f23f8752866/AADDiffusionWeightedData/AADDiffusionWeightedData.cxx#L214): The same `rescaler` object is created once per loop iteration but `scalar2vector->SetInput(vol, rescaler->GetOutput())` stores a pointer to that one filter's output image for every `vol`. When `scalar2vector->Update()` runs after the loop, all N inputs resolve to the rescaler's current output, i.e. the last filtered volume. A user filtering a DWI dataset silently gets an output where every gradient volume is a copy of the last one, which destroys the diffusion information while reporting success. The sibling module AADEPIData.cxx handles exactly this case correctly with `aux->DisconnectPipeline();` (lines 147-149), which shows the intended pattern.
   ```
           rescaler->SetInput(filter->GetOutput());
@@ -75,7 +75,7 @@ single; category soundness; raised by deepseek
   Suggestion: Call `rescaler->GetOutput()->DisconnectPipeline()` (or allocate a fresh rescaler per volume) before passing the image to `scalar2vector->SetInput(vol, ...)`, as AADEPIData.cxx does.
 
 ### D5. DWI module test uses a non-diffusion input and always returns failure
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AADDiffusionWeightedData/AADDiffusionWeightedData.cxx:131`](https://github.com/CSIM-Toolkits/AnomalousFiltersExtension/blob/043621ba83fde1f88b53fc11e5149f23f8752866/AADDiffusionWeightedData/AADDiffusionWeightedData.cxx#L131): The test for this module also uses `CTHeadAxial.nhdr`, which has no `DWMRI_b-value`/`DWMRI_gradient` metadata, so the module exits with EXIT_FAILURE before doing any work. The test therefore fails by construction and never exercises the filter.
   ```
       if(!readb0)
@@ -87,7 +87,7 @@ single; category soundness; raised by deepseek
   Suggestion: Provide a small DWI NRRD with DWMRI_b-value and DWMRI_gradient headers as test input and a matching baseline.
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

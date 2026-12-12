@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Batch (serializer) mode computes BM features with the GLRLM CLI
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`BoneTexture/BoneTexture.py:701`](https://github.com/Kitware/BoneTextureExtension/blob/3410506efaa404131f7b02aa70769f537b1f2b3d/BoneTexture/BoneTexture.py#L701): When BM features are requested in serializer mode, computeSingleFeature is called with FeatureType.GLRLM instead of FeatureType.BM, so the ComputeGLRLMFeatures CLI runs. Its outputVector (10 values) is then written under the 5 BM header columns of the output CSV, so batch users silently get wrong feature values and a column/header mismatch in results used for downstream quantitative analysis, with no error shown.
   ```
                           FeatureType.GLRLM,
@@ -46,7 +46,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Change FeatureType.GLRLM to FeatureType.BM in the serializer BM branch and verify the CSV column count against the header.
 
 ### D2. Observer cleanup is shadowed by a second empty cleanup()
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BoneTexture/BoneTexture.py:1109`](https://github.com/Kitware/BoneTextureExtension/blob/3410506efaa404131f7b02aa70769f537b1f2b3d/BoneTexture/BoneTexture.py#L1109): The widget defines cleanup() twice; the first (line 236-238) calls self.removeObservers(), the second (line 1109-1110) just passes and overrides it. The MRML-scene observers added in setup (StartCloseEvent, EndCloseEvent, NodeRemovedEvent) and on the parameter node are therefore never removed when the widget is destroyed (module reload, application close), leaving callbacks into a dead widget object that touches self._parameterNode.
   ```
       def cleanup(self):
@@ -62,11 +62,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use self.ui.featureSetComboBox instead of slicer.modules.BoneTextureWidget.ui, and add a test that exercises the export path.
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

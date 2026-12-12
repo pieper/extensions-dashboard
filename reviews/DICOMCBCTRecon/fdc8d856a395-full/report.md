@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-17T03:23:56Z; cost $0.85
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -28,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. Rating of soundness
-rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (minor, concern, ok)**
+rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: ok (minor, concern, ok)**
 Ratings: claude unknown, gemini ok, gpt concern
 - claude on re-check: **rating minor**: I read DICOMCBCTRecon.py (all) and dialog.py lines 520-870. The structure is sound. It is a DICOMPlugin with a hidden ScriptedLoadableModule. Heavy imports (torch, SimpleITK, the Lib package) happen inside functions. Torch is only installed through PyTorchUtils, after the user confirms. Reconstruction shows a progress bar and a Stop button (dialog.py 546-575) and reports errors in the log (734-739). Temp files in the self-test use TemporaryDirectory. Three weaknesses keep it from being fully ok. (1) Reconstruction runs on the GUI thread and relies on slicer.app.processEvents() (dialog.py 544, 550), so the UI can stay partly unresponsive during long CPU runs. (2) Several broad `except Exception: pass` blocks hide errors, for example dialog.py 648-649 and the debug-only logging in _runSummary. (3) It inserts the module directory into sys.path (DICOMCBCTRecon.py 43-44), but the directory is specific to this module and the package name is specific. I found no blocking bug. Testing is limited to one synthetic self-test. I only skimmed the numerical code in reconstruction.py, geometry.py and xadata.py, so I could not verify its correctness. Claude's 'unknown' is too pessimistic, because 
 - gpt on re-check: **rating concern**: The subtraction workflow can offer geometrically mismatched runs as having the same trajectory: DICOMCBCTRecon/DICOMCBCTRecon.py:196-203 checks frame dimensions and primary angles but not secondary angles, source distances or detector spacing; in particular, it rejects only when `if np.abs(candidate["primaryDeg"] - target["primaryDeg"]).max() > 2.0:`. DICOMCBCTRecon/DICOMCBCTReconLib/dialog.py:694-702 repeats only the shape/primary-angle checks before `integrals = integrals - convert(other)`. Runs with matching primary angles but different other geometry can consequently produce misleading subtraction artifacts. The criterion is not unknown or wholly unsound: dialog.py:546-550 provides progress and processes events, and test_cbct_reconstruction.py:160-164 contains synthetic reconstruction assertions. I inspected these paths and the geometry and reconstruction code; I did not run Slicer or the tests or verify results on real acquisitions.

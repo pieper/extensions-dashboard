@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-04T19:57:03Z; cost $1.24
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -75,7 +76,7 @@ single; category soundness; raised by gpt; outcome after cross-examination: **re
 - gemini on re-check: **real: yes, minor**: In DICOMSpectRecon/SPECTCalibration.py:286-289, only activitySpin, residualSpin, durationSpin, halfLifeSpin, and the VOI radio buttons are connected to self._invalidate. The widgets measuredTimeEdit, residualTimeEdit, midTimeEdit, activityUnitCombo, ctSelector, thresholdSpin, marginSpin, and segmentSelector are read in onCompute (lines 420-459), but changing them after computing a calibration does not call _invalidate() (lines 414-416), leaving self.saveButton enabled with the previously computed self.record.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, minor**: I inspected the library code and the calibration UI, not the whole repository. The only safety-relevant behaviors found were the unconfirmed overwrite of a chosen JSON file (D1) and the lost-update race (D2). Neither is a concrete path to serious harm. I saw no network access, code download or eval in the parts I read. I rate safety minor, not blocking.
 - gpt on re-check: **rating blocking**: The inspected file-selection and library read/write paths in DICOMSpectRecon/DICOMSpectReconLib/quantification.py:191-230 and 342-357 establish concrete unintended data loss: `dialog.setOption(qt.QFileDialog.DontConfirmOverwrite, True)` and `os.replace(tempPath, path)` allow an unrelated valid JSON file to be replaced on save; concurrent shared-library edits can also lose records. I also searched extension code for network, process execution, deserialization and deletion APIs and examined the dependency installer in DICOMSpectRecon/DICOMSpectRecon.py:580-670; external dependency payloads and the exact checkout revision were not independently verified.

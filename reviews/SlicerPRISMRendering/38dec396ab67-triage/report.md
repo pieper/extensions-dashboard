@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Deprecated/removed Python modules `imp` and `distutils` break on newer Python
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`PRISMRendering/PRISMRendering.py:9`](https://github.com/ETS-vis-interactive/SlicerPRISMRendering/blob/38dec396ab67a673ffffef9b12a0553352cbbc75/PRISMRendering/PRISMRendering.py#L9): `imp` was removed in Python 3.12 and `distutils` is no longer bundled from 3.12 on; the same imports appear in PRISMRenderingLogic.py:6 and :12. On a Slicer build using Python 3.12+ the module fails at import time, so the extension does not load at all. Neither symbol appears to be used in the code.
   ```
   import imp
@@ -51,7 +51,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Remove the unused `imp` and `distutils` imports. Also check PRISMRenderingLogic.py lines 6 and 12, which have the same imports.
 
 ### D2. EchoVolumeShader.py is not installed by CMake, so the Echo Volume shader is missing from the packaged extension
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PRISMRendering/CMakeLists.txt:5`](https://github.com/ETS-vis-interactive/SlicerPRISMRendering/blob/38dec396ab67a673ffffef9b12a0553352cbbc75/PRISMRendering/CMakeLists.txt#L5): The list installs ChromaDepthShader, CustomShader, OpacityPeelingShader, OutlineShader, PlaneIntersectingShader and SphereCarvingShader but not PRISMRenderingShaders/EchoVolumeShader.py. CustomShader.GetAllShaderClassNames() discovers shaders by walking the installed PRISMRenderingShaders directory (CustomShader.py:90-100), so in an installed extension the 'Echo Volume' entry silently disappears from the shader combobox even though it is documented (docs/source/images/tutorials/allShaders/EchoVolume/). Resources/shaderTags.json is likewise not listed in MODULE_PYTHON_RESOURCES.
   ```
   set(MODULE_PYTHON_SCRIPTS
@@ -64,7 +64,7 @@ single; category packaging; raised by deepseek
   Suggestion: Add PRISMRenderingShaders/EchoVolumeShader.py (and Resources/shaderTags.json if it is meant to ship) to the CMake lists, and prefer an explicit shader registry over directory walking so omissions fail loudly.
 
 ### D3. Module deletes any scene node named 'Volume', including the user's own volume
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PRISMRendering/PRISMRendering.py:466`](https://github.com/ETS-vis-interactive/SlicerPRISMRendering/blob/38dec396ab67a673ffffef9b12a0553352cbbc75/PRISMRendering/PRISMRendering.py#L466): The same name-based removal is repeated at lines 478 and 609-610 (onSampleDataButtonClicked and onVolumeRenderingCheckBoxToggled). 'Volume' is a very common default node name in Slicer (e.g. a file loaded as Volume.nrrd, or a node created by another module). Toggling the volume-rendering checkbox or pressing the sample-data button therefore removes the first node with that name from the scene without confirmation, discarding any unsaved in-scene work that referenced it. The intent is only to remove the module's own test volume created in createTestVolume (line 442, nodeName = "Volume").
   ```
           if slicer.mrmlScene.GetFirstNodeByName('Volume'):
@@ -73,15 +73,15 @@ single; category safety; raised by deepseek
   Suggestion: Keep a reference/ID to the test volume node the module creates and remove exactly that node (or give it a unique name such as 'PRISMTestVolume'), never a node looked up by a generic name.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

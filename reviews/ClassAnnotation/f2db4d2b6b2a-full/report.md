@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-16T10:13:31Z; cost $0.81
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -89,7 +90,7 @@ single; category soundness; raised by gpt; outcome after cross-examination: **re
 - gemini on re-check: **real: yes, major**: In ClassAnnotation/ClassAnnotationLib/ClassAnnotationUtils.py:42-44 (`findOriginalFile`), flat dataset matching uses `if baseName.startswith(patientID):`, whereas `extract_patient_id_from_name` (lines 110-126, used by `getAllPatientIDs` at ClassAnnotation.py:3530) splits on `[-_]`. Consequently, in a flat dataset with `patient1_CT.nrrd` (`patientID="patient1"`) and `patient10_CT.nrrd` (`patientID="patient10"`), `findOriginalFile(datasetPath, "patient1", False)` matches both files because `"patient10_CT".startswith("patient1")` is True. This causes `saveSingleCSV` (line 2987) and `rebuildMultiFeatureFolders` (line 3653) to hash and copy `patient10`'s files into `patient1`'s folder. This is a major soundness bug for flat datasets.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, minor)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, minor)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, minor**: A grep over ClassAnnotation found no network, subprocess, pip install, eval/exec, or pickle use. The only exec hits are Qt dialog.exec() calls at 669 and 1261. The code has no telemetry, downloads or concealed behavior. The only safety-adjacent issues are unsanitized rmtree paths limited to the module's output folder (D1, D3). These are ordinary bugs without a concrete path to harm. My rating is minor, not blocking. I did not read every line of the 3850-line file.
 - gpt on re-check: **rating blocking**: The inspected source has concrete data-loss paths: ClassAnnotation/ClassAnnotation.py:3620-3623 includes `shutil.rmtree(featureDir, ignore_errors=True)` on the feature-name-derived path; lines 3718-3723 remove unrelated class-like folders; and line 2394 calls `slicer.mrmlScene.Clear(0)` during classification. These warrant a blocking safety rating. I inspected the relevant module, utilities, build files and repository-wide security-pattern search; I could not run Slicer, resolve the exact commit independently, or inspect external dependencies.

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. JumpToPoint observer on the display node is never removed, leaving a dangling clientData pointer
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`Shape/MRML/vtkMRMLMarkupsShapeNode.cxx:95`](https://github.com/chir-set/SlicerExtraMarkups/blob/f5c833befbd67d8e58f0103c1efffa594c66dc93/Shape/MRML/vtkMRMLMarkupsShapeNode.cxx#L95): The callback command stores the markups node as clientData and is registered on the display node. The destructor (lines 59-63) removes only OnPointPositionUndefinedCallback from the node itself: `this->RemoveObserver(this->OnPointPositionUndefinedCallback);`. The display node keeps its own reference to the command, so if the display node outlives the markups node (shared/retained display node, scene-close ordering, node replaced while the display node stays in the scene), a later JumpToPointEvent invokes OnJumpToPoint with a freed node pointer, i.e. a use-after-free crash in Slicer. The same asymmetry exists when the display node is swapped: the guard `!OnPointPositionUndefinedCallback && !OnJumpToPointCallback` prevents re-attaching the observer to the new display node.
   ```
         this->OnJumpToPointCallback = vtkSmartPointer<vtkCallbackCommand>::New();
@@ -40,7 +40,7 @@ single; category soundness; raised by deepseek
   Suggestion: Store the observed display node and remove the JumpToPoint observer in the destructor and whenever the display node changes (e.g. in a SetAndObserveDisplayNode override), mirroring the existing RemoveObserver call for OnPointPositionUndefinedCallback.
 
 ### D2. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -1,4 +1,4 @@
-> *This review was done by AI models (Claude Sonnet 5.5, GPT-6.1 Terra, Gemini 4 Argon) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=Pictologics&dir=2d217f88e4fb-full*
+> *This review was done by AI models (GPT-6.1 Terra, Gemini 4 Argon) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=Pictologics&dir=2d217f88e4fb-full*
 
 Thanks for Pictologics!
 

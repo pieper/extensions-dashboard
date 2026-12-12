@@ -2,9 +2,12 @@
 
 Thanks for DTI-ALPS!
 
-Suggestions for a later update:
+Please fix these, or tell us why they are fine, before we merge:
 
 - [`DTI_ALPS/DTI_ALPS.py:484-487`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/DTI_ALPS.py#L484-L487): process() expects (DTI tensor volume, projection label, association label, bool), but the test passes a scalar volume, a scalar volume and an int threshold, and asserts a scalar range of 695 (line 474) on downloaded sample data. DTI_ALPS/CMakeLists.txt:30 registers this test with slicer_add_python_unittest, so the extension's own ctest fails and gives no regression coverage for the actual index computation. Replace the test with a real DTI tensor input plus two small label maps and assert the computed index against a hand-computed value.
+
+Smaller suggestions (fine to do later):
+
 - [`DTI_ALPS/CMakeLists.txt:9`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/CMakeLists.txt#L9): Projection-label-2mm-MNI.nii.gz and Association-label-2mm-MNI.nii.gz are committed binary label maps derived from some MNI 2 mm template, but neither the repository nor docs/index.md states which template/atlas they come from or under what terms they may be redistributed. The MIT LICENSE covers the code only, so the distribution permission for these bundled files cannot be verified from the repository. Document the template/atlas of origin, the derivation method and the applicable license/attribution for the two label files (and add a NOTICE if required).
 - [`DTI_ALPS/DTI_ALPS.py:255-257`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/DTI_ALPS.py#L255-L257): The button is enabled even with no inputs selected, so users hit an error dialog instead of a disabled button; the computed index lives in a class attribute (line 283, dti_alps = 0.0) and is not written to the parameter node or scene, so it is lost when the scene is saved/reloaded. The MNI checkbox tooltip (DTI_ALPS.ui:137) is also leftover threshold text that misdescribes the option. Enable Apply only when required inputs are set, store the result in the parameter node, and fix the tooltip.
 - [`DTI_ALPS/DTI_ALPS.py:61`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/DTI_ALPS.py#L61): The href attribute opens without a quote, so the documentation link in the module help may not render as a clickable link in Slicer's help panel. Use <a href="https://slicer-dti-alps.readthedocs.io/en/latest/">documentation page</a>.

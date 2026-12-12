@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Remote site profiles are written into the extension installation directory
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`ModalityConverter/ModalityConverter.py:530`](https://github.com/ciroraggio/SlicerModalityConverter/blob/7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826/ModalityConverter/ModalityConverter.py#L530): Installed extensions live in read-only locations (Program Files on Windows, the macOS application bundle, system-wide installs on Linux). Saving a site then raises PermissionError inside `onManageRemoteSites`, which has no try/except, so the user gets a traceback and loses the configuration; it also overwrites a file shipped by the extension, which is reverted on the next extension update.
   ```
           profilesPath = os.path.join(os.path.dirname(__file__), "Resources", "RemoteSites", "sites.json")
@@ -45,7 +45,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Store profiles in Slicer application settings or in a per-user config directory. Wrap the write and show an error via slicer.util.errorDisplay on failure.
 
 ### D2. Sibling module installs onnxruntime-gpu at runtime and restarts Slicer
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SyntheticImageQualityAssurance/SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py:30`](https://github.com/ciroraggio/SlicerModalityConverter/blob/7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826/SyntheticImageQualityAssurance/SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py#L30): SyntheticImageQualityAssurance installs onnxruntime-gpu on non-macOS platforms, and its modelLoadUtils installs onnxruntime-gpu and restarts Slicer when a GPU device is selected but not available. onnxruntime and onnxruntime-gpu provide the same module namespace, so installing one over the other can break the other module. This happens without the install being part of an explicit, scoped user action in that path.
   ```
   slicer.util.pip_install("onnxruntime-gpu")
@@ -54,7 +54,7 @@ single; category environment; raised by haiku
   Suggestion: Do not install packages or restart Slicer from inference code. Report the missing GPU runtime and provide an explicit, confirmed install action that uses the same onnxruntime variant as ModalityConverter.
 
 ### D3. Sibling module installs onnxruntime-gpu, conflicting with the CPU onnxruntime package
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`SyntheticImageQualityAssurance/SyntheticImageQualityAssurance.py:149`](https://github.com/ciroraggio/SlicerModalityConverter/blob/7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826/SyntheticImageQualityAssurance/SyntheticImageQualityAssurance.py#L149): onnxruntime-gpu and onnxruntime both provide the `onnxruntime` module namespace; installing the GPU wheel on top of the CPU wheel (installed by the ModalityConverter module) overwrites files and can leave an inconsistent install. On machines without a matching CUDA runtime the import fails, so `checkDependencies` in both modules reports missing dependencies and the modules become unusable until the user repairs the environment by hand.
   ```
               if not sys.platform.startswith('darwin'):
@@ -64,7 +64,7 @@ single; category environment; raised by deepseek
   Suggestion: Do not install onnxruntime-gpu from inside Slicer; document the GPU runtime as an optional, separately provisioned environment (as install_remote_server.sh already does for the server) or use the CPU provider only.
 
 ### D4. `--force-reinstall onnxruntime` can replace Slicer-bundled packages
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ModalityConverter/ModalityConverter.py:245`](https://github.com/ciroraggio/SlicerModalityConverter/blob/7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826/ModalityConverter/ModalityConverter.py#L245): `--force-reinstall` reinstalls the package *and its dependencies*, so pip may upgrade or downgrade numpy (and other shared packages) inside Slicer's environment. That silently changes the runtime for Slicer core and other extensions, which the policy lists as a blocking-class environment change.
   ```
                   elif dep == "onnxruntime":
@@ -75,7 +75,7 @@ single; category environment; raised by deepseek
   Suggestion: Install onnxruntime without --force-reinstall (or into an isolated environment used by the worker process), and never let pip touch Slicer-bundled numpy/scipy/SimpleITK.
 
 ### D5. pip install of SimpleITK/monai can downgrade packages Slicer bundles
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ModalityConverter/ModalityConverter.py:79`](https://github.com/ciroraggio/SlicerModalityConverter/blob/7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826/ModalityConverter/ModalityConverter.py#L79): SimpleITK is bundled with Slicer; installing it (and monai[itk], which depends on itk/SimpleITK and numpy) with pip can replace the bundled build with a different version, breaking Slicer core modules and other extensions. The policy explicitly lists exact pinning/downgrading of bundled packages such as SimpleITK and numpy as a change to request.
   ```
           self.requiredDeps = ["monai", "onnx", "onnxruntime", "torch", "nibabel", "SimpleITK", "requests_toolbelt"]
@@ -83,15 +83,15 @@ single; category environment; raised by deepseek
   Suggestion: Drop SimpleITK from requiredDeps (use Slicer's bundled build) and constrain monai installation so it cannot modify numpy/SimpleITK.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D7. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

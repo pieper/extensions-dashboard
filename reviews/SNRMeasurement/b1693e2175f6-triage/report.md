@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license file; XML license field is not a distribution grant
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SNRMeasurement/SNRMeasurement.xml:8`](https://github.com/SNRLab/SNRMeasurement/blob/b1693e2175f6c33184ab078e70ccb5f9dd82cb69/SNRMeasurement/SNRMeasurement.xml#L8): The repository contains no LICENSE/COPYING file (a repository-wide search for 'license|copyright' returns only this XML line) and README.md has no license section. "Slicer" is not a license text and grants no redistribution rights, so the index has no evidence that the extension may be built and distributed to users. This is the one admission requirement that is not met.
   ```
       <license>Slicer</license>
@@ -41,7 +41,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file at the repository root with explicit terms (for example, Apache-2.0 or BSD as used by other Slicer extensions) and reference it from the README and the CMake metadata.
 
 ### D2. Integer accumulation truncates ROI sums and corrupts SNR
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`SNRMeasurement/SNRMeasurement.cxx:135`](https://github.com/SNRLab/SNRMeasurement/blob/b1693e2175f6c33184ab078e70ccb5f9dd82cb69/SNRMeasurement/SNRMeasurement.cxx#L135): The first entry of the label-value list is dropped unconditionally, which is only correct if label 0 (background) is present and sorted first. If the user's label map has no background label, or the ROI is empty, the vectors can be empty and `begin()+1` is past-the-end (undefined behaviour) or the sums are 0, producing a meaningless or NaN SNR without any diagnostic.
   ```
          double sumMean = std::accumulate(lAddMean.begin()+1, lAddMean.end(),0);
@@ -56,11 +56,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use 0.0 as the initial value (std::accumulate(..., 0.0)), and verify the result against the baseline test data.
 
 ### D3. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, blocking)**
 Ratings: deepseek concern, flash-lite ok, haiku blocking
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

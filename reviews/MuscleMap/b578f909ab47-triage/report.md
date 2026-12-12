@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Generic top-level 'scripts' package is used and installed into Slicer's site-packages
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py:511`](https://github.com/MuscleMap/SlicerMuscleMap/blob/b578f909ab47f6033acfedc3ea6a900dde71f596/WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py#L511): The logic discovers the installed package with importlib.util.find_spec('scripts') and runs it as 'python -m scripts.mm_segment'. 'scripts' is a generic top-level name: any other installed distribution (or leftover directory) providing a 'scripts' package with an mm_util.py would be treated as MuscleMap, its ZENODO_MODELS table read (ast.literal_eval) and its code executed from this module. The check `os.path.isfile(os.path.join(d, 'mm_util.py'))` is weak protection against such a collision.
   ```
       def _musclemap_package_dirs(self):
@@ -43,7 +43,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Rely on the upstream package's real importable name, or verify that the found 'scripts' package is MuscleMap (for example by checking mm_util.py content or a version marker) before using it. Document the side effect of installing a top-level 'scripts' package.
 
 ### D2. Installer pip-installs MuscleMap from an unpinned git branch into Slicer's shared Python
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py:792`](https://github.com/MuscleMap/SlicerMuscleMap/blob/b578f909ab47f6033acfedc3ea6a900dde71f596/WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py#L792): Clicking 'Install MuscleMap dependencies' runs pip against the head of MuscleMap's default branch with --force-reinstall. The code that ends up in Slicer's site-packages is therefore not the code pinned to this review (b578f90...), and it is imported/executed by Slicer's interpreter on every run. A force-push, a compromised upstream repo/account, or a plain upstream commit changes what users execute inside their Slicer process without any new extension review or version bump. It also requires git on the user's machine, otherwise pip fails with a confusing error.
   ```
               slicer.util.pip_install([
@@ -62,11 +62,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Pin the install to a tagged release or commit SHA (for example git+https://github.com/MuscleMap/MuscleMap.git@<tag-or-sha>), and document the pinned version alongside __version__.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

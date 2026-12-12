@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. pip-installs pandas/numpy/SimpleITK at module import with a bare except
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`SegmentationReview/SegmentationReview.py:18`](https://github.com/zapaishchykova/SegmentationReview/blob/7afd1b801b735c1e425ca6ba0431028272899180/SegmentationReview/SegmentationReview.py#L18): Slicer imports every scripted module at startup, so this block executes for all users who have the extension installed, whether or not they ever open SegmentationReview. If any of the three imports fails for any reason at all (the bare `except:` also catches unrelated errors such as a partially written file or a MemoryError), Slicer runs pip against its own bundled Python and installs pandas, numpy and SimpleITK from PyPI without asking the user. numpy and pandas are bundled with Slicer, so an unconditional pip install can upgrade or downgrade them and break other extensions or Slicer itself; SimpleITK from PyPI also pulls its own numpy requirement. There is no user confirmation and no version constraint, and the failure is silent.
   ```
   try:
@@ -51,7 +51,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Move the imports into the functions that use them, drop pip_install for numpy and SimpleITK, and ask the user before installing pandas.
 
 ### D2. Global warnings silenced at import time
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`SegmentationReview/SegmentationReview.py:34`](https://github.com/zapaishchykova/SegmentationReview/blob/7afd1b801b735c1e425ca6ba0431028272899180/SegmentationReview/SegmentationReview.py#L34): This silences all Python warnings for the entire Slicer process, including warnings emitted by other extensions and by Slicer core, hiding deprecation and API-misuse messages from every user of the installation. It is a global side effect that happens on import, before the module is even opened.
   ```
   import warnings
@@ -67,7 +67,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Remove the global filter, or scope it with warnings.catch_warnings() around the specific calls that are noisy.
 
 ### D3. Rendering paused without try/finally; index can run past the end of the file list
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`SegmentationReview/SegmentationReview.py:259`](https://github.com/zapaishchykova/SegmentationReview/blob/7afd1b801b735c1e425ca6ba0431028272899180/SegmentationReview/SegmentationReview.py#L259): In the no-mapping/no-mapping_unique path the index is incremented unconditionally, so rating the last file sets current_index == n_files and load_nifti_file() then evaluates self.nifti_files[self.current_index] (line 617) -> IndexError, after the previous volume/segmentation nodes were already removed (lines 603-606). In the same function setRenderPaused(True) at line 615 is not protected by try/finally, so the same IndexError (or any failure inside slicer.util.loadVolume) leaves rendering paused: the 2D/3D views stay frozen for the user with no error dialog, and the workflow is stuck at the end of the batch.
   ```
               else:
@@ -77,7 +77,7 @@ single; category soundness; raised by deepseek
   Suggestion: Bound the increment (stop when current_index reaches n_files and set finish_flag), wrap the load in try/finally with setRenderPaused(False) in the finally block, and report load errors with slicer.util.errorDisplay instead of a bare traceback.
 
 ### D4. Save Mask writes the wrong segmentation node and uses a hardcoded temp file in the user's folder
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentationReview/SegmentationReview.py:229`](https://github.com/zapaishchykova/SegmentationReview/blob/7afd1b801b735c1e425ca6ba0431028272899180/SegmentationReview/SegmentationReview.py#L229): The saved mask is taken from the first vtkMRMLSegmentationNode in the scene, not from self.segmentEditorWidget.segmentationNode(), so if the scene contains any other segmentation (e.g. loaded by another module or left over from a previous session) that node is exported and written next to the currently reviewed image as <image>_mask_<timestamp>.nii.gz. The result is a mask from a different image stored under the reviewed image's name, silently corrupting the review dataset. Separately, the intermediate file t.seg.nrrd is written into the user's dataset folder and then deleted with os.remove (line 244): an existing file with that name is overwritten and destroyed, and the README To-Do already claims this extra file was removed.
   ```
           self.segmentation_node = slicer.mrmlScene.GetFirstNodeByClass('vtkMRMLSegmentationNode')
@@ -86,7 +86,7 @@ single; category soundness; raised by deepseek
   Suggestion: Use the segmentation node that is set on the segment editor widget, write the intermediate file to slicer.util.tempDirectory() (or export with the segmentation logic's export function) and only delete the file the module created; check saveNode's return value and report failures.
 
 ### D5. annotations.csv stores stripped file names, so resuming a session cannot find files in subfolders
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote partly verified) [`SegmentationReview/SegmentationReview.py:529`](https://github.com/zapaishchykova/SegmentationReview/blob/7afd1b801b735c1e425ca6ba0431028272899180/SegmentationReview/SegmentationReview.py#L529): For mapping.csv entries such as sub-pixar008_T1w/sub-pixar008_T1w.nii.gz (the README example), the saved value becomes sub-pixar008_T1w.nii.gz. On restore, _restore_index (lines 268-271) joins that with the dataset root, so the file no longer matches and already-rated cases are re-presented or mismatched, and the mask path can be wrong too.
   ```
   'file': [self.nifti_files[self.current_index].replace(head,"").replace("/","").replace("\\","")],
@@ -95,11 +95,11 @@ single; category soundness; raised by haiku
   Suggestion: Store the path relative to the dataset directory (os.path.relpath) and use the same normalization when comparing on restore.
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

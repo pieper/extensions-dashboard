@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyTorch is a hard requirement but is not declared; torch may be pulled from PyPI instead of PyTorchUtils
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CMakeLists.txt:13`](https://github.com/vboussot/SlicerImpactReg/blob/0103b37caabcb4431f7cc4570156b5b627dd4249/CMakeLists.txt#L13): The extension only declares KonfAI (`set(EXTENSION_DEPENDS "KonfAI")`, build_dependencies ["KonfAI"]), while README.md:140-141 tells users to install the SlicerPyTorch extension and states that `impact-reg-konfai` is then pip-installed into Slicer's Python on first open. If `impact-reg-konfai` declares torch in its requirements (its whole purpose is running torch-based presets), pip will pull a PyPI torch build on Impact Reg's first open — exactly the pattern the review policy asks to prevent (torch must come through PyTorchUtils/SlicerPyTorch, declared in build_dependencies and EXTENSION_DEPENDS). I could not read impact-reg-konfai's requirements.txt, so this is flagged as a probable rather than proven path to a duplicated/CUDA-mismatched torch in Slicer's environment.
   ```
   set(EXTENSION_DEPENDS "KonfAI")
@@ -36,7 +36,7 @@ single; category environment; raised by deepseek
   Suggestion: Add PyTorch to EXTENSION_DEPENDS/build_dependencies, and make `impact-reg-konfai` install torch only through PyTorchUtils (or declare torch as an already-satisfied dependency). Point to the exact requirements file in a follow-up message so it can be verified.
 
 ### D2. pip-installs impact-reg-konfai (with pinned konfai/konfai-apps) into Slicer's shared Python on every module open
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ImpactReg/ImpactReg.py:482`](https://github.com/vboussot/SlicerImpactReg/blob/0103b37caabcb4431f7cc4570156b5b627dd4249/ImpactReg/ImpactReg.py#L482): ImpactRegWidget.enter() runs the KonfAI extension's shared `install_package` for a package fetched from PyPI. The author's own comment above the call says that package 'pins and pulls the matching konfai / konfai-apps': if the pin is older than the installed KonfAI extension package, opening Impact Reg can silently downgrade the package another extension depends on, affecting every user of that extension, not only Impact Reg users. The install/prompt behavior lives in the KonfAI extension, which is not in this repository, so whether the user is asked and whether the pin can downgrade KonfAI could not be verified here.
   ```
   install_package("impact-reg-konfai", "IMPACT-Reg")
@@ -49,7 +49,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for confirmation before installing, and report which konfai/konfai-apps versions will be pinned. Document the environment change in the README. Verify the behaviour of KonfAI's install_package.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

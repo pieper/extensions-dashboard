@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Installer downgrades numpy (a Slicer-bundled package) on Intel macOS
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`PyTorchUtils/PyTorchUtils.py:239`](https://github.com/fepegar/SlicerPyTorch/blob/2724a5e7d966d28520db5b9b935cac8ff6cc254c/PyTorchUtils/PyTorchUtils.py#L239): On Intel macOS (including Rosetta2), installing PyTorch also forces numpy below 2.0 in Slicer's shared site-packages. numpy is bundled with Slicer and used by Slicer core and many other extensions; silently downgrading it can break those extensions or Slicer itself for users who never asked for anything but PyTorch, and the change persists after the PyTorch module is closed. The comment shows the authors know this is a workaround rather than a requirement of the extension.
   ```
     if macOSIntel:
@@ -38,7 +38,7 @@ single; category environment; raised by deepseek
   Suggestion: Avoid pinning numpy in the shared environment: install torch into an isolated environment, or at minimum warn the user explicitly that numpy will be downgraded and require confirmation, and document the affected platforms in the README.
 
 ### D2. light-the-torch is pip-installed from an unpinned moving branch archive
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PyTorchUtils/PyTorchUtils.py:286`](https://github.com/fepegar/SlicerPyTorch/blob/2724a5e7d966d28520db5b9b935cac8ff6cc254c/PyTorchUtils/PyTorchUtils.py#L286): Whenever light_the_torch is not importable (first install, or any import error), the module downloads and installs a zip of the `main` branch of Slicer/light-the-torch and runs its setup/build code inside the user's Slicer Python. Because the URL tracks a branch and no hash or version is pinned, whatever is on that branch at the moment of installation is executed; a force-push, account compromise, or accidental breakage on that branch reaches every user who clicks Install (or whose extension calls PyTorchUtilsLogic().torch). The version is additionally faked via SETUPTOOLS_SCM_PRETEND_VERSION so the installed artifact is not identifiable from its version string.
   ```
       import os
@@ -56,11 +56,11 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pin the light-the-torch install to a specific commit archive URL (or a released version with a published hash), and consider pinning scm_revision in the catalog entry to a reviewed commit.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

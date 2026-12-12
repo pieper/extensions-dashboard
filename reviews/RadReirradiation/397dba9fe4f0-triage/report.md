@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Derived RTDOSE/RTPLAN intended to bypass TPS dose locks
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`README.md:266`](https://github.com/LuisParedesOcampo/SlicerRadReirradiation/blob/397dba9fe4f00a7d5b2dfb7e4bf7d71a2871a0ee/README.md#L266): The README says the export feature 'bypasses standard TPS dose-lock restrictions' and produces a 'shadow' RTPLAN and RTDOSE for import into commercial TPS (Eclipse, Monaco). The code (RadReirradiation.py:2305-2358) builds a plan from the original RTPLAN with the dose references removed and a new SOP UID, then writes it. A research-only tool's derived dose could be imported into a clinical TPS and mistaken for an approved plan. The code sets ApprovalStatus to UNAPPROVED, which is a partial mitigation, but the README's claim is an explicit bypass of a safety control.
   ```
   This ensures seamless import compatibility and bypasses standard TPS dose-lock restrictions.
@@ -36,7 +36,7 @@ single; category safety; raised by haiku
   Suggestion: Remove the 'bypasses dose-lock' wording. Add an on-screen warning before export that the file is research-only and not for treatment. Keep the UNAPPROVED status and add a visible marker in the DICOM (e.g., SeriesDescription or a text note) identifying it as a derived research dose.
 
 ### D2. Exported EQD2 RTDOSE keeps the template's spatial geometry and a fabricated shadow RTPLAN
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`RadReirradiation.py:2182`](https://github.com/LuisParedesOcampo/SlicerRadReirradiation/blob/397dba9fe4f00a7d5b2dfb7e4bf7d71a2871a0ee/RadReirradiation.py#L2182): The export clones the original RTDOSE and only replaces NumberOfFrames/Rows/Columns, GridFrameOffsetVector, DoseGridScaling and PixelData (lines 2179-2210). ImagePositionPatient, PixelSpacing, ImageOrientationPatient and FrameOfReferenceUID are never taken from the EQD2 volume, which after registration was resampled to the *current* CT geometry (lines 2876-2894). The written file therefore carries the previous course's origin/spacing/frame of reference with the new voxel data, so a TPS importing it can place the accumulated EQD2 dose at the wrong location. In addition the code copies the original RTPLAN, strips ReferencedDoseSequence, assigns new SOP UIDs and sets DoseSummationType = "PLAN" (lines 2305-2343) although the dose is a two-course sum, so the receiving TPS sees a plan whose dose does not correspond to its beams. Non-blocking per index policy (ordinary correctness), but it should be fixed before the export is advertised as TPS-ready.
   ```
           frames, rows, cols = eqd2_array.shape
@@ -47,7 +47,7 @@ single; category soundness; raised by deepseek
   Suggestion: Set ImagePositionPatient, PixelSpacing, ImageOrientationPatient and FrameOfReferenceUID from the EQD2 volume node (and BitsStored/HighBit), use DoseSummationType MULTI_PLAN/FRACTION for a summed dose, and warn the user that the shadow plan is a placeholder.
 
 ### D3. SlicerRT dependency set with a non-standard CMake variable
-severity dispute; category packaging; raised by deepseek, flash-lite, haiku
+severity dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`CMakeLists.txt:11`](https://github.com/LuisParedesOcampo/SlicerRadReirradiation/blob/397dba9fe4f00a7d5b2dfb7e4bf7d71a2871a0ee/CMakeLists.txt#L11): The catalog entry contains only $schema, build_subdirectory, category, scm_revision, scm_url and tier, with no build_dependencies, while CMakeLists declares SlicerRT and the module sets self.parent.dependencies = [] (RadReirradiation.py line 19). The index therefore has no declared dependency to build/order SlicerRT, and Slicer will not warn users who open the module without SlicerRT installed even though DICOM-RT loading depends on it.
   ```
   set(EXTENSION_DEPENDENCIES SlicerRT)
@@ -64,15 +64,15 @@ severity dispute; category packaging; raised by deepseek, flash-lite, haiku
   Suggestion: Use set(EXTENSION_DEPENDS SlicerRT). Also set parent.dependencies in the module to include SlicerRT, if the module imports it or needs its nodes.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

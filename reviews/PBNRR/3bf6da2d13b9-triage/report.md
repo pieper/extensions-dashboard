@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Test baseline filename does not match the expected test output name
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`PBNRR/Testing/Cxx/CMakeLists.txt:17`](https://github.com/aangelos28/PBNRR/blob/3bf6da2d13b9229b7fa8305c91cc2cfb37533696/PBNRR/Testing/Cxx/CMakeLists.txt#L17): With CLP=PBNRR the test asks ExternalData for PBNRRTest.nhdr and PBNRRTest.raw, but the committed baseline objects are PBNRR/Data/Baseline/PBNRR_CLITest.nhdr.md5 and PBNRR_CLITest.raw.md5. The DATA{} references therefore resolve to files that do not exist in the repository or the ExternalData store, so the test fails at data-fetch time on every platform.
   ```
     --compare DATA{${BASELINE}/${CLP}Test.nhdr,${CLP}Test.raw}
@@ -44,7 +44,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Rename the baseline .md5 files to PBNRRTest.nhdr.md5 / PBNRRTest.raw.md5 (or change the test to use PBNRR_CLITest) and verify with a BUILD_TESTING build.
 
 ### D2. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

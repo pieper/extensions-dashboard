@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Identifiable DICOM data uploaded to a third-party cloud endpoint without de-identification or explicit consent
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:585`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L585): selectedFolderPath comes from Slicer's DICOM database (line 461: `dataset_folder = os.path.dirname(first_file_path)`), i.e. the raw .dcm files including PatientName, PatientID, birth date and study metadata. The whole folder is sent to the hard-coded endpoint `https://jdfkdttvlf.execute-api.us-east-1.amazonaws.com/prod` (line 502). A search of the repository for 'de-identif', 'anonym', 'consent', 'HIPAA', 'privacy' or 'PHI' returns no matches, and the UI (Resources/UI/NeuropacsScriptedModule.ui) contains no notice or confirmation dialog. A clinician clicking 'Run analysis' therefore transmits identifiable patient imaging to a third party with no informed opt-in and no way to know what is included in the payload.
   ```
                       # Create a new neuropacs order               
@@ -41,7 +41,7 @@ single; category safety; raised by deepseek
   Suggestion: Add an explicit, one-time consent/notice dialog that names the destination, lists the data sent, and states whether identifiers are included; offer de-identification (e.g. DICOM anonymization before upload) or document that the service requires identifiable data and that the user is responsible for consent; document the endpoint and privacy policy in the README and module help.
 
 ### D2. Core upload behaviour is delegated to a PyPI package fetched and auto-upgraded at runtime
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:143`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L143): The code that actually serialises and uploads the DICOM data (`neuropacs.init`, `upload_dataset_from_path`, `get_results`) is not in this repository; it is installed from PyPI at runtime and, worse, always upgraded to whatever version PyPI reports as latest (line 224 `slicer.util.pip_install(f"neuropacs=={latest_version}")`). The reviewed source therefore does not determine what is transmitted, where, or with which dependencies, and the behaviour can change without any change to this repository or to the catalog revision.
   ```
           try:
@@ -59,7 +59,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Add a timeout, run the install off the GUI thread with progress, and surface a clear error when the package is missing or outdated.
 
 ### D3. Help PDF is not installed by CMake, so the Help button fails in the packaged extension
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`NeuropacsScriptedModule/CMakeLists.txt:9`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/CMakeLists.txt#L9): The module resolves its help file at runtime as `os.path.join(modulePath, 'Resources', 'Docs', 'neuropacs_instructions.pdf')` (NeuropacsScriptedModule.py:534) and shows 'PDF not found' if missing (line 541). Resources/Docs/neuropacs_instructions.pdf exists in the repository but is not listed in MODULE_PYTHON_RESOURCES, so it is not installed into the extension build and the Help button is broken for every catalog user.
   ```
   set(MODULE_PYTHON_RESOURCES
@@ -70,7 +70,7 @@ single; category packaging; raised by deepseek
   Suggestion: Add `Resources/Docs/neuropacs_instructions.pdf` to MODULE_PYTHON_RESOURCES (and the Examples PNG if it should ship).
 
 ### D4. Medical data is sent to a hosted third-party endpoint with no disclosure or opt-in beyond an API key
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:502`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L502): The hard-coded AWS API endpoint receives DICOM data from the user's machine (lines 502 and 590). Nothing in the UI, the README or the module warns that images leave the computer, where they go, or how they are retained. The only gate is the 'Run analysis' click. Clinicians could upload identifiable patient data without informed consent or knowledge of the data-processing terms.
   ```
   self.npcs = neuropacs.init("https://jdfkdttvlf.execute-api.us-east-1.amazonaws.com/prod", enteredKey, "Slicer")
@@ -78,7 +78,7 @@ single; category safety; raised by haiku
   Suggestion: Add an explicit informed-consent dialog before the first upload that names the destination, the data sent (including identifiers in DICOM headers) and the retention terms. Link to the privacy policy and document the transmission in the README.
 
 ### D5. Patient names are stored in plaintext in a config file in Documents
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:242`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L242): `selectedPatient` is the DICOM patient name (line 464 `self.ui.datasetComboBox.addItem(patientName, dataset_folder)`), and it is written unencrypted to `slicer_neuropacs.config` in the user's Documents folder (default at line 73) and displayed in the order table. On a shared clinical workstation this leaves PHI at rest in a plain file with no access control or warning.
   ```
       def storeNeuropacsOrder(self, patientId, orderId):
@@ -95,7 +95,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Store only the neuropacs order ID, or a pseudonymous label, and not the patient name. Document the file and its contents if it must be kept.
 
 ### D6. Runtime pip install into Slicer's shared Python environment without user confirmation
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:222`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L222): Pressing 'Validate' silently installs/upgrades a third-party package into the Slicer Python environment shared by all extensions, with no confirmation prompt and no visibility into the package's declared requirements. If `neuropacs` pins or downgrades packages Slicer bundles (numpy, scipy, SimpleITK, requests, ...) or pulls heavy dependencies, every other extension in that Slicer installation is affected. The transitive dependency set could not be inspected from this repository.
   ```
           if needToInstallNeuropacs:
@@ -112,7 +112,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for confirmation before installing, and document the package and version. Check that its dependencies do not downgrade or bring their own Qt, VTK or torch. Avoid the unbounded PyPI lookup with no timeout (line 211) and handle failure explicitly.
 
 ### D7. Uploads may send an entire DICOM storage folder, not the selected series, to a third-party cloud
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:461`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L461): The dataset path is derived as the parent directory of the first file of the first series of each study (lines 455-461). Slicer's DICOM database typically stores many patients' files in one flat directory, so dirname(first_file) can contain other patients' data. onNeuropacsButton then uploads that whole folder with upload_dataset_from_path (line 590). Unrelated patients' medical images could leave the machine, and the user would not know the scope.
   ```
   dataset_folder = os.path.dirname(first_file_path)
@@ -123,7 +123,7 @@ single; category safety; raised by haiku
   Suggestion: Upload only the files of the selected series or study, for example by copying them to a temporary folder or passing an explicit file list. Show the exact upload scope to the user before transmitting.
 
 ### D8. Widget adds to self.layout in __init__, before setup() creates it
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`NeuropacsScriptedModule/NeuropacsScriptedModule.py:76`](https://github.com/neuropacs/SlicerNeuropacs/blob/93925461f8232b1039c271124e5ce78efcaea225/NeuropacsScriptedModule/NeuropacsScriptedModule.py#L76): load_npcs_file_selector (lines 111-114) does `self.layout.addWidget(parametersCollapsibleButton)`, but in Slicer's ScriptedLoadableModuleWidget `self.layout` is assigned in setup() (`self.layout = self.parent.layout()`), not in __init__. Constructing the widget therefore raises AttributeError before the UI is built, so the module panel would fail to appear. I could not execute Slicer to confirm, but the ordering is inconsistent with the base class contract.
   ```
           self.neuropacsConfigPath = default_path
@@ -141,19 +141,19 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Move widget construction into setup() after ScriptedLoadableModuleWidget.setup(self) and remove the dead code.
 
 ### D9. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D10. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D11. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D12. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

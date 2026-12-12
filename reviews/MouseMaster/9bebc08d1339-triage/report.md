@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Built-in presets live outside the module directory and are not installed
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`MouseMaster/MouseMaster.py:176`](https://github.com/benzwick/SlicerMouseMaster/blob/9bebc08d1339f1bfeb90b7168c203a8d8f408e19/MouseMaster/MouseMaster.py#L176): presets/builtin/*.json is at the repository root, one level above the MouseMaster/ module directory, and the module CMakeLists (MouseMaster/CMakeLists.txt:5-11) installs nothing from it. In an installed extension __file__ is <Slicer>/lib/Slicer-X.Y/qt-scripted-modules/MouseMaster.py, whose parent.parent has no presets/ subdirectory, so PresetManager loads zero presets: the preset selector stays empty, _checkCanApply never enables the button, and the same broken path is used by the startup auto-enable code (MouseMaster.py:94-96). Move the presets into the module (e.g. MouseMaster/Resources/Presets) and install them as Python resources, and resolve the path relative to __file__ only.
   ```
           module_dir = Path(__file__).parent
@@ -39,7 +39,7 @@ single; category packaging; raised by deepseek
   Suggestion: Ship presets inside MouseMaster/Resources and list them in MODULE_PYTHON_RESOURCES so the runtime path resolves in both source and installed layouts.
 
 ### D2. MouseMasterLib Python package is imported but never installed by CMake
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`MouseMaster/CMakeLists.txt:5`](https://github.com/benzwick/SlicerMouseMaster/blob/9bebc08d1339f1bfeb90b7168c203a8d8f408e19/MouseMaster/CMakeLists.txt#L5): slicerMacroBuildScriptedModule installs only the files listed in MODULE_PYTHON_SCRIPTS/MODULE_PYTHON_RESOURCES (here MouseMaster.py plus the icon). MouseMaster.py:14-18 does `from MouseMasterLib import MouseMasterEventHandler, PresetManager` and imports action_registry/button_detector/mouse_profile/preset_manager, and MouseMasterLib/__init__.py re-imports all of them. In an extension installed from the catalog, none of those files exist in the module directory, so the module raises ImportError at load time and the extension is completely non-functional for every user.
   ```
   set(MODULE_PYTHON_SCRIPTS
@@ -59,7 +59,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Add every MouseMasterLib/*.py to MODULE_PYTHON_SCRIPTS (or install the package directory explicitly), and install MouseDefinitions and the built-in presets, then verify the built extension loads in Slicer.
 
 ### D3. Imported preset id is used unsanitized as a filename, allowing writes outside the preset directory
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`MouseMaster/MouseMasterLib/preset_manager.py:367`](https://github.com/benzwick/SlicerMouseMaster/blob/9bebc08d1339f1bfeb90b7168c203a8d8f408e19/MouseMaster/MouseMasterLib/preset_manager.py#L367): preset.id is red entirely from the imported JSON (Preset.from_dict) and is concatenated into a path without sanitisation, so a shared preset with `"id": "../../../../.config/someapp/config"` makes import_preset -> save_preset overwrite that file (content is JSON, name must end in .json); delete_preset (line 385-387) unlinks a path built the same way. The same pattern is used for detected mouse profiles built from a free-text field (MouseMaster.py:665). In this revision no import/export UI is wired up (ButtonDetectionDialog aside), so the path is currently dormant, but the library API is public and documented.
   ```
           self._user_dir.mkdir(parents=True, exist_ok=True)
@@ -76,7 +76,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Validate ids against a strict pattern (e.g. [A-Za-z0-9_-]+) in Preset.from_dict or save_preset, and resolve the final path and check it is inside _user_dir before writing. Add a test with a traversal id.
 
 ### D4. One malformed user profile JSON breaks the module widget
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MouseMaster/MouseMaster.py:491`](https://github.com/benzwick/SlicerMouseMaster/blob/9bebc08d1339f1bfeb90b7168c203a8d8f408e19/MouseMaster/MouseMaster.py#L491): MouseProfile.from_dict raises KeyError/JSONDecodeError on missing or invalid `id`/`name`/`buttons` (mouse_profile.py:118-132), and _loadMouseProfiles is called from setup() (line 183), so a single hand-edited or partially-written file in <settings>/MouseMaster/MouseDefinitions/ makes the module panel fail to open, with no error dialog. PresetManager handles exactly this case with a try/except (preset_manager.py:311-317); profile loading does not.
   ```
           if user_dir.exists():
@@ -87,7 +87,7 @@ single; category soundness; raised by deepseek
   Suggestion: Wrap each profile load in try/except (json.JSONDecodeError, KeyError, OSError), log a warning, and surface a message so the user knows which file was skipped.
 
 ### D5. Preset files can carry arbitrary Python that is exec'd without confirmation
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`MouseMaster/MouseMasterLib/action_registry.py:39`](https://github.com/benzwick/SlicerMouseMaster/blob/9bebc08d1339f1bfeb90b7168c203a8d8f408e19/MouseMaster/MouseMasterLib/action_registry.py#L39): The `command` string is taken from preset JSON (event_handler.py:185-192 -> mapping.parameters.get("command")), and presets are explicitly designed to be shared: README.md:96-109 tells users to import .json presets and to browse community presets in GitHub Discussions, and PresetManager.import_preset (preset_manager.py:410-429) validates nothing. A user who imports a shared preset and enables it runs attacker-supplied Python with full Slicer privileges (file access, network) on every mapped button press, with no prompt or warning in the import path or on enabling.
   ```
       def execute(self, context: ActionContext, **kwargs: Any) -> bool:
@@ -105,15 +105,15 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Remove python_command from importable presets, or require explicit user confirmation that shows the command text when a preset containing it is imported or first used. Document the risk in the user guide and do not link to unvetted community presets as a safe source.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

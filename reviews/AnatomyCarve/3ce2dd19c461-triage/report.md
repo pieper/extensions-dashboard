@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Bundled sample dataset has no provenance or licence statement
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote partly verified) [`AnatomyCarve/AnatomyCarve.py:90`](https://github.com/andrey-titov/SlicerAnatomyCarve/blob/3ce2dd19c461184cf17456bdbbd84a30c6ad8f7b/AnatomyCarve/AnatomyCarve.py#L90): The extension ships data/Panoramix-cropped.seg.nrrd (934 KB, derived from the Panoramix CTA case, an IRCAD 3D-IRCADb-style dataset) and downloads it from the project's own repository, but neither LICENSE.txt nor README.md states the origin or the terms under which this data may be redistributed. Apache-2.0 covers the code only. Users and the index therefore cannot verify that the extension may redistribute this third-party dataset; such datasets are frequently limited to research use and require acknowledgement.
   ```
           sampleName="CTA abdomen (Panoramix) segmentation",
@@ -38,7 +38,7 @@ single; category license; raised by deepseek
   Suggestion: Add a data/README or LICENSE-DATA note stating the dataset origin, its licence/terms of use, required citation, and any non-commercial/research-only restriction, and confirm redistribution is permitted.
 
 ### D2. No bound check on sphere count versus MAX_SPHERES=32
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`AnatomyCarve/AnatomyCarveLogic/Mask.py:21`](https://github.com/andrey-titov/SlicerAnatomyCarve/blob/3ce2dd19c461184cf17456bdbbd84a30c6ad8f7b/AnatomyCarve/AnatomyCarveLogic/Mask.py#L21): The user can place arbitrarily many control points with the markups widget. Each one calls addSphere(), which writes row sphereCount-1 into a 2D texture allocated with exactly MAX_SPHERES rows (line 59) and, from index 33 on, writes outside the texture (GL error, undefined results, possible driver hang). The compute shader also declares sphereDetails[MAX_SPHERES] and reads mask column i for i < sphereCount, so with more than 32 spheres the shader reads the mask out of bounds while the uniform upload above under/over-runs its array. Nothing validates the count or warns the user.
   ```
       MAX_SPHERES = 32    
@@ -54,7 +54,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Check sphereCount against MAX_SPHERES in addSphere/addLastClippingSphere and report a clear error to the user (or refuse to add the point). Do not clear GL errors silently in event handlers.
 
 ### D3. PyOpenGL is pip-installed at module import, i.e. at Slicer startup, without asking the user
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnatomyCarve/AnatomyCarve.py:22`](https://github.com/andrey-titov/SlicerAnatomyCarve/blob/3ce2dd19c461184cf17456bdbbd84a30c6ad8f7b/AnatomyCarve/AnatomyCarve.py#L22): Slicer imports every scripted-module file at startup to register modules, so this runs for all users who have the extension installed, even if they never open AnatomyCarve. It silently installs a third-party package from PyPI into Slicer's shared Python environment (changing an environment shared with other extensions, and downloading and executing code without informed opt-in). Conversely, on a machine without network access pip_install raises and the whole extension fails to load at startup, so the module does not even appear in the module selector. PyOpenGL is also not declared anywhere in CMake, so the dependency is resolved at runtime only.
   ```
   try:
@@ -73,7 +73,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Declare PyOpenGL as an explicit dependency with user confirmation at first use (e.g. inside the widget setup or on Render click), and do not install at import time. Pin a version if practical, and check whether Slicer already provides it.
 
 ### D4. RenderWindow StartEvent observer is never removed and stays active after the module is closed
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AnatomyCarve/AnatomyCarveLogic/AnatomyCarveLogic.py:228`](https://github.com/andrey-titov/SlicerAnatomyCarve/blob/3ce2dd19c461184cf17456bdbbd84a30c6ad8f7b/AnatomyCarve/AnatomyCarveLogic/AnatomyCarveLogic.py#L228): The returned observer tag is stored in a local variable and discarded, and AnatomyCarveWidget.cleanup() (AnatomyCarve.py:305-314) only removes the parameter-node and markups observers. The observer therefore keeps firing on every frame after the user leaves the module or closes the scene, holding the logic/context and their GPU objects alive; applyCarveVoxelsComputeShaderTick then indexes self.sphereRadiuses with IDs from a possibly cleared scene (KeyError) or uses deleted nodes, raising exceptions from inside a render callback where they are not shown to the user. Clicking Render again after a scene change also adds a second observer.
   ```
       def applyCarveVoxelsComputeShader(self):
@@ -91,7 +91,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Store the observer tag and remove it when the context is torn down; guard against adding a second observer.
 
 ### D5. Shipped C++ helper module is an unmodified template with placeholder metadata
-severity dispute; category packaging; raised by deepseek, haiku
+severity dispute; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, high confidence, quote partly verified) [`VolumeTextureIDHelper/qSlicerVolumeTextureIDHelperModule.cxx:64`](https://github.com/andrey-titov/SlicerAnatomyCarve/blob/3ce2dd19c461184cf17456bdbbd84a30c6ad8f7b/VolumeTextureIDHelper/qSlicerVolumeTextureIDHelperModule.cxx#L64): The hidden helper module still advertises the 'Examples' category, a 'John Doe (AnyWare Corp.)' contributor and a dummy NIH grant, and ships an unused FooBar widget. This does not affect safety but makes the extension's provenance metadata misleading if the helper module is ever surfaced.
   ```
     return "This work was partially funded by NIH grant NXNNXXNNNNNN-NNXN";
@@ -108,7 +108,7 @@ severity dispute; category packaging; raised by deepseek, haiku
   Suggestion: Replace the placeholder contributor, acknowledgement and category with real values, or remove the FooBar widget and the unused template parts. Mark the module as hidden only if it is intended as an internal helper, and document that.
 
 ### D6. glUniform4fv called with hard-coded count 32 on a variable-length array: out-of-bounds host memory read
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`AnatomyCarve/AnatomyCarveLogic/AnatomyCarveLogic.py:328`](https://github.com/andrey-titov/SlicerAnatomyCarve/blob/3ce2dd19c461184cf17456bdbbd84a30c6ad8f7b/AnatomyCarve/AnatomyCarveLogic/AnatomyCarveLogic.py#L328): sphereDetailsArray has one row per control point, so with a single clipping sphere the numpy buffer holds 4 floats, while glUniform4fv is asked to read 32*4 floats (512 bytes) from it. PyOpenGL passes the buffer pointer, so the driver reads memory beyond the array: garbage sphere positions at best, a segfault in the render callback (called on the GUI thread from the render window StartEvent) at worst. The engine adds exactly one control point at start (addInitialClippingSphere), so the very first render already takes this path.
   ```
           sphereDetails = np.array(sphereDetailsArray, dtype=np.float32)
@@ -119,23 +119,23 @@ single; category safety; raised by deepseek
   Suggestion: Pass the real element count (sphereDetails.shape[0]) or pad the array to exactly 32 rows filled with zeros before the call.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D10. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D11. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

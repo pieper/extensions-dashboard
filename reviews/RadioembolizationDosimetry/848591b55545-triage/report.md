@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Global monkey-patch of Slicer's SegmentEditorEffects class at startup
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Taranis/TaranisLib/segtools.py:85`](https://github.com/4burakfe/SlicerRadioembolizationDosimetry/blob/848591b55545bd62aa27c2001be71c59a76944e3/Taranis/TaranisLib/segtools.py#L85): TaranisLib/__init__.py:29-33 calls guardAutoCompleteEffect() from startupCompleted (Taranis.py:136), so the class method of Slicer's AbstractScriptedSegmentEditorAutoCompleteEffect is replaced for every Slicer user, including those who never open Taranis. Any change in Slicer's effect implementation or in other extensions that also patch this method can silently break Fill between slices / Grow from seeds, and the patch is never removed on shutdown.
   ```
       def onSegmentationModified(self, caller, event):
@@ -41,7 +41,7 @@ single; category environment; raised by deepseek
   Suggestion: Do not patch Slicer classes at startup. Report the upstream bug instead, or apply the guard only while a Taranis widget is active and restore the original method on cleanup.
 
 ### D2. scikit-image installed into Slicer's Python with full dependency resolution
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CBCTPlanning/CBCTPlanning.py:816`](https://github.com/4burakfe/SlicerRadioembolizationDosimetry/blob/848591b55545bd62aa27c2001be71c59a76944e3/CBCTPlanning/CBCTPlanning.py#L816): Unlike the MONAI/einops installs, this call has no --no-deps, so pip resolves scikit-image's requirements (numpy, scipy, networkx, imageio, tifffile, pillow, lazy_loader) and may upgrade or downgrade numpy/scipy that Slicer bundles, breaking Slicer or other extensions for the user. The user consents to installing scikit-image, not to changing numpy/scipy.
   ```
       if not slicer.util.confirmOkCancelDisplay(
@@ -59,7 +59,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Install with --no-deps after checking that numpy/scipy/imageio/etc. are already present, or pin a compatible version range and document the change in the confirmation dialog.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -6,6 +6,7 @@
 - Context: pull request 2459 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-12-01T05:23:02Z; cost $1.05
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -144,7 +145,7 @@ single; category packaging; raised by gemini; outcome after cross-examination: *
 - gemini on re-check: **real: no, minor**: In AutomatedLandmarking/CMakeLists.txt lines 22-25, `file(GLOB_RECURSE MVCNN_RESOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/Resources/mvcnn/*")` produces absolute paths inside `CMAKE_CURRENT_SOURCE_DIR`. In 3D Slicer's `slicerMacroBuildScriptedModule` (and `ctkMacroCompilePythonScript`), resource paths under `CMAKE_CURRENT_SOURCE_DIR` are converted to relative paths or handled by stripping `CMAKE_CURRENT_SOURCE_DIR` when copying to the build/install tree, though relative paths are more idiomatic in Slicer CMakeLists. Even if relative paths are cleaner practice, this is at most minor/info unless proven to fail in Slicer's macro.
 
 ### D8. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, minor)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, minor)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - gpt on re-check: **rating blocking**: FaceStandardization/FaceStandardization.py:720-721: "                outPath = outputDir / meshFile.name" and "                slicer.util.saveNode(meshNode, str(outPath))" support a conditional destructive overwrite; mvcnn/api.py:524-528 and deepmvlm/api.py:193-196 also establish persistent potentially readable facial landmarks. The reference-mesh gate limits the ordinary UI path; local permissions govern privacy exposure. Source revision, external payloads and catalog entry were not independently verified, and this is not a complete security audit.
 - gemini on re-check: **rating minor**: Checked AutomatedLandmarking/AutomatedLandmarking.py, AutomatedLandmarking/Resources/mvcnn/api.py, AutomatedLandmarking/Resources/mvcnn/deepmvlm/api.py, and FaceStandardization/FaceStandardization.py. There is no malicious behavior, hidden telemetry, or arbitrary code execution from untrusted sources; model downloads require explicit user confirmation (AutomatedLandmarking.py:652-676) and verify SHA-256 hashes (mvcnn/api.py:158-169, 385-388). The only safety-adjacent issues are loading legacy pickle-based PyTorch checkpoints with `weights_only=False` (deepmvlm/api.py:111, mitigated by SHA-256 verification of known models), leaving landmark text files in a shared temp folder (mvcnn/api.py:524-528, deepmvlm/api.py:194-209), and allowing batch standardization to overwrite files if inputDir == outputDir (FaceStandardization.py:720-721). These warrant a `minor` safety rating, not `blocking`.

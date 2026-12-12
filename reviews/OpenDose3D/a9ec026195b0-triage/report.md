@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. checkRequirements() pip-installs an unpinned list including packages Slicer bundles
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) `OpenDose3D/Logic/utils.py` line 111: The list at lines 118-121 contains 'scipy', 'pydicom', 'pillow', 'matplotlib', 'scikit-image', 'pymedphys', 'lmfit', 'reportlab', 'coverage', 'cpu-cores', 'sentry-sdk' with no version constraints, and line 135 calls `pip_install(pkg)` for each missing one. pip_install without pins can upgrade or downgrade packages that Slicer bundles (scipy, pydicom, pillow, matplotlib), breaking Slicer core and other extensions; pymedphys additionally pulls a large dependency tree. The code's own comments acknowledge this is bad practice.
   ```
   def checkRequirements():
@@ -40,7 +40,7 @@ single; category environment; raised by deepseek
   Suggestion: Do not install at import. Ask the user before installing anything, pin nothing that Slicer bundles, and prefer the Slicer PyTorch/extension-manager mechanisms for heavy dependencies.
 
 ### D2. pip installs run at module import via checkRequirements() in Logic/sentry.py
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) `OpenDose3D/Logic/sentry.py` line 6: Logic/sentry.py executes checkRequirements() at import time, and Logic/logging.py:5 (`from Logic import sentry`) is imported by OpenDose3D.py, Calibration.py, Gamma.py and OpenDose3DLesions.py. So merely loading the extension (or Slicer scanning the module) triggers package installation into Slicer's shared Python environment, for users who never open the module, with no confirmation dialog.
   ```
   from Logic.utils import checkRequirements
@@ -51,7 +51,7 @@ single; category environment; raised by deepseek
   Suggestion: Remove the module-level checkRequirements() call; import sentry_sdk lazily inside init()/extras() and report a clear error if it is missing, or gate installation behind an explicit user prompt.
 
 ### D3. Gate.generate recursively deletes a patient-named directory in the user-chosen output folder
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) `OpenDose3D/Logic/gate.py` line 37: patientName comes from the DICOM PatientName attribute (line 29-30) and is joined to the user-selected output directory; if a directory of that name already exists there it is removed recursively without confirmation. A user who points the output at an existing study/data folder that happens to contain a subfolder named like the patient loses that folder's contents.
   ```
           folderPatient = self.directory / patientName
@@ -62,7 +62,7 @@ single; category safety; raised by deepseek
   Suggestion: Never rmtree a user directory: create a uniquely named subfolder, or ask for confirmation before overwriting, and sanitise patientName with get_valid_filename before using it as a path component.
 
 ### D4. Sentry extras forward raw attachment content/name/url without anonymisation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) `OpenDose3D/Logic/sentry.py` line 36: Only the FileError and DICOMError branches anonymise; IOError stores the attachment verbatim as 'content', ConventionError as 'name', NetworkError as 'url' and the fallback branch as 'extra' (lines 66-69). Any caller that passes DICOM-derived text (patient name, file content, path) to `logger.critical(..., extras=sentry.extras(err, data))` in a prod-configured install sends it to the hardcoded sentry.io project. AGENTS.md:91 requires anonymising before logging at critical level.
   ```
           if isinstance(exception, IOError):
@@ -73,7 +73,7 @@ single; category safety; raised by deepseek
   Suggestion: Anonymise every branch (or drop the attachment entirely) before it reaches Sentry, and add a test asserting no raw attachment text is forwarded.
 
 ### D5. Unpinned runtime pip installs into Slicer's shared Python environment
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified, other lines) `OpenDose3D/Logic/utils.py` line 123: Logic/utils.py checkRequirements() installs a list of packages via slicer.util.pip_install whenever they are missing, with no version pins and no clear user confirmation. It runs at import time of Logic/sentry.py (line 8), which OpenDose3D.py imports via Logic.sentry, so installs can occur on module load. Unpinned installs can change or downgrade packages that Slicer bundles (e.g., scipy, scikit-image, pydicom), affecting other extensions.
   ```
       for pkg in spectList:
@@ -85,7 +85,7 @@ single; category environment; raised by haiku
   Suggestion: Pin versions compatible with Slicer's bundled packages, ask the user before installing, and avoid installing at import time (sentry.py:8).
 
 ### D6. anonymizePath is broken: missing imports and an always-true OS condition
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `OpenDose3D/Logic/vtkutils.py` line 130: vtkutils.py imports only numpy, vtk and vtk.util.numpy_support, so `platform` and `re` are undefined and the call raises NameError; additionally `os == 'Darwin' or 'Linux'` is always truthy, so the Windows branch is dead. The helper that Logic/sentry.py:44 relies on to strip user names from paths before sending them to Sentry therefore never anonymises anything — it raises inside the error-reporting path instead.
   ```
   def anonymizePath(path):
@@ -97,15 +97,15 @@ single; category safety; raised by deepseek
   Suggestion: Import platform and re, use `os == 'Darwin' or os == 'Linux'`, and cover it with a unit test (the existing sentryTest only exercises the non-prod short-circuit).
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Broad exception handler swallows all errors and only prints them
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`MassVision/MassVisionLib/Logic.py:6`](https://github.com/jamzad/SlicerMassVision/blob/fc5795105bba201ac2c5461b31c7eeed8ae87b43/MassVision/MassVisionLib/Logic.py#L6): Any operation wrapped in show_wait_message that fails returns None silently; the user sees the wait dialog close and no result, with the traceback only in the Python console. Downstream code then operates on None, producing confusing secondary failures instead of a reported error.
   ```
   try:
@@ -47,7 +47,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Avoid setting the backend globally at import. Use the warnings.catch_warnings() context manager around the LDA loop.
 
 ### D2. Model and PCA pipelines loaded with pickle.load from user-selected files
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MassVision/MassVisionLib/Logic.py:2972`](https://github.com/jamzad/SlicerMassVision/blob/fc5795105bba201ac2c5461b31c7eeed8ae87b43/MassVision/MassVisionLib/Logic.py#L2972): The 'Import Model Pipeline' feature (MassVision.py:2977 file dialog, documented in docs/source/AI Model Deployment.rst) unpickles an arbitrary .pkl chosen by the user; the same happens for PCA projections at Logic.py:1087. A shared or downloaded pipeline file executes arbitrary Python in the Slicer process with the user's privileges. Users are likely to exchange trained models, so this is a realistic path to code execution.
   ```
   model_type, pipeline, class_order, reference_mz, model_report = pickle.load(f)
@@ -61,7 +61,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Document that pickle files must be trusted, or switch to a safe format (JSON for metadata, joblib/skops for sklearn models with a trusted-type check). Also apply to pca_import (Logic.py:1087) and MassVision.py file dialogs at 1260 and 2977.
 
 ### D3. TIC temp file next to user data is overwritten and deleted
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`MassVision/MassVisionLib/Logic.py:3075`](https://github.com/jamzad/SlicerMassVision/blob/fc5795105bba201ac2c5461b31c7eeed8ae87b43/MassVision/MassVisionLib/Logic.py#L3075): RawFileLoad derives tic_filename from the user's imzML path (.nrrd with the same base name), writes the TIC into it, and then calls os.remove on it. If the user already has a file with that name (e.g. a previously exported sample.nrrd beside sample.imzML), it is silently overwritten and then deleted, causing data loss. The cleanup also runs after loadVolume, so a failure in between leaves the file behind.
   ```
   tic_filename = os.path.splitext(filePath)[0]+'.nrrd'
@@ -72,7 +72,7 @@ single; category safety; raised by haiku
   Suggestion: Write the TIC to a tempfile.mkstemp/ temporary directory, or check for existence and refuse to overwrite, and remove only files the code created (use try/finally).
 
 ### D4. Third-party packages installed with pip_install at module import, without asking the user
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MassVision/MassVisionLib/Logic.py:6`](https://github.com/jamzad/SlicerMassVision/blob/fc5795105bba201ac2c5461b31c7eeed8ae87b43/MassVision/MassVisionLib/Logic.py#L6): Logic.py is imported in MassVisionWidget.setup() (MassVision.py:124), so simply opening the MassVision module triggers pip installs of matplotlib, pillow, scikit-learn, pandas, tqdm, h5py and curl_cffi (lines 9, 21, 27, 44, 50, 64, 91) into Slicer's shared Python environment. Any of these can pull newer numpy/scipy/pandas wheels and break other extensions or Slicer itself, for a user who only clicked on the module. MassVision.py:16-20 does the same for pandas at module-file import.
   ```
   try:
@@ -92,7 +92,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Move installs into the widget setup or the first action that needs them, and ask the user for confirmation. Use slicer.packaging.pip_ensure with a clear requester string, and list the packages in the documentation.
 
 ### D5. pip_ensure pins typing-extensions>=4.16.0 and pulls anndata/scanpy/scikit-misc into Slicer's environment
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MassVision/MassVisionLib/Logic.py:4731`](https://github.com/jamzad/SlicerMassVision/blob/fc5795105bba201ac2c5461b31c7eeed8ae87b43/MassVision/MassVisionLib/Logic.py#L4731): typing-extensions is bundled with Slicer's Python and used by many packages; requiring >=4.16.0 can upgrade it in place. anndata/scanpy/scikit-misc are unpinned and will resolve against whatever numpy/pandas/scipy versions pip finds, potentially upgrading or downgrading Slicer-bundled packages. This runs the first time a user inspects or imports an .h5ad file, with no size or consent prompt.
   ```
   slicer.packaging.pip_ensure(
@@ -109,15 +109,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Confirm the resolved versions against the target Slicer's bundled packages. Document the packages installed, or ask the user first.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

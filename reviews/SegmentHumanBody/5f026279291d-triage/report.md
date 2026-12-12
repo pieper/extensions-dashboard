@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Bundling GUI libraries via opencv-python
-partial; category environment; raised by deepseek, flash-lite
+partial; category environment; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentHumanBody/SegmentHumanBody.py:371`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L371): opencv-python ships its own Qt libraries; installing it into Slicer's environment can cause Qt symbol clashes and crashes in Slicer itself and in other extensions. The policy explicitly requires opencv-python-headless instead.
   ```
   slicer.util.pip_install("opencv-python")
@@ -41,7 +41,7 @@ partial; category environment; raised by deepseek, flash-lite
   Suggestion: Use opencv-python-headless instead of opencv-python.
 
 ### D2. Unsafe PyTorch/nnunetv2 installation via pip
-partial; category environment; raised by flash-lite, haiku
+partial; category environment; raised by flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **flash-lite** (blocking, high confidence, quote verified) [`SegmentHumanBody/SegmentHumanBody.py:172`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L172): Installing `nnunetv2` directly via pip inside Slicer can pull PyPI dependencies including PyTorch, which violates Slicer policy requiring PyTorch to be managed exclusively via PyTorchUtils.
   ```
   slicer.util.pip_install("nnunetv2")
@@ -59,7 +59,7 @@ partial; category environment; raised by flash-lite, haiku
   Suggestion: Use the NNUNet extension's install logic for nnunetv2 with torch pins handled by PyTorchUtils, use opencv-python-headless, and check each package against Slicer's bundled versions before installing.
 
 ### D3. nnunetv2 and totalsegmentator are pip-installed and pull torch from PyPI
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified, other lines) [`SegmentHumanBody/SegmentHumanBody.py:103`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L103): The module imports nnunetv2 and totalsegmentator and installs them with slicer.util.pip_install when missing. Both packages declare torch as a dependency, so pip resolves torch from PyPI into Slicer's shared environment, bypassing the PyTorch extension/PyTorchUtils that the catalog entry declares as a build dependency. This can replace or shadow the Slicer-managed torch and break other extensions for users who never open this module.
   ```
           try:
@@ -68,7 +68,7 @@ single; category environment; raised by deepseek
   Suggestion: Remove nnunetv2/totalsegmentator from the runtime install path, or install them with --no-deps and obtain torch only through PyTorchUtils as the policy requires.
 
 ### D4. Blocking input() prompts in a GUI application
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentHumanBody/models/sam/build_sam.py:182`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/models/sam/build_sam.py#L182): build_sam.py asks for confirmation on stdin and then calls urllib.request.urlretrieve. Inside Slicer there is no usable stdin, so this either hangs the GUI thread or raises EOFError; the download also has no progress reporting or checksum.
   ```
           cmd = input("Download sam_vit_b_01ec64.pth from facebook AI? [y]/n: ")
@@ -76,7 +76,7 @@ single; category soundness; raised by deepseek
   Suggestion: Replace with slicer.util.confirmOkCancelDisplay and a background download with progress, or ship the checkpoint via the extension's download mechanism.
 
 ### D5. CMake installs only part of the model tree the module reads
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentHumanBody/CMakeLists.txt:9`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/CMakeLists.txt#L9): The resource list covers models/sam/* and models/bone_sam.pth only. The module resolves models/segment_any_muscle, models/ct_segmentation and models/sam2_annotation_tool through resourcePath("UI") + "/../../models/..." (e.g. SegmentHumanBody.py:760-761), and those directories are never installed, so the muscle, CT and SAM2 features fail in an installed build. models/utils.py and models/efficientnet.py are also not installed despite being imported by models/efficientnet.py.
   ```
   set(MODULE_PYTHON_RESOURCES
@@ -87,7 +87,7 @@ single; category packaging; raised by deepseek
   Suggestion: Add every directory/file the module imports or opens to MODULE_PYTHON_RESOURCES (or install the models tree wholesale), and verify from a packaged build.
 
 ### D6. Hardcoded developer path in os.system call
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentHumanBody/SegmentHumanBody.py:1197`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L1197): The muscle/fat prediction path points at the author's own Windows home directory, so it fails for every other user and on macOS/Linux. It also shells out to whatever 'python' is on PATH rather than Slicer's interpreter, and the return code is ignored so the failure is silent.
   ```
   os.system("python C:/Users/zafry/SlicerSegmentHumanBody/SegmentHumanBody/models/ct_segmentation/predict_muscle_fat.py")
@@ -100,7 +100,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Call the script in-process via the module path, use the Slicer Python executable (sys.executable) with an argument list via subprocess, and drop the hardcoded user path.
 
 ### D7. Large binaries committed to the repository
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SegmentHumanBody/CMakeLists.txt:30`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/CMakeLists.txt#L30): bone_sam.pth (46 MB), segment_any_muscle/segmentanymuscle.pth (56 MB) and an 18 MB Miniconda3-latest-MacOSX-arm64.sh installer are committed. This bloats every clone and the extension package, and the Miniconda installer is a redistributable binary that should not ship inside a Slicer extension.
   ```
     models/bone_sam.pth
@@ -114,7 +114,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Remove the installer and fetch model weights on demand with checksums, as the module already does for other models.
 
 ### D8. Model and code downloads from Google Drive and GitHub at widget init without integrity checks
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`SegmentHumanBody/SegmentHumanBody.py:306`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L306): On first open the module clones the repo over the network and downloads several checkpoints (breast VNet, CT nnU-Net, SLM-SAM2) from Google Drive with no hash or signature check. The checkpoints are loaded with torch.load and pickle in-process. A tampered or swapped Drive file would run in the user's Slicer. Each download is behind a confirm dialog, which limits the exposure. Consider pinning revisions and checking SHA-256 for every artifact.
   ```
   git.Repo.clone_from("https://github.com/mazurowski-lab/SlicerSegmentHumanBody", copyFolder)
@@ -124,7 +124,7 @@ single; category safety; raised by haiku
   Suggestion: Pin the clone to a commit SHA, verify checksums for each downloaded weight, and prefer safetensors or weights_only=True loading.
 
 ### D9. Model weights downloaded without integrity verification and loaded with torch.load
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`SegmentHumanBody/SegmentHumanBody.py:318`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L318): Weights are fetched from Google Drive with no checksum or signature check, then deserialized in models/sam/build_sam.py:215 with torch.load(f) without weights_only=True. A substituted or tampered .pth file executes arbitrary Python in the Slicer process with the user's privileges. The same pattern appears in models/utils.py:377 via model_zoo.load_url over plain http.
   ```
   gdown.download(url, output, quiet=False)
@@ -132,7 +132,7 @@ single; category safety; raised by deepseek
   Suggestion: Pin a SHA-256 for each checkpoint and verify after download, and load with torch.load(..., weights_only=True) or map_location plus a safe state-dict loader.
 
 ### D10. Multiple packages installed into the shared environment at runtime
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`SegmentHumanBody/SegmentHumanBody.py:103`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L103): timm, einops, gdown, blosc2, pandas and pywintypes are all imported and pip-installed on demand into Slicer's shared Python. Each install mutates the environment for every extension and can pin or upgrade numpy/scipy/pillow as transitive dependencies. pywintypes is also not a valid PyPI distribution name (pywin32 provides it), so that install path is broken.
   ```
           try:
@@ -141,7 +141,7 @@ single; category environment; raised by deepseek
   Suggestion: Bundle what is needed in the extension's own wheel/venv, or document and gate each install behind an explicit confirmation dialog; fix the pywintypes import to pywin32.
 
 ### D11. Non-commercial license and missing third-party license texts
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:10`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/CMakeLists.txt#L10): CC BY-NC 4.0 permits redistribution but forbids commercial use, so users and clinical deployments must be told. The bundled Meta SAM/SAM2 sources are Apache-2.0 (headers say 'licensed under the license found in the LICENSE file in the root directory of this source tree') but no Apache-2.0 text is included, and the license of the bundled .pth weights and the Miniconda installer is not stated.
   ```
   set(EXTENSION_DESCRIPTION "SegmentHumanBody aims to asist its users in segmenting MRI medical data on 3D Slicer by integrating varios deep learning models developed by Mazurowski Lab. SegmentHumanBody has CC BY-NC 4.0 license which does not allow commercial use.")
@@ -149,7 +149,7 @@ single; category license; raised by deepseek
   Suggestion: Add the Apache-2.0 text for the bundled SAM/SAM2 code, state the license of each model checkpoint, and surface the non-commercial restriction in the README and module UI.
 
 ### D12. Runtime installation of remote source archive
-single; category safety; raised by flash-lite
+single; category safety; raised by flash-lite; outcome after cross-examination: **not re-checked**
 - **flash-lite** (major, high confidence, quote verified) [`SegmentHumanBody/SegmentHumanBody.py:353`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L353): Downloading and installing arbitrary code archives from GitHub via pip at runtime without user consent verification or integrity checks poses security and stability risks.
   ```
   slicer.util.pip_install("https://github.com/facebookresearch/segment-anything/archive/6fdee8f2727f4506cfbbe553e23b895e27956588.zip")
@@ -157,7 +157,7 @@ single; category safety; raised by flash-lite
   Suggestion: Declare external dependencies properly in CMake and packaging rather than installing via zip URL at runtime.
 
 ### D13. createFeatures deletes every file in a folder without checking its contents
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`SegmentHumanBody/SegmentHumanBody.py:834`](https://github.com/mazurowski-lab/SlicerSegmentHumanBody/blob/5f026279291d2980a01274a0d0aaa6c1a4d68960/SegmentHumanBody/SegmentHumanBody.py#L834): The code unconditionally removes all files matching * in featuresFolder. If that folder is ever configured to a user directory (or the default resolves outside a temp dir), user data is destroyed without confirmation. I could not verify where featuresFolder is set, so the blast radius is unconfirmed.
   ```
           oldFeatureFiles = glob.glob(self.featuresFolder + "/*")
@@ -167,15 +167,15 @@ single; category safety; raised by deepseek
   Suggestion: Use a dedicated temporary directory created with tempfile.mkdtemp(), or restrict deletion to files matching the expected *_features.pkl pattern.
 
 ### D14. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D15. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D16. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

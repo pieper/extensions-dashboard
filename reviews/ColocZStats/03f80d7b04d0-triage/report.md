@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Every non-TIFF volume loaded afterwards triggers a modal warning from a global scene observer
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ColocZStats/ColocZStats.py:767`](https://github.com/ChenXiang96/SlicerColoc-Z-Stats/blob/03f80d7b04d0f2ae430a70184734334443388c4a/ColocZStats/ColocZStats.py#L767): onNodeAdded is registered on vtkMRMLScene.NodeAddedEvent (line 119) and calls createVolumesForChannels for every volume node added to the scene. Once the module widget has been created, loading any NIfTI, DICOM, MHA, NRRD-without-extension or other volume in any module pops a blocking 'TIFF format Image required.' message box. This interferes with normal Slicer workflows unrelated to the extension.
   ```
   if not (filename.endswith(".tif") or filename.endswith(".tiff")):
@@ -39,7 +39,7 @@ single; category soundness; raised by deepseek
   Suggestion: Only react to volumes the user intentionally added through this module, and report format problems non-modally (status bar) or only when the module is visible.
 
 ### D2. Full analysis, including headless-browser export, runs synchronously on the GUI thread
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ColocZStats/ColocZStats.py:349`](https://github.com/ChenXiang96/SlicerColoc-Z-Stats/blob/03f80d7b04d0f2ae430a70184734334443388c4a/ColocZStats/ColocZStats.py#L349): onComputeButtonClicked calls computeStats directly; inside, cropping, thresholding, Venn drawing, holoviews/bokeh rendering via selenium (hv.save at 1437, 1697, 1724, 1752) and Excel writing all execute in the Qt main thread with no progress bar and no cancellation. Slicer freezes for the duration (the README itself says 'a few seconds to a few minutes' at README.md:31), so the application appears hung and users may force-quit and lose work. hv.save with fmt='png' also needs a ChromeDriver that the README tells users to install manually (README.md:15) and fails obscurely if missing.
   ```
           self.logic.computeStats(self)
@@ -47,7 +47,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the computation in a CLI-node/cliRequest or at least in a worker thread with progress and a busy cursor; render PNGs with a backend that does not require an external browser driver, and report a clear error if the driver is unavailable.
 
 ### D3. Originally loaded volume node is removed from the scene without asking
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ColocZStats/ColocZStats.py:909`](https://github.com/ChenXiang96/SlicerColoc-Z-Stats/blob/03f80d7b04d0f2ae430a70184734334443388c4a/ColocZStats/ColocZStats.py#L909): As soon as a multi-channel TIFF is loaded (or on any volume add via the scene observer), createVolumesForChannels removes the node the user just loaded and replaces it with per-channel volumes; the same happens on error paths (lines 837, 851, 869, 879). Any intensity edits, display settings, transforms or other work attached to that node are lost with no confirmation and no undo, and the removal happens even when the user is working in another module (see the NodeAdded observer).
   ```
   if not node in channelVolumeList:
@@ -56,7 +56,7 @@ single; category safety; raised by deepseek
   Suggestion: Ask the user before replacing the loaded volume (or keep the original node and hide it), and report explicitly what was removed.
 
 ### D4. Results written to fixed paths in defaultScenePath, overwriting existing files without confirmation
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ColocZStats/ColocZStats.py:1102`](https://github.com/ChenXiang96/SlicerColoc-Z-Stats/blob/03f80d7b04d0f2ae430a70184734334443388c4a/ColocZStats/ColocZStats.py#L1102): The ROI JSON, Venn JPEG, 2D-histogram PNG/HTML (1390, 1436, 1443, 1696, 1723, 1751) and the Excel workbook (1503, 1822) are written into slicer.app.defaultScenePath with names derived from the volume name. Running the computation again, or on a stack with the same name, silently overwrites previous results, including any unrelated file that happens to have the same name in that folder. If defaultScenePath is empty (unsaved scene), the path degenerates to a root-level path such as "/<name> Statistics.xlsx" and the write fails with an unhandled exception. A renamed volume containing '/' also redirects output to another directory.
   ```
   jsonFileName = slicer.app.defaultScenePath + "/" + imageName + " ROI Information.mrk.json"
@@ -71,7 +71,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Sanitize names used in file paths (strip path separators), warn before overwriting, or write into a timestamped subfolder.
 
 ### D5. Three-channel label for channel 3 is chosen with the wrong condition
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified, other lines) [`ColocZStats/ColocZStats.py:1204`](https://github.com/ChenXiang96/SlicerColoc-Z-Stats/blob/03f80d7b04d0f2ae430a70184734334443388c4a/ColocZStats/ColocZStats.py#L1204): The name of ChannelLabel3_in_csv tests imageName against selectedChannelLabel2 instead of selectedChannelLabel3. If channel 2's label contains the image name but channel 3's does not, the channel 3 column name is wrong. The result is an incorrect name in the spreadsheet, the scatter-plot axis labels, and the file names of the 2D histograms.
   ```
   if imageName in selectedChannelLabel2:
@@ -82,15 +82,15 @@ single; category soundness; raised by haiku
   Suggestion: Change the condition to 'if imageName in selectedChannelLabel3:'.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

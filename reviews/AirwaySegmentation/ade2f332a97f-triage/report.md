@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license file or license terms anywhere in the repository
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`AirwaySegmentationCLI/AirwaySegmentationCLI.xml:8`](https://github.com/Slicer/SlicerAirwaySegmentation/blob/ade2f332a97fc4dae460fa306d5f667ad019f00b/AirwaySegmentationCLI/AirwaySegmentationCLI.xml#L8): The repository root listing contains only CMakeLists.txt, README.md, AirwaySegmentation-ICON.png, Screenshot01.jpg and the two module folders — no LICENSE/COPYING/License.txt. README.md has no licensing section, and the CLI XML declares an empty <license/> element. The only terms-like statement is the BWH header in the C++ file, which says 'All Rights Reserved' and points to a License.txt that does not exist in the repository. Per the index admission requirement on clear distribution permission, missing terms block approval: users and packagers cannot tell under what terms the extension, its XML description and its bundled test data may be redistributed.
   ```
   <license/>
@@ -41,7 +41,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add an explicit LICENSE file (for example Apache-2.0 or BSD, as used by other Slicer extensions) and fill the <license> element in the CLI XML.
 
 ### D2. Existing segments of a user-selected output segmentation node are silently deleted
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AirwaySegmentation/AirwaySegmentation.py:324`](https://github.com/Slicer/SlicerAirwaySegmentation/blob/ade2f332a97fc4dae460fa306d5f667ad019f00b/AirwaySegmentation/AirwaySegmentation.py#L324): The Outputs selector (AirwaySegmentation.ui lines 93-123) allows choosing any existing vtkMRMLSegmentationNode. If a user picks a segmentation that already contains their own segments (for example a vessel or lung mask), clicking Apply erases all of them with no confirmation, no undo and no warning before the new airway label map is imported. This is unintended destruction of user work within the scene.
   ```
         # Convert result to segmentation node
@@ -56,11 +56,11 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Run the CLI asynchronously with a progress callback, or document the blocking behavior.
 
 ### D3. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Five-fold CPU inference runs on the GUI thread with no progress or cancel
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerStrokeSegmentator/SlicerStrokeSegmentator.py:184`](https://github.com/parvezamu/SlicerStrokeSegmentator/blob/fe24232e16a0c2ae729ac9420e45655331d93a07/SlicerStrokeSegmentator/SlicerStrokeSegmentator.py#L184): onApply calls self.logic.runSegmentation(node) directly, which blocks in subprocess.run for the whole five-fold ensemble on CPU (line 351 forces '-device cpu'). Slicer's UI is frozen for the entire run (likely tens of minutes to hours), the user cannot cancel, and there is no progress reporting, so users may force-quit Slicer and lose scene state.
   ```
           self.applyBtn.enabled = False
@@ -41,7 +41,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run inference in a worker thread (e.g. a slicer.util.ProgressDialog with a CLI-style worker or a QThread) and offer cancellation; consider exposing GPU device selection.
 
 ### D2. Hard-coded trainer name does not match the documented model directory, so the model is never found
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerStrokeSegmentator/SlicerStrokeSegmentator.py:20`](https://github.com/parvezamu/SlicerStrokeSegmentator/blob/fe24232e16a0c2ae729ac9420e45655331d93a07/SlicerStrokeSegmentator/SlicerStrokeSegmentator.py#L20): MODEL_SUBDIR is built from TRAINER, so missingModelFiles() looks for Dataset001_StrokeT1w/nnUNetTrainerImprovedLossCheckpoints__nnUNetPlans__3d_fullres. README lines 27 and 114 tell users the trainer is nnUNetTrainerBCEDice and to name the folder nnUNetTrainerBCEDice__nnUNetPlans__3d_fullres. Following the README exactly, modelAvailable() is always False, the user gets 'Model not found or incomplete' and the module can never segment anything; even with a matching folder, `-tr nnUNetTrainerImprovedLossCheckpoints` would fail because no such trainer class is provided.
   ```
   DATASET = "Dataset001_StrokeT1w"
@@ -56,7 +56,7 @@ partial; category soundness; raised by deepseek, haiku
   ```
 
 ### D3. License for the required model weights is not stated
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`README.md:230`](https://github.com/parvezamu/SlicerStrokeSegmentator/blob/fe24232e16a0c2ae729ac9420e45655331d93a07/README.md#L230): The extension cannot do anything without the five checkpoints, yet no license or terms of use are given for them (the Hugging Face model card is not described here). Users and downstream packagers therefore have no stated permission to use or redistribute the weights, and the README explicitly disclaims the Apache-2.0 terms for them.
   ```
   The separate SlicerStrokeSegmentator extension source code is released under the Apache License, Version 2.0, as specified in its source repository. That license should not automatically be assumed to apply to the pretrained model weights.
@@ -68,7 +68,7 @@ partial; category license; raised by deepseek, haiku
   ```
 
 ### D4. Long CPU inference runs synchronously on the GUI thread
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SlicerStrokeSegmentator/SlicerStrokeSegmentator.py:362`](https://github.com/parvezamu/SlicerStrokeSegmentator/blob/fe24232e16a0c2ae729ac9420e45655331d93a07/SlicerStrokeSegmentator/SlicerStrokeSegmentator.py#L362): subprocess.run blocks until nnUNetv2_predict finishes five folds on CPU (-device cpu, line 351). Only one processEvents() call precedes it, so Slicer's UI will freeze for the entire run, with no progress, no cancel option, and possibly a 'not responding' prompt from the OS. Running it with QProcess or a worker thread with progress reporting would avoid this.
   ```
   result = subprocess.run(
@@ -80,7 +80,7 @@ single; category soundness; raised by haiku
   ```
 
 ### D5. Required NNUNet/nnunetv2 dependency is not declared
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:11`](https://github.com/parvezamu/SlicerStrokeSegmentator/blob/fe24232e16a0c2ae729ac9420e45655331d93a07/CMakeLists.txt#L11): The module only works if nnunetv2 (and PyTorch) are present in Slicer's Python, which the README obtains by installing the NNUNet extension (README lines 40-56). With EXTENSION_DEPENDS 'NA' and empty build_dependencies, a user who installs only StrokeSegmentator gets the runtime error 'nnUNetv2_predict was not found in Slicer's Python environment' (module lines 321-326) and the catalog does not pull in the dependency.
   ```
   set(EXTENSION_DEPENDS "NA")
@@ -88,19 +88,19 @@ single; category packaging; raised by deepseek
   Suggestion: Declare the NNUNet extension in EXTENSION_DEPENDS and build_dependencies (and in the module's parent.dependencies) so the dependency is installed and built in the right order.
 
 ### D6. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D7. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

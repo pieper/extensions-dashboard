@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Runtime pip install into Slicer's shared Python environment (einops==0.6.1)
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`Easy_fusion/Easy_fusion.py:2882`](https://github.com/4burakfe/SlicerPETReviewCompare/blob/527d4bfdd55a65c980e2920ea616370a3325acc3/Easy_fusion/Easy_fusion.py#L2882): A search of Easy_fusion found slicer.util.pip_install(requirement) at Easy_fusion.py:2882, and filters.py:65 defines FILTER_EINOPS_REQUIREMENT = "einops==0.6.1". This installs a pinned third-party package into Slicer's shared Python environment, which persists for users and other extensions. I did not read the surrounding lines, so whether the user is explicitly asked first (and whether this can run at import/startup) is unverified; if it runs without confirmation, it violates the index's environment policy.
   ```
   slicer.util.pip_install(requirement)
@@ -36,11 +36,11 @@ single; category environment; raised by deepseek
   Suggestion: Show an explicit confirmation dialog naming the package and version before installing, never install at import/startup, and avoid an exact pin unless required; document the install in the README.
 
 ### D2. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D3. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Existing weights are deleted before the new download is known to succeed
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`DentalSegmentator/DentalSegmentatorLib/PythonDependencyChecker.py:135`](https://github.com/gaudot/SlicerDentalSegmentator/blob/d25a19b7fcb59724a0faedf775f885d187880f56/DentalSegmentator/DentalSegmentatorLib/PythonDependencyChecker.py#L135): getLatestReleaseUrl() returns None when PyGithub is unavailable or the API call fails (lines 65-77), and session.get(None) then raises inside the try block. By that point the existing weights (including ones the user installed manually per README.md:298-318) have already been deleted, so a transient GitHub API failure leaves the user with no model and a generic error.
   ```
           if self.destWeightFolder.exists():
@@ -51,7 +51,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Download to a temporary directory, verify and extract it there, then swap it in atomically. Keep the old weights on failure.
 
 ### D2. Model weights downloaded at runtime have no stated license or terms
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`README.md:52`](https://github.com/gaudot/SlicerDentalSegmentator/blob/d25a19b7fcb59724a0faedf775f885d187880f56/README.md#L52): The extension code is Apache-2.0, but the model weights it downloads from GitHub releases and the Zenodo record have no license text in this repository. Users and redistributors cannot tell whether the weights may be used commercially or redistributed. The README asks only for citation. The rights should be confirmed and stated.
   ```
   - **Training dataset:** 470 dento-maxillo-facial CT and CBCT scans.
@@ -59,7 +59,7 @@ single; category license; raised by haiku
   Suggestion: Add the license for the pretrained weights (for example the Zenodo record's license) to the README and the release notes.
 
 ### D3. PyGithub is pip-installed into Slicer's shared Python environment without asking, just by opening the module
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DentalSegmentator/DentalSegmentatorLib/PythonDependencyChecker.py:171`](https://github.com/gaudot/SlicerDentalSegmentator/blob/d25a19b7fcb59724a0faedf775f885d187880f56/DentalSegmentator/DentalSegmentatorLib/PythonDependencyChecker.py#L171): SegmentationWidget.__init__ constructs PythonDependencyChecker() (SegmentationWidget.py:170), whose __init__ calls _ensurePipDependencies (line 47), which runs slicer.util.pip_install("PyGithub") (line 182) with no confirmation. Any user who merely opens the module modifies Slicer's shared site-packages; PyGithub pulls in cryptography, cffi, pynacl, pyjwt and may upgrade requests/urllib3 that Slicer bundles, which can break other extensions and DICOM networking for users who never run a segmentation.
   ```
       def _ensurePipDependencies(self):
@@ -77,7 +77,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Remove the GitHub dependency and use requests against the release API, which Slicer already bundles. Otherwise install only when the user clicks Apply and after a confirmation dialog.
 
 ### D4. Weights-update prompt ignores the user's answer: QMessageBox return value used as a boolean
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DentalSegmentator/DentalSegmentatorLib/PythonDependencyChecker.py:53`](https://github.com/gaudot/SlicerDentalSegmentator/blob/d25a19b7fcb59724a0faedf775f885d187880f56/DentalSegmentator/DentalSegmentatorLib/PythonDependencyChecker.py#L53): qt.QMessageBox.question returns a StandardButton value (Yes=16384, No=65536); both are non-zero and therefore truthy in Python. The condition is always true, so a user who clicks 'No' still gets downloadWeights() called, which rmtree's the existing weights folder and re-downloads hundreds of MB. The dialog is effectively decorative and the user's explicit refusal is overridden.
   ```
           elif self.areWeightsOutdated():
@@ -98,19 +98,19 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Compare the result explicitly, for example 'if qt.QMessageBox.question(...) == qt.QMessageBox.Yes:', and avoid deleting existing weights until a replacement has been downloaded and verified.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

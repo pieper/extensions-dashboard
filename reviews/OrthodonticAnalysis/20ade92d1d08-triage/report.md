@@ -28,14 +28,14 @@
 ## Disagreements (start here)
 
 ### D1. No license file found in the repository
-partial; category license; raised by flash-lite, haiku
+partial; category license; raised by flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **flash-lite** (major, high confidence, quote no quote) no file cited: The repository lacks any license file (such as LICENSE or COPYING), which is required to clearly establish distribution permissions for users and downstream packagers.
   Suggestion: Add a standard open-source license file (e.g., MIT, Apache-2.0) to the repository root.
 - **haiku** (blocking, medium confidence, quote no quote) no file cited: The repository listing (root and OrthodonticAnalysis/) has no LICENSE or COPYING file, and a search for license or copyright terms returned no matches. Under the index policy, missing distribution terms block approval. Please add an OSI-style license file to the source repository, or identify the license that already covers it.
   Suggestion: Add a LICENSE file to the source repository and state the license in the README and CMakeLists.
 
 ### D2. No license file or license statement anywhere in the repository
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/OrthodonticAnalysis/SlicerOrthodonticAnalysis/blob/20ade92d1d083da5587a1d3529d89596ff29641b/README.md#L1): The repository contains no LICENSE/COPYING file (verified by listing all files) and a case-insensitive search for 'license|copyright|GPL|MIT|Apache|BSD' across all text files returned no matches. Without terms, the extension cannot be redistributed through the Slicer extension catalog or bundled into Slicer packages, so the distribution-permission admission requirement is unmet.
   ```
   # Orthodontic analysis
@@ -45,7 +45,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file (any OSI-approved or otherwise permissive license is acceptable) and reference it from README.md and the module helpText/acknowledgementText.
 
 ### D3. Catalog entry tracks a moving branch and the legacy .s4ext points elsewhere
-severity dispute; category packaging; raised by deepseek, haiku
+severity dispute; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, high confidence, quote verified) [`OrthodonticAnalysis.s4ext:9`](https://github.com/OrthodonticAnalysis/SlicerOrthodonticAnalysis/blob/20ade92d1d083da5587a1d3529d89596ff29641b/OrthodonticAnalysis.s4ext#L9): The .s4ext points at a different repository URL than the catalog entry (https://github.com/OrthodonticAnalysis/SlicerOrthodonticAnalysis), uses category 'Orthodontic' while the module and catalog use 'Orthodontics', and sets the homepage to a YouTube link. The index does not consume .s4ext, so this is informational, but it is confusing for contributors.
   ```
   scmurl https://github.com/OrthodonticAnalysis/orthodontic-analysis-slicer-extension.git
@@ -59,7 +59,7 @@ severity dispute; category packaging; raised by deepseek, haiku
   Suggestion: Pin scm_revision to a commit hash in the catalog entry, and remove or update the legacy .s4ext file in the source repository.
 
 ### D4. Parameter-node observer is re-added inside its own callback, doubling observers on every GUI change
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OrthodonticAnalysis/OrthodonticAnalysis.py:273`](https://github.com/OrthodonticAnalysis/SlicerOrthodonticAnalysis/blob/20ade92d1d083da5587a1d3529d89596ff29641b/OrthodonticAnalysis/OrthodonticAnalysis.py#L273): updateGUIFromParameterNode is itself the ModifiedEvent observer registered in setParameterNode (line 231), yet it adds another observer for the same event/callback at line 274 on every invocation. VTK does not de-duplicate observers, so each parameter-node modification triggers k callbacks that each add one more observer, roughly doubling the observer count per interaction. After a few dozen GUI actions (changing analysis type, picking points, editing the report folder) the module's GUI update runs an exponentially growing number of times and Slicer becomes unresponsive; exit() removes only one observer.
   ```
     self.ui.inputPointsSelector.setCurrentNode(self._parameterNode.GetNodeReference("InputPoints"))
@@ -74,7 +74,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Remove the duplicate addObserver, since setParameterNode (line 231) already observes the node.
 
 ### D5. onInputPointsModified dereferences a None parameter node when the scene is closed
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OrthodonticAnalysis/OrthodonticAnalysis.py:321`](https://github.com/OrthodonticAnalysis/SlicerOrthodonticAnalysis/blob/20ade92d1d083da5587a1d3529d89596ff29641b/OrthodonticAnalysis/OrthodonticAnalysis.py#L321): onSceneStartClose calls setParameterNode(None) (line 190), and setParameterNode unconditionally calls self.onInputPointsModified() at line 235 after assigning self._parameterNode = None. onInputPointsModified has no None guard, so closing the scene raises AttributeError: 'NoneType' object has no attribute 'GetParameter' and prints a traceback to the Python console every time a scene is closed while the module is loaded.
   ```
     def onInputPointsModified(self, caller=None, event=None):
@@ -84,7 +84,7 @@ single; category soundness; raised by deepseek
   Suggestion: Add 'if self._parameterNode is None: return' at the start of onInputPointsModified, or only call it from setParameterNode when inputParameterNode is not None.
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

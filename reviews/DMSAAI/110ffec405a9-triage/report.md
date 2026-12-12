@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Downloaded weights are loaded with an unguarded torch.load fallback (possible pickle code execution)
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DMSAAI/DMSAAILib/networks.py:96`](https://github.com/4burakfe/SlicerDMSAAI/blob/110ffec405a958b8cbcbbf0c5bb3c11b63f5c0c0/DMSAAI/DMSAAILib/networks.py#L96): The common path is safe, but if unpickling with weights_only=True raises TypeError (torch older than 1.13, and any TypeError raised inside the unpickler), the same file is re-loaded as a full pickle through the second call. The files come from a network download (see next finding), so a modified .pth could run arbitrary Python in the Slicer process on such setups.
   ```
       try:
@@ -47,7 +47,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Check torch.__version__ (or inspect the signature) before choosing the call, and do not fall back to the unrestricted pickle load for any other exception.
 
 ### D2. License of the downloaded model weights is not stated
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`LICENSE.txt:1`](https://github.com/4burakfe/SlicerDMSAAI/blob/110ffec405a958b8cbcbbf0c5bb3c11b63f5c0c0/LICENSE.txt#L1): The extension's MIT license covers only the wrapper code. The ~140 MB weights are fetched from a different repository (4burakfe/DMSAAI) and the files reviewed do not state their terms. Users and redistributors cannot tell whether the weights may be used or redistributed, including for commercial use.
   ```
   MIT License
@@ -57,7 +57,7 @@ single; category license; raised by haiku
   Suggestion: Confirm and state the license of the weights (in the DMSAAI repo or README), and note any non-commercial terms, since the extension downloads them on demand.
 
 ### D3. Model weights downloaded from a moving branch without integrity check
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`DMSAAI/DMSAAILib/networks.py:11`](https://github.com/4burakfe/SlicerDMSAAI/blob/110ffec405a958b8cbcbbf0c5bb3c11b63f5c0c0/DMSAAI/DMSAAILib/networks.py#L11): download_weights() fetches each .pth from `raw.githubusercontent.com/4burakfe/DMSAAI/main/` (line 11, urlretrieve at line 192) with no expected hash and no pinned commit/tag. Whatever the `main` branch contains at download time is deserialized by torch (see previous finding), so content changes upstream silently propagate to users' machines; it also makes results non-reproducible between users.
   ```
   WEIGHTS_BASE_URL = "https://raw.githubusercontent.com/4burakfe/DMSAAI/main/"
@@ -65,11 +65,11 @@ single; category safety; raised by deepseek
   Suggestion: Pin the download URLs to a specific commit (or release asset) and verify a published SHA-256 per file before use; state the hash list in the README so the provenance is auditable.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Boolean result selector deletes the node the user selected there
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HexaMesher/HexaMesher.py:875`](https://github.com/DomenicoRiggio/SlicerHexaMesher/blob/2492d1972f91271570166534746e4bf20a7301e0/HexaMesher/HexaMesher.py#L875): booleanOutputSelector is a qMRMLNodeComboBox listing all vtkMRMLModelNode instances (HexaMesher.ui:513-540), so a user can select any model in the scene as the 'Result model' — including Model A or Model B, or an unrelated model. Pressing 'Apply Boolean Operation' then removes that node from the scene without confirmation, so the user's model disappears from the scene (and from any later save). The result is created as a new node, so the deletion is not needed to produce the output.
   ```
               existingNode = self.ui.booleanOutputSelector.currentNode()
@@ -48,7 +48,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Compute the result first, then replace the old node only on success.
 
 ### D2. Heavy voxelization runs on the GUI thread without progress or cancel
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HexaMesher/HexaMesher.py:561`](https://github.com/DomenicoRiggio/SlicerHexaMesher/blob/2492d1972f91271570166534746e4bf20a7301e0/HexaMesher/HexaMesher.py#L561): onVoxelButton() calls voxelizeModelToModel() directly on the GUI thread; with threshold > 0 it builds 64 sample points per voxel and runs vtkSelectEnclosedPoints (logicUtils.py:159-184), which for a typical volume-scale model can block Slicer for minutes with only a wait cursor and no progress bar or cancel. The same applies to the boolean operation, which only warns above 50000 vertices (HexaMesher.py:849-855). Users cannot interrupt the operation and may believe Slicer has hung.
   ```
               # Warn for very small pitch values — computation grows as pitch^-3
@@ -60,7 +60,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the voxelization in a worker thread (e.g. a Slicer CLI or a QThread with progress reporting) or at least show a progress dialog with a cancel option, and estimate the voxel count before starting.
 
 ### D3. Method bodies spliced together in HexaMesher.py (stray docstrings and misplaced calls)
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`HexaMesher/HexaMesher.py:254`](https://github.com/DomenicoRiggio/SlicerHexaMesher/blob/2492d1972f91271570166534746e4bf20a7301e0/HexaMesher/HexaMesher.py#L254): In _cleanupPendingOutputNode, the Model/Segmentation docstring and the calls to _updateInputVisibility() and _checkCanApply() sit after the method's logic, so they run on every cleanup. The same happens in _updateResolutionLabel. The onInputTypeToggled method is a separate definition. This is a sign of a broken edit. It can cause unexpected UI refreshes and makes the code hard to maintain. It is not a safety issue.
   ```
               slicer.mrmlScene.RemoveNode(node)
@@ -72,7 +72,7 @@ single; category soundness; raised by haiku
   Suggestion: Remove the orphaned docstrings and the misplaced calls so each method contains only its own logic. Delete the duplicate _initMetricsTable (line 937) too.
 
 ### D4. OFF export advertised but not implemented
-single; category utility; raised by haiku
+single; category utility; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`HexaMesher/HexaMesherLib/UI/utils.py:40`](https://github.com/DomenicoRiggio/SlicerHexaMesher/blob/2492d1972f91271570166534746e4bf20a7301e0/HexaMesher/HexaMesherLib/UI/utils.py#L40): The README and the help dialog say OFF export is available, but the export UI and export_map only offer VTK, STL, OBJ, MSH and PLY. A user following the documentation cannot export OFF.
   ```
   <li>Export in VTK, STL, OBJ, MSH, PLY, OFF formats</li>
@@ -80,7 +80,7 @@ single; category utility; raised by haiku
   Suggestion: Either implement OFF export or remove OFF from the README and the help text. The README (line 46-51) also needs the same correction.
 
 ### D5. Output selector silently renames and overwrites any selected model node
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HexaMesher/HexaMesher.py:618`](https://github.com/DomenicoRiggio/SlicerHexaMesher/blob/2492d1972f91271570166534746e4bf20a7301e0/HexaMesher/HexaMesher.py#L618): outputSelectorModel lists every vtkMRMLModelNode in the scene. If the user picks an existing model (for example their original anatomical surface, or even the input model itself) as the output, the code renames it to '<name>_vox' and then voxelizeModelToModel() calls outputModel.SetAndObservePolyData(...) (logicUtils.py:217), replacing that node's geometry. The user's original mesh is lost from the scene with no confirmation and no backup.
   ```
               if existingNode:
@@ -93,7 +93,7 @@ single; category safety; raised by deepseek
   Suggestion: Create a new output node unless the selected node is empty or was created by this module; warn before overwriting a node that already has geometry, and never allow the input model to be used as the output.
 
 ### D6. Unpinned pip_install of trimesh/meshio into Slicer's Python plus forced restart
-severity dispute; category environment; raised by deepseek, flash-lite, haiku
+severity dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`HexaMesher/HexaMesher.py:141`](https://github.com/DomenicoRiggio/SlicerHexaMesher/blob/2492d1972f91271570166534746e4bf20a7301e0/HexaMesher/HexaMesher.py#L141): Opening the module panel (setup() -> checkDependencies(), HexaMesher.py:226) installs the latest trimesh and meshio with no version constraints into Slicer's shared Python environment, which every other extension and Slicer itself use. Unpinned installs can pull a newer numpy than Slicer bundles (both packages depend on numpy), breaking other modules for users who never open HexaMesher. The immediate `slicer.app.restart()` also discards the current session without any save prompt, so unsaved scene work can be lost.
   ```
               try:
@@ -122,19 +122,19 @@ severity dispute; category environment; raised by deepseek, flash-lite, haiku
   Suggestion: Pin tested versions or use constraints that do not change Slicer's bundled numpy and others. Check whether an install is needed before calling restart. Consider documenting the packages that are installed.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D10. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

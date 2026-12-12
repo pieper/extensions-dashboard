@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. pip installs executed at module import (Slicer startup)
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`DCE_TumorMapProcess/DCE_TumorMapProcess.py:83`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_TumorMapProcess/DCE_TumorMapProcess.py#L83): Slicer imports every installed scripted module file at startup to register it, so these module-level calls run pip_ensure/pip_install for nibabel, opencv, pynrrd, yattag, matplotlib and scikit-image for every user who has the extension installed, even if they never open the module, and without asking. DCE_IDandPhaseSelect.py lines 54-58 does the same for nibabel. This mutates Slicer's shared Python environment silently and can break other extensions.
   ```
   nib = _importOptional('nibabel')
@@ -48,7 +48,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Move imports into the functions that need them and ask the user before installing. Use the PyPI name opencv-python-headless (import name cv2). Declare the extra dependencies in the extension, not in pyproject.toml, and avoid installing at startup.
 
 ### D2. Module 2 cannot be opened unless module 1 was run first
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DCE_TumorMapProcess/DCE_TumorMapProcess.py:240`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_TumorMapProcess/DCE_TumorMapProcess.py#L240): setup() immediately looks up the 'path node' created by module 1 and then unpickles the workspace file (lines 267-270). If the user opens module 2 first, or after restarting Slicer, slicer.util.getNode raises and the module widget fails to build, leaving a broken panel with no explanation.
   ```
   exampath_node = slicer.util.getNode("path node")
@@ -58,7 +58,7 @@ single; category soundness; raised by deepseek
   Suggestion: Check for the node/file and show a clear message ('run Module 1 first') instead of raising.
 
 ### D3. Original DICOMs deleted from the user's exam folder without verification
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/gzip_gunzip_pyfuncs.py:168`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/gzip_gunzip_pyfuncs.py#L168): In the mixed gzipped/non-gzipped branch, each original DICOM in the user's exam directory is gzipped with a hardcoded 7-Zip path and then unconditionally deleted. If 7-Zip is missing or the command fails (the path is hardcoded to 'C:\Program Files\7-Zip\7z', and line 30 even contains the typo 'C:\Program Fileszz\7-Zip'), the original image is removed with no copy left - permanent loss of source medical images. I found no call site for gunzipAllFilesDCE in the files I read, so this may currently be dead code, but it is shipped and reachable.
   ```
   gzcmd = gzcmd_base + fullfile + '.gz' + ' ' + fullfile
@@ -68,7 +68,7 @@ single; category safety; raised by deepseek
   Suggestion: Never delete source DICOMs; write decompressed copies to a separate output folder and verify success before any removal, or remove this function.
 
 ### D4. Persistent global change to Slicer's DataProbe settings
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DCE_TumorMapProcess/DCE_TumorMapProcess.py:231`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_TumorMapProcess/DCE_TumorMapProcess.py#L231): Opening module 2 permanently disables the DataProbe slice annotations in the user's Slicer settings. This survives restarts and affects every other module and workflow, including for users who only tried this extension once.
   ```
   slicer.modules.DataProbeInstance.infoWidget.sliceAnnotations.sliceViewAnnotationsEnabled=False
@@ -80,7 +80,7 @@ single; category environment; raised by deepseek
   Suggestion: Do not write global QSettings; if the annotations must be hidden, restore the previous value in cleanup().
 
 ### D5. Shell commands built from user-controlled folder names and run with os.system
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/gzip_gunzip_pyfuncs.py:74`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/gzip_gunzip_pyfuncs.py#L74): extractGZ() is called from module 1 (DCE_IDandPhaseSelect.py lines 655 and 766) on the exam folder the user selected. Folder and file names from that directory are concatenated into a command string without quoting and passed to os.system, so a DICOM folder or file named with a shell metacharacter (e.g. '1 & calc', '"; ...') executes arbitrary commands with the user's privileges. This is reachable with any downloaded or shared DICOM dataset whose folder names are not sanitised. The same pattern is repeated at lines 153-175.
   ```
   cmd_base = r'"C:\Program Files\7-Zip\7z" x '
@@ -90,7 +90,7 @@ single; category safety; raised by deepseek
   Suggestion: Use subprocess.run with an argument list (no shell), or better, decompress with Python's gzip module instead of shelling out to 7-Zip.
 
 ### D6. Windows-only 7-Zip shell commands built from unquoted paths; return codes ignored
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote partly verified) [`DCE_IDandPhaseSelect/Breast_DCEMRI_FTV_plugins1/gzip_gunzip_pyfuncs.py:74`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_IDandPhaseSelect/Breast_DCEMRI_FTV_plugins1/gzip_gunzip_pyfuncs.py#L74): The 7-Zip path is hard-coded, so on machines without 7-Zip at that location (and on macOS, which the README says works) gunzip silently fails and the module loads no images. Exam and output paths are concatenated without quotes, so folder names with spaces or shell metacharacters break or inject commands. The same pattern is in DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/gzip_gunzip_pyfuncs.py lines 74-80 and 153-175. gzip_gunzip_pyfuncs.py line 30 also has a 'C:\Program Fileszz\7-Zip' path that looks like a typo.
   ```
   cmd_base = r'"C:\Program Files\7-Zip\7z" x '
@@ -100,7 +100,7 @@ single; category soundness; raised by haiku
   Suggestion: Use Python's gzip module (no external tool) to decompress the DICOM files. If 7-Zip must stay, use subprocess with an argument list, check the exit code, and show a clear error when 7-Zip is missing.
 
 ### D7. opencv-python (non-headless) declared as a dependency
-partial; category environment; raised by deepseek, flash-lite
+partial; category environment; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`pyproject.toml:6`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/pyproject.toml#L6): opencv-python bundles its own Qt libraries, which conflicts with the Qt that Slicer ships and can crash or destabilise the application for all modules. The extension only uses cv2.imread/cvtColor (ftv_plots.py lines 46-48), which opencv-python-headless provides.
   ```
   dependencies = [
@@ -116,7 +116,7 @@ partial; category environment; raised by deepseek, flash-lite
   Suggestion: Change opencv-python to opencv-python-headless in pyproject.toml.
 
 ### D8. os.system with user-chosen report filename (img2dcm)
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/ftv_plots.py:789`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_TumorMapProcess/Breast_DCEMRI_FTV_plugins2/ftv_plots.py#L789): savenamejpeg derives from the path the user picked in qt.QFileDialog.getSaveFileName (DCE_TumorMapProcess.py line 2576). A save name containing shell metacharacters is executed as a shell command. In addition img2dcm is not bundled with Slicer or the extension, so on typical installs this silently produces no DICOM report and the user gets no error.
   ```
   command = "img2dcm" + " " + savenamejpeg + " " + savenamedcm #use img2dcm to create dicom report from jpeg
@@ -131,7 +131,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Call the converter with subprocess.run([...], check=True) using an argument list, or do the DICOM conversion in Python (for example pydicom/pydicom-based writer). Report failures to the user.
 
 ### D9. progressBar used outside the branch that creates it
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DCE_IDandPhaseSelect/DCE_IDandPhaseSelect.py:138`](https://github.com/radiology-research/SlicerBreast_DCEMRI_FTV/blob/271ece80ce3db9cc79596ee5436dd5d44ed1a50c/DCE_IDandPhaseSelect/DCE_IDandPhaseSelect.py#L138): progressBar is only created when at least one DCE folder was identified, but it is dereferenced unconditionally a few lines later (line 153, 'progressBar.value = 25'). When automatic DCE identification finds nothing, the user gets a NameError traceback instead of an actionable error message, and the progress dialog is never closed on the success path either.
   ```
   if(len(dce_folders) > 0):
@@ -141,15 +141,15 @@ single; category soundness; raised by deepseek
   Suggestion: Create the dialog unconditionally (or guard every use) and close it in a finally block; report 'no DCE series found' to the user.
 
 ### D10. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D11. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, minor, concern)**
 Ratings: deepseek blocking, flash-lite minor, haiku concern
 
 ### D12. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

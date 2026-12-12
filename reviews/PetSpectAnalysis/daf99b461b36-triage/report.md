@@ -28,12 +28,12 @@
 ## Disagreements (start here)
 
 ### D1. Missing license file
-single; category license; raised by flash-lite
+single; category license; raised by flash-lite; outcome after cross-examination: **not re-checked**
 - **flash-lite** (blocking, high confidence, quote no quote) no file cited: The repository does not contain a license file (e.g., LICENSE, LICENSE.txt). Without clear licensing terms, distribution permission for the extension and its bundled files is missing or ambiguous.
   Suggestion: Add a standard open-source license file (such as Apache 2.0, MIT, or similar) to the root of the repository.
 
 ### D2. No license terms anywhere for the extension's own source
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`CMakeLists.txt:9`](https://github.com/gti-fing/SlicerPetSpectAnalysis/blob/daf99b461b368103a300dea03afe6adf01c6ba14/CMakeLists.txt#L9): A full text search for 'license|LICENSE|copyright' returns only Slicer/BWH/Kitware template headers in SlicerEpilepsyToolkit C++ files (which are not built) and the scaffold placeholder `<license>Slicer</license>` in EpilepsyCLI/EpilepsyCLI.xml:8. The installed module dPetBrainQuantification.py, the Matlab phantom-generation code and the shell simulation scripts have no license statement, and no LICENSE/COPYING file exists in the repository. Under the Extensions Index policy, missing terms block approval because the extension cannot be redistributed through the catalog and binary packages.
   ```
   set(EXTENSION_CONTRIBUTORS "Martin Bertran, Natalia Martinez Gil, Guillermo Carbajal, Alvaro Gomez (Facultad de Ingenieria, Uruguay)")
@@ -48,7 +48,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file (any OSI-style or equivalent license) at the repository root and state the license in the module metadata.
 
 ### D3. Built module uses Python 2 only syntax/APIs; CSV import and slider paths break under Slicer 5
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`dPetBrainQuantification/dPetBrainQuantification.py:1304`](https://github.com/gti-fing/SlicerPetSpectAnalysis/blob/daf99b461b368103a300dea03afe6adf01c6ba14/dPetBrainQuantification/dPetBrainQuantification.py#L1304): Slicer 5 embeds Python 3, where `string.split` does not exist (AttributeError). Even if it did, `map()` returns an iterator that cannot be sliced with `[0::2]`. `readCSVsamples` is the handler for the 'Import acquired blood samples' file dialog and for the K-Map pTAC input, so both features fail as soon as a user picks a CSV. Similar issues: `numpy.int(...)` on line 330 (removed in NumPy 2) is executed on every frame-slider move, and `string.join(ValueStr,',')` (line 1316) in writeCSVsamples.
   ```
       ValueStr = numpy.array(string.split(file.read(),","))
@@ -67,7 +67,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use file.read().split(',') and list(map(float, ...)) or numpy.loadtxt; test on Slicer 5 Python 3.
 
 ### D4. Module imports MultiVolumeImporter and an unidentified 'DICOM' module but no dependency is declared
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`dPetBrainQuantification/dPetBrainQuantification.py:6`](https://github.com/gti-fing/SlicerPetSpectAnalysis/blob/daf99b461b368103a300dea03afe6adf01c6ba14/dPetBrainQuantification/dPetBrainQuantification.py#L6): The root CMakeLists.txt has no EXTENSION_DEPENDS and the catalog entry has "build_dependencies": [] and no EXTENSION_DEPENDS, yet the only installed script imports at module import time from MultiVolumeImporterLib (provided by the separate SlicerMultiVolumeImporter extension) and from a module named `DICOM`. On a stock Slicer install without that extension the import raises ImportError, so the module never appears in the module list. `Helper.SetBgFgVolumes` is also used at runtime (lines 312, 353, 382).
   ```
   import SimpleITK
@@ -83,15 +83,15 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Declare MultiVolumeImporter (and DICOM) in parent.dependencies and in the catalog build settings.
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyTorch is pip-installed into Slicer's Python instead of via the PyTorch extension
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`SlicerBoneImagingToolboxLib/package_status.py:52`](https://github.com/wallematthias/SlicerBoneImagingToolbox/blob/35c54aee31861ed52260fcb88f7ce8a8383f4faf/SlicerBoneImagingToolboxLib/package_status.py#L52): The Setup dashboard's install command for `bone-contouring[unet]` passes `torch>=2.2` as a pip constraint, so `slicer_pip_install` (SlicerBoneImagingToolboxLib/slicer_pip.py:53-72) runs `pip install ... torch>=2.2` inside Slicer's own Python. This installs PyTorch from PyPI instead of through the Slicer PyTorch extension (`PyTorchUtils`), which the index policy explicitly forbids, and it silently replaces/upgrades whatever torch build the user already has (e.g. a CUDA build) for every user of Slicer, not only users of this module. `EXTENSION_DEPENDS` is empty and `build_dependencies` is `[]`, so the PyTorch extension is not declared either.
   ```
   constraints=("numpy>=1.26,<3.0", "SimpleITK>=2.3", "bone-imaging-derivatives>=0.1.7",
@@ -37,7 +37,7 @@ single; category environment; raised by deepseek
   Suggestion: Depend on the PyTorch extension (`PyTorchUtils`, listed in `build_dependencies` and `EXTENSION_DEPENDS`) and obtain torch through it; drop `torch>=2.2` from the pip constraints and from any install command.
 
 ### D2. Upgrades Slicer-bundled numpy to >=2.0 and scipy to >=1.18
-severity dispute; category environment; raised by deepseek, haiku
+severity dispute; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`HRpQCTTools/BoneMicroarchitecture/BoneMicroarchitecture.py:288`](https://github.com/wallematthias/SlicerBoneImagingToolbox/blob/35c54aee31861ed52260fcb88f7ce8a8383f4faf/HRpQCTTools/BoneMicroarchitecture/BoneMicroarchitecture.py#L288): The Bone Microarchitecture module's install path upgrades NumPy to >=2.0 and SciPy to >=1.18 in Slicer's shared Python. Slicer bundles specific numpy/scipy builds that its own modules and other extensions are compiled/tested against; a numpy 1.x -> 2.x ABI jump is a well-known breakage source (e.g. anything built against the numpy 1.x C API). This affects every Slicer user who installs the extension, even if they never open this module, and the same constraint is repeated in package_status.py:102.
   ```
   slicer_pip_install("--upgrade --prefer-binary numpy>=2.0,<3.0 scipy>=1.18,<2.0")
@@ -50,7 +50,7 @@ severity dispute; category environment; raised by deepseek, haiku
   Suggestion: Confirm the bounds do not downgrade Slicer's bundled numpy/scipy, and request explicit user confirmation before installing.
 
 ### D3. Self-updater extracts an unverified GitHub zip and replaces the installed extension directory
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerBoneImagingToolboxLib/updater.py:245`](https://github.com/wallematthias/SlicerBoneImagingToolbox/blob/35c54aee31861ed52260fcb88f7ce8a8383f4faf/SlicerBoneImagingToolboxLib/updater.py#L245): The self-updater downloads `https://github.com/wallematthias/SlicerBoneImagingToolbox/archive/refs/heads/main.zip` (updater.py:19, 244) with no hash or signature verification and extracts it with `extractall` without validating member paths, so a crafted archive containing `../` entries can write outside the temporary directory. It then moves the installed toolbox directory aside and, on any failure, deletes the target with `shutil.rmtree(context.toolbox_root, ignore_errors=True)` (updater.py:264) before restoring the backup. The code that is installed is the moving tip of `main`, not the reviewed revision, so a compromised upstream branch is executed on the user's machine after a single confirmation dialog. The updater is dormant for Extension Manager installs (strategy `extension`), which limits exposure for catalog users, but it is active for git/manual installs.
   ```
   with ZipFile(zip_path) as archive:
@@ -59,7 +59,7 @@ single; category safety; raised by deepseek
   Suggestion: Validate archive member paths before extraction (reject absolute paths and `..`), verify a published checksum, and prefer updating through Slicer's Extension Manager rather than replacing installed code from a branch tip.
 
 ### D4. Silently uninstalls pyjpegls from Slicer's shared environment
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HRpQCTTools/SegmentationHRpQCT/SegmentationHRpQCT.py:475`](https://github.com/wallematthias/SlicerBoneImagingToolbox/blob/35c54aee31861ed52260fcb88f7ce8a8383f4faf/HRpQCTTools/SegmentationHRpQCT/SegmentationHRpQCT.py#L475): `_remove_incompatible_optional_packages` unconditionally uninstalls `pyjpegls` from Slicer's shared Python before installing the contouring pipeline. If another extension or a Slicer build component relies on pyjpegls (it is a common JPEG-LS codec dependency for pydicom/GDCM workflows), that functionality breaks for the user without any prompt or explanation.
   ```
   slicer.util.pip_uninstall("pyjpegls")
@@ -67,7 +67,7 @@ single; category environment; raised by deepseek
   Suggestion: Do not uninstall packages from the shared environment; report the conflict to the user and let them decide, or isolate the dependency.
 
 ### D5. Torch installed via pip outside the PyTorch extension
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`CTTools/SpineSegmentationCT/SpineSegmentationCT.py:228`](https://github.com/wallematthias/SlicerBoneImagingToolbox/blob/35c54aee31861ed52260fcb88f7ce8a8383f4faf/CTTools/SpineSegmentationCT/SpineSegmentationCT.py#L228): The spine segmentation setup runs pip upgrade of torch directly in an external Python runtime. Policy asks for PyTorch to come from the PyTorch extension (PyTorchUtils). This may conflict with the user's Slicer PyTorch installation or pull a different torch build.
   ```
   [str(python_path), "-m", "pip", "install", "--upgrade", "torch", CORE_REQUIREMENT],
@@ -75,7 +75,7 @@ single; category environment; raised by haiku
   Suggestion: Use the PyTorch extension's install logic, or document that this external runtime is separate from Slicer's Python and is never installed into it.
 
 ### D6. Unpinned `pip install numpy scipy` into Slicer's environment
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`HRpQCTTools/PlateRodMorphometryHRpQCT/PlateRodMorphometryHRpQCT.py:293`](https://github.com/wallematthias/SlicerBoneImagingToolbox/blob/35c54aee31861ed52260fcb88f7ce8a8383f4faf/HRpQCTTools/PlateRodMorphometryHRpQCT/PlateRodMorphometryHRpQCT.py#L293): The Plate/Rod Morphometry install path runs an unconstrained `pip install numpy scipy` in Slicer's Python, which resolves to the newest PyPI releases and therefore upgrades (or in some resolutions downgrades) the numpy/scipy that Slicer bundles. The same policy violation as above, with no version bound at all, so the resulting environment depends on the day of installation.
   ```
   slicer_pip_install("numpy scipy")
@@ -83,15 +83,15 @@ single; category environment; raised by deepseek
   Suggestion: Remove the numpy/scipy install or pin to the versions Slicer bundles.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D9. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

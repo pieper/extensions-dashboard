@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: triage (Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`), Gemini 3.5 Flash-Lite (`google/gemini-3.5-flash-lite`), DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`))
 - Reviewed 2026-11-15T10:03:47Z; cost $0.04
+- Could not read the submission of haiku (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -28,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. PyTorch and other packages pip-installed at module import (Slicer startup) without consent
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py:11`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py#L11): `install_requirements()` is executed unconditionally at import time (line 28). Slicer imports every scripted module at startup to register it, so on first launch after installing the extension, every user gets `slicer.util.pip_install` runs for torch, torchvision, numpy, pandas, nibabel, gdown, openpyxl and tqdm — even users who never open the module. This installs PyTorch outside the Slicer PyTorch extension (no PyTorchUtils in EXTENSION_DEPENDS/build_dependencies), and `pip_install("numpy")` can upgrade/downgrade the numpy that Slicer bundles, breaking Slicer and other extensions. It also blocks Slicer startup for minutes on a slow network.
   ```
       required = [
@@ -47,7 +48,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Remove install_requirements() from import time. Declare PyTorch via the PyTorchUtils build dependency and use its PyTorchUtils.installTorch helper behind an explicit user prompt. Do not pip-install torch directly, and do not pin or upgrade numpy/scipy/SimpleITK/pandas, which Slicer bundles.
 
 ### D2. Conflicting license terms: MIT stated, but non-commercial restriction applies to the extension itself
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`CMakeLists.txt:9`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/CMakeLists.txt#L9): LICENSE.txt and README say the extension code is MIT, which allows commercial use. The CMake description and the in-app dialog say the extension is 'NON-COMMERCIAL USE ONLY', and the UI says 'Commercial use requires separate license'. Users and the index cannot tell which terms govern the distributed extension. Distribution under the Slicer catalog needs an unambiguous statement of terms.
   ```
   set(EXTENSION_DESCRIPTION "Automated brain MRI parcellation into 280 anatomical regions using OpenMAP-T1 deep learning model. NON-COMMERCIAL USE ONLY.")
@@ -55,7 +56,7 @@ single; category license; raised by haiku
   Suggestion: State one consistent license position: separate MIT terms for the wrapper code and non-commercial JHU terms for the model weights downloaded at runtime, with the same wording in CMake, the UI, and README. Confirm the author has the right to offer MIT terms for code that depends on the non-commercial model.
 
 ### D3. Generic top-level package name `utils` inserted at sys.path[0]
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py:43`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py#L43): The inserted directory contains a top-level package literally named `utils`. Because it is placed at position 0 of the shared Slicer Python `sys.path`, any other module or extension that does `import utils` (a very common name) will silently get this package instead of its own, causing hard-to-diagnose failures in unrelated code. This is a process-wide side effect that persists for the whole Slicer session.
   ```
   lib_path = os.path.join(module_dir, "OpenMAPT1AutoParcellationLib")
@@ -71,7 +72,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Rename the package to a unique name (e.g. openmap_t1_utils) and import it under that name. Do not chdir; pass absolute paths.
 
 ### D4. Installed layout does not match the code's sys.path assumption for OpenMAPT1AutoParcellationLib
-severity dispute; category packaging; raised by deepseek, flash-lite
+severity dispute; category packaging; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`OpenMAPT1AutoParcellation/CMakeLists.txt:20`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/CMakeLists.txt#L20): The module file is installed to the qt-scripted-modules directory, but the library goes to the qt-scripted-modules *lib* directory. The code then inserts `os.path.join(os.path.dirname(__file__), "OpenMAPT1AutoParcellationLib")` into sys.path (OpenMAPT1AutoParcellation.py:43) — a path that does not exist in an installed extension — and imports `from utils.cropping import ...`. In the installed tree the package is `.../qt-scripted-modules/OpenMAPT1AutoParcellationLib/utils`, so `import utils` cannot resolve; `utils_import_error` is set and `runPipeline` raises `RuntimeError("utils import failed: ...")` (line 296). The module UI loads but the pipeline cannot run from a catalog build.
   ```
   install(
@@ -90,7 +91,7 @@ severity dispute; category packaging; raised by deepseek, flash-lite
   Suggestion: None
 
 ### D5. Long pipeline runs on the GUI thread with no progress or cancel
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py:172`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py#L172): `onRunClicked` -> `runPipeline` -> `_runPipelineSteps` executes N4 correction, seven model loads and hundreds of 2D forward passes directly in the button slot. The README itself states 15-45 minutes on CPU. The only event processing is inside `logMessage`, so the UI is frozen between log lines, the progress bar is never used for the run, and there is no way to cancel; users will likely force-quit Slicer mid-run. Errors are only written to the log widget, not shown as a message box.
   ```
       def logMessage(self, text):
@@ -106,7 +107,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Store downloaded models in a user-writable location, such as the Slicer application data folder, outside the extension install folder.
 
 ### D6. Unverified 1.5 GB archive from a personal Google Drive extracted with extractall into the extension directory
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py:216`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py#L216): The model payload is fetched from a single Google Drive file ID owned by the author (line 72), with no checksum, signature or version pin, and then `z.extractall(self.moduleDir)` (line 224) writes every archive member into the extension's install directory without validating member paths (zip-slip) or contents. A replaced or compromised Drive file would silently overwrite files inside the extension directory, and the extracted `.pth` files are then loaded by `torch.load` (mitigated by `weights_only=True`, but the archive can contain arbitrary other files). Users cannot verify that the weights are the upstream OpenMAP-T1 release.
   ```
               temp_zip = os.path.join(self.moduleDir, "models_temp.zip")
@@ -121,7 +122,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Validate each member path resolves inside the target folder before extraction, and verify a published SHA-256 of the archive before extracting.
 
 ### D7. labeled.txt installed to the lib directory but read from the module directory
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenMAPT1AutoParcellation/CMakeLists.txt:20`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/CMakeLists.txt#L20): `loadLabels()` reads `os.path.join(self.moduleDir, "labeled.txt")` (OpenMAPT1AutoParcellation.py:257), where moduleDir is the directory of the module .py (qt-scripted-modules). CMake installs labeled.txt into the separate lib directory, so in an installed extension the file is not found: the log shows "labeled.txt not found", the CSV `LabelName` column is empty and no segments are renamed. The `OPTIONAL` keyword also hides a missing file at build time.
   ```
   install(
@@ -132,7 +133,7 @@ single; category packaging; raised by deepseek
   Suggestion: Install labeled.txt next to the module file (or into the same lib directory the code actually searches) and drop `OPTIONAL` so a missing file fails the build.
 
 ### D8. os.chdir changes the working directory of the whole Slicer process
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py:298`](https://github.com/niyaziacer/SlicerOpenMAPT1Auto/blob/0a3c1aa519880a4c8f3d6110810b88829f9c615b/OpenMAPT1AutoParcellation/OpenMAPT1AutoParcellation.py#L298): The working directory is changed to the extension directory and never restored. Every other module and library in the same Slicer process that resolves relative paths (including Slicer's own file dialogs' last-directory behaviour and other extensions) is affected for the rest of the session. It is also the reason the bundled `make_csv.py` can use relative paths like `"level/Level5.txt"`.
   ```
           os.chdir(self.moduleDir)
@@ -140,19 +141,19 @@ single; category soundness; raised by deepseek
   Suggestion: Remove the `os.chdir`; pass absolute paths to the pipeline functions (they already accept `work_folder`/`output_dir`).
 
 ### D9. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok)**
 Ratings: deepseek concern, flash-lite ok, haiku unknown
 
 ### D10. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: deepseek blocking, flash-lite ok, haiku unknown
 
 ### D11. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: deepseek concern, flash-lite ok, haiku unknown
 
 ### D12. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: deepseek concern, flash-lite ok, haiku unknown
 
 

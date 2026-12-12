@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Fiducial responses use an API removed in Slicer 5 and leak the temp file
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`TOMAAT/TOMAAT.py:548`](https://github.com/faustomilletari/TOMAAT-Slicer/blob/80cf25c2f985c38c81ad6c7aaa5b252954604d12/TOMAAT/TOMAAT.py#L548): `slicer.util.loadMarkupsFiducialList` no longer exists in Slicer 5 (replaced by loadMarkups), so any server returning a 'Fiducials' response raises AttributeError and the result is lost; the exception is swallowed by the generic handler in onApplyButton. The temp .fcsv is also never removed, unlike the other receive_* methods.
   ```
   with open(tmp_fiducials_fcsv, 'wb') as f:
@@ -41,7 +41,7 @@ single; category soundness; raised by deepseek
   Suggestion: Use slicer.util.loadMarkups (with a version check) and delete the temporary file in a finally block.
 
 ### D2. Server-controlled label used unsanitised in a file path (write outside temp dir)
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`TOMAAT/TOMAAT.py:491`](https://github.com/faustomilletari/TOMAAT-Slicer/blob/80cf25c2f985c38c81ad6c7aaa5b252954604d12/TOMAAT/TOMAAT.py#L491): `data['label']` comes from the remote server's JSON response. A malicious or compromised service (reachable via the public discovery list, or a MITM on the plain-HTTP discovery channel) can return a label such as '../../../../home/user/.config/...' so the base64 payload is written to an arbitrary directory outside the temp folder, with an attacker-chosen name suffix. The file is then loaded as a label volume, so the write is not even visible to the user.
   ```
   tmp_segmentation_mha = os.path.join(self.savepath, data['label']+'_result' + '.mha')
@@ -58,19 +58,19 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Ignore the server's label string for the path. Use a uuid-based filename in savepath, or validate that os.path.basename(label) == label and reject anything else.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: concern (blocking, minor, concern)**
 Ratings: deepseek blocking, flash-lite minor, haiku concern
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

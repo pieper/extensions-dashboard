@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. All three node selectors are bound to the same parameter name inputVolume
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`DTI_ALPS/Resources/UI/DTI_ALPS.ui:46`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/Resources/UI/DTI_ALPS.ui#L46): inputDTISelector (lines 46-48), inputProjLabelSelector (78-80) and inputAssocLabelSelector (110-112) all declare SlicerParameterName inputVolume, while DTI_ALPSParameterNode declares inputVolume, inputProjectionLabel and inputAssociationLabel (DTI_ALPS.py:134-136). connectGui therefore binds three widgets to one parameter, so the saved scene state is wrong and the two label parameters are never populated; the computation only works because onApplyButton reads currentNode() directly.
   ```
             <property name="SlicerParameterName" stdset="0">
@@ -38,7 +38,7 @@ single; category soundness; raised by deepseek
   Suggestion: Give each combo its own SlicerParameterName matching the parameter node fields, and drive process() from the parameter node.
 
 ### D2. Documented CLI loads the DTI as a scalar volume, so the calculation cannot work
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`DTI_ALPS/Resources/runDTIALPS.py:54`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/Resources/runDTIALPS.py#L54): loadVolume creates a vtkMRMLScalarVolumeNode; arrayFromVolume then yields a 3-D array and calculateDTIALPS (line 87) indexes voxel[0][0], raising TypeError. The CLI advertised in docs/index.md:47-90 therefore cannot compute an index. The script also uses the name slicer at line 41 without importing it, relying on Slicer's injected globals, and instantiates the widget representation (line 45) in --no-main-window mode.
   ```
   inputDTI = slicer.util.loadVolume(args.inputDTI)
@@ -46,7 +46,7 @@ single; category soundness; raised by deepseek
   Suggestion: Load with slicer.util.loadDiffusionTensorVolume (or loadNodeFromFile with the tensor file type), import slicer explicitly, and call the logic class directly instead of going through widgetRepresentation().
 
 ### D3. GUI cannot select a DTI tensor volume; logic then indexes a 3-D array as if it were 4-D
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DTI_ALPS/Resources/UI/DTI_ALPS.ui:32`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/Resources/UI/DTI_ALPS.ui#L32): vtkMRMLDiffusionTensorVolumeNode derives from vtkMRMLVolumeNode, not from vtkMRMLScalarVolumeNode, so a tensor volume never appears in inputDTISelector. If the user picks a scalar volume instead, slicer.util.arrayFromVolume returns a 3-D array and calculateDTIALPS does voxel[0][0] (DTI_ALPS.py:346), which raises TypeError. The module's advertised GUI workflow therefore cannot produce an index. The parameter node also declares inputVolume as vtkMRMLDiffusionTensorVolumeNode (DTI_ALPS.py:134), contradicting the UI.
   ```
            <property name="nodeTypes" stdset="0">
@@ -57,7 +57,7 @@ single; category soundness; raised by deepseek
   Suggestion: Set nodeTypes to vtkMRMLDiffusionTensorVolumeNode for inputDTISelector (and vtkMRMLLabelMapVolumeNode for the two label selectors), and validate the array rank before indexing.
 
 ### D4. MNI option uses the boolean return value of loadNodeFromFile as a node
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DTI_ALPS/DTI_ALPS.py:390`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/DTI_ALPS.py#L390): slicer.util.loadNodeFromFile returns a success boolean unless returnNode=True is passed, so proj_mni_label/assoc_mni_label become True. checkMNISpaceInput then calls slicer.util.arrayFromVolume(True) (line 304) and calculateDTIALPS receives booleans, so the documented 'Input is in MNI space (2 mm resolution)' workflow fails for every user who checks the box.
   ```
             if not self.checkLabelNode("Projection-label-2mm-MNI"):
@@ -66,7 +66,7 @@ single; category soundness; raised by deepseek
   Suggestion: Use slicer.util.loadNodeFromFile(path, 'VolumeFile', properties={}, returnNode=True)[1] or slicer.util.loadLabelVolume(path), and raise a clear error if loading fails.
 
 ### D5. Native-space ROIs are never checked against the DTI grid
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`DTI_ALPS/DTI_ALPS.py:308`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/DTI_ALPS.py#L308): A DTI volume with the same matrix size as the 2 mm MNI template but different spacing, origin or orientation passes the check, and the bundled MNI ROIs are then applied to the wrong anatomy, silently producing a meaningless index. The docstring/UI promise a 2 mm MNI space check.
   ```
             if in_array.shape[:3]==ref_array.shape:
@@ -84,7 +84,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Before computing, verify that the label arrays' shapes match dti_vol.shape[:3] and that the node geometries match (for example with vtkMRMLVolumeNode.GetImageData extents or a matrix comparison). Raise a clear ValueError otherwise. Also check for empty ROIs and report them instead of letting ZeroDivisionError surface.
 
 ### D6. Sample-data thumbnails reference files that are not shipped
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`DTI_ALPS/DTI_ALPS.py:95`](https://github.com/LOAMRI/Slicer-DTI-ALPS/blob/6dc1c779810275fedfb2a16cd131c8955e4d5534/DTI_ALPS/DTI_ALPS.py#L95): Resources/Icons contains only DTI_ALPS.png, so DTI_ALPS1.png/DTI_ALPS2.png thumbnails referenced at lines 95 and 111 do not exist, and the URIs are the unmodified Slicer module-template hashes rather than DTI data. Users opening Sample Data > DTI_ALPS get a broken entry, and the unit test downloads the same placeholder file.
   ```
             thumbnailFileName=os.path.join(iconsPath, 'DTI_ALPS1.png'),

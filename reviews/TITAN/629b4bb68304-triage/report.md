@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Bundled sample and validation TIFF data have no stated provenance or licence
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:5`](https://github.com/SlicerMicro/Slicer-TITAN/blob/629b4bb683043c771910e6ec668e8ce55afd5a60/README.md#L5): The Apache-2.0 LICENSE covers the code, but the repository also distributes third-party imaging data (a Basel TMA ROI and 'Lung Injury Data' including COVID-19 patient samples) with no licence, attribution or source statement anywhere in README, LICENSE or the data folders. Redistribution permission for that material is therefore unverified, which is a distribution-permission gap under the admission requirements.
   ```
   If using TITAN, please use the following citation:
@@ -40,7 +40,7 @@ single; category license; raised by deepseek
   Suggestion: State the source and licence/terms of each bundled dataset (or remove the data from the repository and link to the original source), and add the corresponding attribution to the README.
 
 ### D2. Unused import of unstable private pip API at module top level
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`HypModuleCode/HypModuleCode.py:7`](https://github.com/SlicerMicro/Slicer-TITAN/blob/629b4bb683043c771910e6ec668e8ce55afd5a60/HypModuleCode/HypModuleCode.py#L7): pip._internal.main is a private API that was moved/removed in newer pip releases (pip._internal.cli.main). If the pip bundled with the user's Slicer does not expose it, this import raises ImportError and the entire TITAN module fails to load. The imported name is never used anywhere in the file, so the risk buys nothing.
   ```
   import pip
@@ -59,15 +59,15 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use slicer.util.pip_install("Pillow") or rely on the Pillow bundled with Slicer, and check for the install's success.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

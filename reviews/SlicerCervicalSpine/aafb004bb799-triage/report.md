@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. C2 point is never computed and the -1 failure return of getAllVertebraePoints is ignored
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CervicalSpineTools/CervicalSpineTools.py:305`](https://github.com/MedicalImageAnalysisTutorials/SlicerCervicalSpine/blob/aafb004bb799f1bbc88c8c3958b5b730f4c56dcd/CervicalSpineTools/CervicalSpineTools.py#L305): getAllVertebraePoints requires C1, C2, C4 and C7 to be non-zero (line 239) but the C2 computation is commented out (lines 251-254), so whenever C2 is not placed by the user the function prints an error and returns -1. The caller assigns -1 to vtIDsLst without checking it and continues into the seven-vertebra loop, which then hits the fall-through bug above for C2. The documented workflow (docs/index.html:70 'select 4 vertebrae C1,C2,C3 and C4') also does not match the required C1/C2/C4/C7 set.
   ```
           if sum(missingVt)>0:         
@@ -37,7 +37,7 @@ single; category soundness; raised by deepseek
   Suggestion: Check the return value and stop with a clear message; compute C2 (or require it explicitly) and align the documentation with the required points.
 
 ### D2. Elastix dependency is undeclared and inconsistent with the .s4ext text
-severity dispute; category packaging; raised by deepseek, haiku
+severity dispute; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (info, high confidence, quote verified) [`SlicerCervicalSpine.s4ext:9`](https://github.com/MedicalImageAnalysisTutorials/SlicerCervicalSpine/blob/aafb004bb799f1bbc88c8c3958b5b730f4c56dcd/SlicerCervicalSpine.s4ext#L9): The catalog entry uses scm_revision 'master', so the code users receive is whatever the branch tip is at build time; this review covers commit aafb004bb799f1bbc88c8c3958b5b730f4c56dcd only. Branch references are supported by the index, so this is informational.
   ```
   scmrevision master
@@ -51,7 +51,7 @@ severity dispute; category packaging; raised by deepseek, haiku
   Suggestion: Declare the real runtime dependencies (SlicerElastix if that is what provides the binaries) and make the s4ext description and CMake agree.
 
 ### D3. Missing vertebra label silently crops the wrong vertebra and reports it under the requested name
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CervicalSpineTools/CervicalSpineTools.py:415`](https://github.com/MedicalImageAnalysisTutorials/SlicerCervicalSpine/blob/aafb004bb799f1bbc88c8c3958b5b730f4c56dcd/CervicalSpineTools/CervicalSpineTools.py#L415): If no control point is labelled 'C<vtID>', the loop ends without break and j keeps the index of the last control point, so the crop is centred on the last placed point (typically C7) while the resulting segmentation, transform and table row are named C<vtID>. The user gets a plausible-looking but anatomically wrong segmentation with no warning, which is then used for ligament points and volume/centre-of-mass measurements.
   ```
           for j in range (self.inputFiducialNode.GetNumberOfControlPoints() ):
@@ -63,7 +63,7 @@ single; category soundness; raised by deepseek
   Suggestion: Track whether the label was found (e.g. j = None before the loop) and abort with a user-visible error instead of cropping around an unrelated point.
 
 ### D4. Undeclared dependency on VisSimCommon helper module
-single; category packaging; raised by haiku
+single; category packaging; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`CervicalSpineTools/CervicalSpineTools.py:43`](https://github.com/MedicalImageAnalysisTutorials/SlicerCervicalSpine/blob/aafb004bb799f1bbc88c8c3958b5b730f4c56dcd/CervicalSpineTools/CervicalSpineTools.py#L43): Both modules import VisSimCommon at load time and create VisSimCommonLogic for all work (cropping, elastix/transformix calls, table generation, display). The file is not in the repository and no CMake or catalog entry supplies it. Unless SlicerCochlea happens to ship it (unverified), the modules fail to load with ImportError on a clean install. This is a blocking loading failure if the dependency is wrong.
   ```
   import VisSimCommon
@@ -75,11 +75,11 @@ single; category packaging; raised by haiku
   Suggestion: Confirm which extension provides VisSimCommon and list it in build_dependencies, EXTENSION_DEPENDS, and parent.dependencies. Document the provider in the README.
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

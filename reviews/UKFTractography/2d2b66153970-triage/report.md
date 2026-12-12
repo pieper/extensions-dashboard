@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Undeclared SlicerDMRI runtime dependency while the CLI uses the SlicerDMRI-only fiberbundle type
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CMakeLists.txt:50`](https://github.com/pnlbwh/ukftractography/blob/2d2b661539700aa825c1949823119601e11e1823/CMakeLists.txt#L50): The catalog entry has `"build_dependencies": []` and the extension declares no dependency, but README.md line 88 says the local index must contain 'at least `UKFTractography.s4ext` and `SlicerDMRI.s4ext` (required runtime dependency)', and UKFTractography.xml line 37 declares `<geometry type="fiberbundle" fileExtensions=".vtp,.vtk">`. vtkMRMLFiberBundleNode and the fiberbundle CLI parameter type are provided by SlicerDMRI, not Slicer core; InteractiveUKF/Logic/vtkSlicerInteractiveUKFLogic.cxx line 191 asserts `fbNode->IsA("vtkMRMLFiberBundleNode")`. A user who installs only UKFTractography gets a module whose output parameter type cannot be resolved, so the CLI module fails to load or the interactive module aborts.
   ```
   set(EXTENSION_DEPENDS "NA")
@@ -41,11 +41,11 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Declare SlicerDMRI in EXTENSION_DEPENDS and confirm the catalog build settings match.
 
 ### D2. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

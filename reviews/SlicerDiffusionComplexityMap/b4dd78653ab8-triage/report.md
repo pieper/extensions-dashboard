@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. CTest case is a leftover template and passes arguments the module does not accept
-partial; category utility; raised by deepseek, haiku
+partial; category utility; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`DiffusionComplexityMap/Testing/Cxx/CMakeLists.txt:24`](https://github.com/CSIM-Toolkits/SlicerDiffusionComplexityMap/blob/b4dd78653ab80be20a0d3bec7334ad641d277d25/DiffusionComplexityMap/Testing/Cxx/CMakeLists.txt#L24): DiffusionComplexityMap.xml defines no 'sigma' parameter, so the CLI parser rejects '--sigma 2.5' and the test fails immediately; additionally the input is a CT head volume with no DWMRI_gradient/DWMRI_b-value metadata, so even without the flag the filter would find zero gradients and fail. The extension therefore has no working automated verification of its output.
   ```
     ModuleEntryPoint
@@ -46,7 +46,7 @@ partial; category utility; raised by deepseek, haiku
   Suggestion: Replace with a DWI test case that supplies inputVolume, maskVolume and outputVolume with the real parameter names, and document the expected baseline generation.
 
 ### D2. Documented "leave mask blank" path fails: mask is always read
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DiffusionComplexityMap/DiffusionComplexityMap.cxx:37`](https://github.com/CSIM-Toolkits/SlicerDiffusionComplexityMap/blob/b4dd78653ab80be20a0d3bec7334ad641d277d25/DiffusionComplexityMap/DiffusionComplexityMap.cxx#L37): DiffusionComplexityMap.xml line 26 promises "If left blank, the entire input image will be used as input", and the filter has a no-mask branch (itkDiffusionComplexityMappingImageFilter.hxx line 119: 'if (this->GetNumberOfIndexedInputs()==1)'). But the CLI unconditionally sets and updates the mask reader, so an empty maskVolume makes itk::ImageFileReader throw and the CLI exits with EXIT_FAILURE. The no-mask code path is unreachable, so users following the documented workflow get an error instead of a whole-image result.
   ```
     reader->SetFileName(inputVolume.c_str());
@@ -66,7 +66,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Only call SetDiffusionSpace when maskVolume is non-empty, or make the mask optional in the XML and document the behavior accordingly.
 
 ### D3. Histogram frequencies indexed by gradient index instead of bin index
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DiffusionComplexityMap/itkDiffusionComplexityMappingImageFilter.hxx:449`](https://github.com/CSIM-Toolkits/SlicerDiffusionComplexityMap/blob/b4dd78653ab80be20a0d3bec7334ad641d277d25/DiffusionComplexityMap/itkDiffusionComplexityMappingImageFilter.hxx#L449): The histogram was initialized with m_HistogramBins bins (line 434), but the entropy sum loops over the number of gradient components and calls GetFrequency(j) with that index. When the number of gradient volumes exceeds the number of bins (e.g. --numBins 4 with a 30-direction DWI, or a small diffusion range with the automatic bin estimate), GetFrequency reads past the end of the DenseFrequencyContainer2 vector (undefined behaviour / garbage or crash), and even when in range the entropy is summed over the wrong bins, so the reported DC values are wrong. The same pattern is repeated in calculatesDisequilibriumMapping (lines 548-550).
   ```
                 for (int j = 0; j < diffImg->GetNumberOfComponentsPerPixel(); ++j) {
@@ -75,7 +75,7 @@ single; category soundness; raised by deepseek
   Suggestion: Iterate over the histogram bins (e.g. HistogramType::Iterator or GetSize()[0]) when accumulating p, and keep the gradient loop only for filling the histogram.
 
 ### D4. Mask/input geometry mismatch causes out-of-bounds write into usedMaskSpace
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`DiffusionComplexityMap/itkDiffusionComplexityMappingImageFilter.hxx:129`](https://github.com/CSIM-Toolkits/SlicerDiffusionComplexityMap/blob/b4dd78653ab80be20a0d3bec7334ad641d277d25/DiffusionComplexityMap/itkDiffusionComplexityMappingImageFilter.hxx#L129): usedMaskSpace is allocated with the DWI's requested region (lines 113-117) but the loop is bounded by the mask's own region. If the user supplies a mask with a different size (e.g. a mask from another series, or a label map with a different slice count), usedMaskIt runs past the end of its buffer and writes out of bounds. ITK iterators do not bounds-check in release builds, so this is memory corruption / a crash of the CLI process rather than a clean error message.
   ```
             while (!inputMaskIt.IsAtEnd()) {
@@ -87,11 +87,11 @@ single; category soundness; raised by deepseek
   Suggestion: Verify that the mask's LargestPossibleRegion and spacing/origin/direction match the input image and report a clear error otherwise (or resample the mask); iterate over the intersection region only.
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

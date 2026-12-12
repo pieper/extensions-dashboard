@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Bundled AAL3 atlas and MNI152 template have no stated license or provenance
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`LICENSE.txt:1`](https://github.com/niyaziacer/SlicerAAL3BrainLabeling/blob/b08789e87142603744cc02512c79a9a8f480a74b/LICENSE.txt#L1): The MIT license covers only the extension's own code. The extension redistributes third-party data: Resources/Atlas/AAL3v1_1mm.nii.gz (AAL3 atlas, Rolls et al. 2020) and the MNI152 T1 template. Neither file is accompanied by a license, attribution or source URL, and README.md only asks users to cite the paper (line 100-101). Atlas and template terms are commonly research/non-commercial, so users and the index cannot tell whether redistribution inside this extension is permitted.
   ```
   MIT License
@@ -44,7 +44,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a third-party notice listing the source and license of the AAL3 atlas and MNI152 template, and confirm that redistribution is permitted, or have users fetch these files themselves.
 
 ### D2. Entire pipeline runs synchronously on the GUI thread; batch mode can freeze Slicer for hours
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AAL3BrainLabeling.py:151`](https://github.com/niyaziacer/SlicerAAL3BrainLabeling/blob/b08789e87142603744cc02512c79a9a8f480a74b/AAL3BrainLabeling.py#L151): run() (line 124) and batch() (line 144) call the logic directly from the button slot, and the logic only pumps the event loop with processEvents(). N4 is run with slicer.cli.runSync (line 294) and Elastix registration with logic.registerVolumes (line 252), so the application is unresponsive for the 3-5 minutes per volume the code itself warns about (line 171), and for a whole cohort in batch mode. processEvents() also allows the user to click 'PROCESS SINGLE VOLUME' again while a run is in progress, starting a second pipeline on the same scene; there is no cancel button and no guard flag.
   ```
   def updateUI(self, msg, progress_val, progress_bar, status_label):
@@ -57,7 +57,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the pipeline in a slicer.util.ProgressDialog / CLI-node based asynchronous worker (or at least a background thread with queued UI updates), disable the run/batch buttons while busy, and provide cancellation.
 
 ### D3. MNI152 template resource is installed and required but absent from the repository snapshot
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CMakeLists.txt:31`](https://github.com/niyaziacer/SlicerAAL3BrainLabeling/blob/b08789e87142603744cc02512c79a9a8f480a74b/CMakeLists.txt#L31): CMakeLists.txt line 35 lists Resources/Templates/MNI152_T1_1mm.nii.gz as an installed resource and AAL3BrainLabeling.py line 201 loads it as the registration target. Listing the repository (root and Resources/) shows no Templates directory and no such file, while the automated scan reports a 10 MB file it could not read. If the file is really absent, the extension install step references a nonexistent file and, even if it builds, every run stops at 'CRITICAL ERROR: Template missing' (line 204) so the module does nothing. If it is present, it is a 10 MB binary committed to git that should be fetched on demand and whose provenance/license is undocumented.
   ```
   set(MODULE_PYTHON_RESOURCES
@@ -74,7 +74,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Confirm the template is committed on the revision in question (or downloaded at build time with a checksum). Otherwise remove it from RESOURCES and document the setup.
 
 ### D4. Registration failures are swallowed and reported only through console output
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified, other lines) [`AAL3BrainLabeling.py:134`](https://github.com/niyaziacer/SlicerAAL3BrainLabeling/blob/b08789e87142603744cc02512c79a9a8f480a74b/AAL3BrainLabeling.py#L134): Any Elastix exception is caught, printed, and turned into transformNode=None. pipeline() then calls updateUI with an error and returns None. In batch mode, the next volume continues, and volN4 from the failed run is never removed, so nodes accumulate in the scene. Users may not notice that a run produced no output.
   ```
   except Exception as e:
@@ -85,7 +85,7 @@ single; category soundness; raised by haiku
   Suggestion: Surface the error with slicer.util.errorDisplay or a logged message, and remove volN4 when registration fails in pipeline().
 
 ### D5. Transform direction may be wrong when the atlas is hardened onto the template-space labelmap
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, low confidence, quote verified) [`AAL3BrainLabeling.py:252`](https://github.com/niyaziacer/SlicerAAL3BrainLabeling/blob/b08789e87142603744cc02512c79a9a8f480a74b/AAL3BrainLabeling.py#L252): The code registers the subject volume as fixed and the template as moving (line 252). The atlas is in template space, but the resulting transform is hardened onto the atlas at line 280 without inversion. If the output transform maps subject to template coordinates, the atlas is warped in the wrong direction, and the regional volumes and centroids would be wrong without any error. I did not run this and could not check the SlicerElastix output convention from the repository alone.
   ```
   logic.registerVolumes(volume, templateNode, parameterFilenames=paths, outputTransformNode=transformNode)
@@ -93,19 +93,19 @@ single; category soundness; raised by haiku
   Suggestion: Verify the transform direction against SlicerElastix conventions using a known test case, and invert the transform if needed. Add a validation step, for example by overlaying the warped atlas on the subject.
 
 ### D6. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

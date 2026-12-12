@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. T2 Blood and T2 Gray Matter parameters are accepted but never used in the computation
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Multi_Echo_ASL/Multi_Echo_ASL.py:116`](https://github.com/LOAMRI/Slicer-ASLtoolkit/blob/b805616adc86eb902505f27dd58764d83647228c/Multi_Echo_ASL/Multi_Echo_ASL.py#L116): `args.t2b` and `args.t2gm` are parsed from the CLI (lines 245-246) and echoed in the verbose output (lines 108-109), but neither ASLData nor MultiTE_ASLMapping receives them; the only other occurrences in the file are those four lines. A user who changes 'T2 Blood (ms)' or 'T2 Gray Matter (ms)' in the GUI gets identical results, silently, which for a quantitative mapping tool can lead to misinterpreted output values.
   ```
     data = ASLData(
@@ -39,7 +39,7 @@ single; category soundness; raised by deepseek
   Suggestion: Pass the T2 values to the reconstruction (e.g. as arguments to MultiTE_ASLMapping/create_map) or remove the parameters from the XML so users are not misled.
 
 ### D2. asltk installed into Slicer's shared Python environment at module run without user confirmation
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CBF_ATT_ASL/CBF_ATT_ASL.py:32`](https://github.com/LOAMRI/Slicer-ASLtoolkit/blob/b805616adc86eb902505f27dd58764d83647228c/CBF_ATT_ASL/CBF_ATT_ASL.py#L32): The identical block exists in Multi_Echo_ASL/Multi_Echo_ASL.py:32-34. The first time a user runs either module, the script silently pip-installs `asltk==1.1.3` (plus its transitive dependencies) into the Slicer Python environment shared by all extensions and by users who never open this module. There is no confirmation dialog and no progress/size information; the only disclosure is a sentence in README.md:14 and docs/index.md:69. The exact `==1.1.3` pin can also force a specific version of a dependency that Slicer bundles (numpy/scipy/nibabel class packages) if asltk declares one, which can break other extensions.
   ```
   except ModuleNotFoundError:
@@ -56,15 +56,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask the user for confirmation before installing, show the package list, handle pip failures with a clear message, and prefer declaring the dependency in the extension's install step or documentation. Verify asltk's transitive dependencies against Slicer-bundled packages.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

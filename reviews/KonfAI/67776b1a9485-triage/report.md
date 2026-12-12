@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Runtime pip installs into Slicer's shared Python environment
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote partly verified) [`KonfAI/KonfAILib/logic/dependencies.py:103`](https://github.com/vboussot/SlicerKonfAI/blob/67776b1a948593e52745d21ae718b86bc20cce13/KonfAI/KonfAILib/logic/dependencies.py#L103): On first use of the module, konfai-apps and its dependencies are pip-installed into Slicer's Python environment, pinned to the newest PyPI release. The install-or-upgrade is prompted, which is good. Lines 153-155 also run a '--force-reinstall --no-deps' of konfai-apps followed by an unpinned pip install of numpy, tensorboard and others. These can change packages Slicer relies on or other extensions use. They are not visible to users who never open the module, but they are installed once they open it.
   ```
   if installed is None:
@@ -38,7 +38,7 @@ single; category environment; raised by haiku
   Suggestion: Pin the dependency set to versions compatible with the Slicer release, avoid unpinned installs of packages Slicer bundles (numpy), and document the installed packages in the tutorial.
 
 ### D2. `keyring` is pip-installed into Slicer's Python silently, with no user confirmation
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`KonfAI/KonfAILib/logic/servers.py:58`](https://github.com/vboussot/SlicerKonfAI/blob/67776b1a948593e52745d21ae718b86bc20cce13/KonfAI/KonfAILib/logic/servers.py#L58): Any time a RemoteServer object is constructed (module entry when stored remote servers exist in QSettings, or when a run/check is triggered), an ImportError triggers `slicer.util.pip_install("keyring")` with no prompt. This mutates the shared Slicer environment for the user without consent, and the same pattern is repeated in both server dialogs. If the install fails or pulls a different version than expected, it affects every Slicer session, not just this module.
   ```
       try:
@@ -50,11 +50,11 @@ single; category environment; raised by deepseek
   Suggestion: Bundle keyring as a declared dependency (or ask the user first via the existing ask_user_to_install_dependency helper) and disable the remote-token feature with an explanatory message when keyring is unavailable.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license file or license statement anywhere in the repository
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/README.md#L1): The repository root contains no LICENSE, COPYING or NOTICE file, and neither README.md nor CMakeLists.txt declares any license. A case-insensitive search for license/copyright/GPL/MIT/Apache/BSD across all text files returned no license text. Without terms, the Extensions Index has no permission to redistribute the extension, its bundled sphere templates (SurfacePlaneMapper/geometry_image/Sphere_Template/*.vtk/.obj) or the committed pickle, so the extension cannot be offered to users.
   ```
   # SurfaceLearner
@@ -38,7 +38,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file to the source repository (any OSI license is acceptable), and state the license of the bundled sphere templates and any third-party code.
 
 ### D2. PyTorch and other packages pip-installed at module import, outside the PyTorch extension
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`PlaneCNN/PlaneCNNUtil/__init__.py:38`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/PlaneCNN/PlaneCNNUtil/__init__.py#L38): `install_requirements()` calls `slicer.util.pip_install(args)` with the list at lines 1-10, which includes `torch>=2.0.0`, `pytorch_lightning>=2.1.0`, `monai>=0.8`, `torchmetrics>=1.2.1`, `scikit_learn`, `tensorboard`, `pandas`, `Pillow`. Because PlaneCNN.py:15 (`ensure_requirements()`), PlaneCNNTrainer.py:20 and SurfacePlaneMapper.py:11 execute this at module import, Slicer imports the module scripts at startup: every user who installs the extension, even without opening the module, gets a silent multi-hundred-MB pip install into Slicer's shared Python environment, with no confirmation dialog. Installing torch via pip instead of PyTorchUtils/the PyTorch extension is explicitly disallowed and can break other extensions and Slicer itself.
   ```
   try:
@@ -57,7 +57,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Remove the import-time install. Declare PyTorch through the PyTorch extension (build_dependencies/EXTENSION_DEPENDS with PyTorchUtils). Ask the user before installing other packages, and avoid torch>=2.0.0 from PyPI. Apply the same change in PlaneCNNTrainerUtil/__init__.py.
 
 ### D3. Same import-time pip install duplicated in the trainer module
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PlaneCNNTrainer/PlaneCNNTrainerUtil/__init__.py:38`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/PlaneCNNTrainer/PlaneCNNTrainerUtil/__init__.py#L38): The identical requirements list and import-time `slicer.util.pip_install` fallback exist in the trainer module (requirements at lines 1-10, `slicer.util.pip_install(args)` at line 35), triggered by PlaneCNNTrainer.py:20. Both copies must be fixed; fixing only one leaves the startup side effect in place.
   ```
   try:
@@ -68,7 +68,7 @@ single; category environment; raised by deepseek
   Suggestion: Apply the same fix as for PlaneCNN/PlaneCNNUtil: no installation at import, torch via PyTorchUtils, other packages only after explicit user confirmation.
 
 ### D4. Training completion path raises AttributeError on the logic object
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PlaneCNNTrainer/PlaneCNNTrainer.py:570`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/PlaneCNNTrainer/PlaneCNNTrainer.py#L570): `self` here is DeepLearnerLogic, which has no `InputDirPushButton` attribute (it lives on the widget). After every successful training run this line raises AttributeError inside the worker thread; combined with the missing finishCallback the user sees no error and the 'Load Training Data Directory' button stays disabled.
   ```
   cli_main(args)
@@ -86,7 +86,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Remove the self.InputDirPushButton line. Re-enable the button from the widget's finish callback (_runFinished), not from the logic class.
 
 ### D5. Worker-thread exceptions are silently swallowed; _runFinished is never called
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PlaneCNN/PlaneCNN.py:298`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/PlaneCNN/PlaneCNN.py#L298): No finishCallback is passed, so `_runFinished` (line 315) is never invoked and `GetOutput()` is never called. Asynchrony stores the exception in `_Finish(exception=e)` (Asynchrony.py:177) and nobody reads it, so a failed inference (bad model file, missing DX_and_Dem.csv, empty selection) produces no error dialog and the progress bar simply stops. The same pattern is used in PlaneCNNTrainer.py:377-399.
   ```
   self._asynchrony = Asynchrony(
@@ -99,7 +99,7 @@ single; category soundness; raised by deepseek
   Suggestion: Pass `finishCallback=self._runFinished` to Asynchrony (or call GetOutput from the callback) and surface the exception with slicer.util.errorDisplay.
 
 ### D6. pickle.load of a .p file located next to the user's sphere template
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SurfacePlaneMapper/geometry_image/tools/perform_sgim_sampling.py:114`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/SurfacePlaneMapper/geometry_image/tools/perform_sgim_sampling.py#L114): The user picks a sphere template file; the module then unpickles `<template>_flat.p` from the same directory. Anyone who can place a file next to the template (shared dataset folder, downloaded template bundle) gets code execution in Slicer. Line 120 also writes that pickle into the user's template directory without asking, which fails on read-only locations and silently modifies the user's data folder.
   ```
   if os.path.exists(sphere_template.split(".")[0] + "_flat.p"):
@@ -114,7 +114,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Store the cache as .npy (np.load with allow_pickle=False) or in a user-cache directory, and build the path with os.path.splitext.
 
 ### D7. torch.load on user-supplied model files allows arbitrary code execution
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PlaneCNN/PlaneCNN.py:414`](https://github.com/mturja-vf-ic-bd/SlicerSurfaceLearner/blob/49ee4e521beec8d74a5d0eed0d62044932ce23b2/PlaneCNN/PlaneCNN.py#L414): The module's advertised workflow is 'Load Model' from an arbitrary .pt file or a directory of fold models (line 427 `model = torch.load(path)`; also PlaneCNN/InferenceLib/logic.py:5). torch.load deserializes a pickle, so a model file obtained from a colleague, a paper's supplement, or a download runs arbitrary Python in the user's Slicer process with the user's privileges. The trainer writes such pickles with `torch.save(model.backbone, saved_name)` (EfficientNetTrainer.py:135), so the format is expected to be shared.
   ```
   if os.path.isfile(model_path):
@@ -131,19 +131,19 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use torch.load(path, weights_only=True) or save and load state_dicts, and document that model files must come from trusted sources.
 
 ### D8. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D10. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D11. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

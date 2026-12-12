@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyYAML installed on first use without user confirmation
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote no quote) no file cited: _ensure_yaml() calls slicer.util.pip_install("pyyaml") with no confirmation dialog, unlike DependencyManager which asks first. It runs the first time a YAML optimization config is loaded in the Tester module, silently modifying the shared Slicer Python environment.
 - **haiku** (major, high confidence, quote verified) [`SegmentEditorAdaptiveBrushTester/SegmentEditorAdaptiveBrushTesterLib/OptimizationConfig.py:41`](https://github.com/benzwick/SlicerAdaptiveBrush/blob/ff3fab085d58e5e824345f3f922121f8775df906/SegmentEditorAdaptiveBrushTester/SegmentEditorAdaptiveBrushTesterLib/OptimizationConfig.py#L41): OptimizationConfig._ensure_yaml calls slicer.util.pip_install('pyyaml') directly, with no confirmation dialog as DependencyManager does for other packages. This changes the shared Slicer Python environment when the user opens the Tester features. PyYAML is a package Slicer may already bundle, so the install could also alter an existing version.
   ```
@@ -38,19 +38,19 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask the user before installing, or check for an existing yaml import first and do not install silently.
 
 ### D2. Reviewer module's Python library is not listed for install by CMake
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote no quote) no file cited: SegmentEditorAdaptiveBrushReviewer/CMakeLists.txt sets MODULE_PYTHON_SCRIPTS to only ${MODULE_NAME}.py, while the repository contains SegmentEditorAdaptiveBrushReviewerLib/ with 12 modules (DicomManager.py, RatingManager.py, ResultsLoader.py, DICOMLabelMapSegPlugin.py, ...). If the module's top-level script imports that package (the analogous main module ships its Lib folder this way), the installed extension will not contain it and the Reviewer module will fail to import/load for users who install from the Extensions Manager, even though it works when run from the source checkout.
 
 ### D3. Tester module installs a small subset of its Lib, TestCases and data files
-single; category packaging; raised by deepseek
+single; category packaging; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote no quote) no file cited: SegmentEditorAdaptiveBrushTester/CMakeLists.txt lists only 10 of the 24 SegmentEditorAdaptiveBrushTesterLib modules (OptimizationConfig, OptunaOptimizer, GoldStandardManager, SegmentationMetrics, TestRunner dependencies are partly missing) and only 3 of 27 TestCases, and installs none of configs/, recipes/ or GoldStandards/. A packaged install would therefore break the tester's imports and its documented recipe/gold-standard/optimization workflows.
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

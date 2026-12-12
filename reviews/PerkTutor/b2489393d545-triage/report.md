@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license file in the repository
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (blocking, medium confidence, quote verified, other file) [`PerkEvaluator/qSlicerMetricScriptReader.cxx:7`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PerkEvaluator/qSlicerMetricScriptReader.cxx#L7): The repository root lists no LICENSE, COPYRIGHT.txt, or equivalent. Source files cite 'See COPYRIGHT.txt' (e.g. PerkEvaluator/qSlicerPerkEvaluatorModule.cxx line 7) and Apache-style 'limitations under the License' text, but no terms are provided. Without explicit terms, the extension and its bundled test data cannot be confirmed as distributable.
   ```
   See COPYRIGHT.txt
@@ -37,7 +37,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE file at the repository root with explicit terms covering the code and the bundled Data/ test files. Reference it from the source headers.
 
 ### D2. No license file: distribution permission is not granted
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/README.md#L1): A case-insensitive search for LICENSE/COPYING/NOTICE across the repository returns no file, and the root README contains only the project name. The only license text present is the Slicer/Kitware boilerplate header in the C++ sources ('See COPYRIGHT.txt or http://www.slicer.org/copyright/copyright.txt'), which refers to Slicer's own license and does not grant rights to redistribute this extension. Without terms, the index cannot establish permission to distribute the extension or the bundled PythonMetrics submodule and test data.
   ```
   PerkTutor
@@ -46,7 +46,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file at the repository root (any OSI-approved or otherwise permissive license) and state the license of the PythonMetrics submodule and of the bundled sample data.
 
 ### D3. couchdb package installed with pip at module import (Slicer startup)
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`PerkTutorCouchDB/PerkTutorCouchDB.py:13`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PerkTutorCouchDB/PerkTutorCouchDB.py#L13): This code is at module top level, so it executes when Slicer imports the scripted module during startup module discovery, not when the user opens the module. Every user who installs PerkTutor therefore gets a PyPI package (and its dependency tree) written into Slicer's shared Python environment without being asked, which can break Slicer or other extensions. The policy explicitly requires changes for package installation at import/startup or without user confirmation.
   ```
   try:
@@ -66,7 +66,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Move the import and install into the widget setup, behind a user confirmation, or into a function that is called only when the module is used.
 
 ### D4. Database password stored in plain text and sent over unencrypted HTTP
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`PerkTutorCouchDB/PerkTutorCouchDB.py:264`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PerkTutorCouchDB/PerkTutorCouchDB.py#L264): The CouchDB password is persisted unencrypted in Slicer's user settings (an .ini file readable by other local users/processes) and then embedded in a URL: `fullRemoteAddress = username + ":" + password + "@" + address` (line 274), which is written into the replicator documents as `"http://" + remoteAddress + "/" + self.database.name` (lines 403, 408). Credentials and the uploaded session data (user/study/trial IDs, scene files) therefore travel over plain HTTP with no TLS option, and the password is also stored in the CouchDB _replicator database.
   ```
   settings.setValue( self.moduleName + "/DatabasePassword", self.databasePasswordLineEdit.text )
@@ -80,7 +80,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use https, keep the password out of the replicator document where possible, and document the storage implications. Consider the system keychain or prompting for the password each session.
 
 ### D5. Download-and-execute of Python metric scripts from a moving GitHub branch
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PythonMetricsCalculator/PythonMetricsCalculator.py:107`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PythonMetricsCalculator/PythonMetricsCalculator.py#L107): ADDITIONAL_METRICS_URL is 'https://github.com/PerkTutor/PythonMetrics/archive/master.zip' (line 75), i.e. whatever is on the branch at click time, with no checksum or signature. The extracted .py files are loaded as metric scripts and later executed via exec() (line 232), so a compromised or force-pushed upstream branch becomes arbitrary code execution on the user's machine. extractall() also performs no path validation (zip-slip) and writes into the MRML remote cache directory.
   ```
   urlretrieve( PythonMetricsCalculatorLogic.ADDITIONAL_METRICS_URL, metricsFullZipFileName )
@@ -92,7 +92,7 @@ single; category safety; raised by deepseek
   Suggestion: Pin the download to a tagged release with a published SHA-256, verify the hash before extraction, extract only expected .py members, and warn the user that downloaded scripts will be executed.
 
 ### D6. Shell command injection via FTP helper built from remote database fields
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`PerkTutorCouchDB/PerkTutorCouchDB.py:517`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PerkTutorCouchDB/PerkTutorCouchDB.py#L517): fileBaseName comes from the CouchDB document (sessionDoc["SessionFileName"], line 508) and localDirectory/serverSessionName/serverFtpClient come from user settings; all are concatenated into a string executed by a shell. A document in the configured (possibly shared/remote) database whose SessionFileName contains shell metacharacters (e.g. `x; rm -rf ~`) is executed on the user's machine when they double-click a search result. The hand-rolled quoting (`\"lcd \"\"` + path + `\"\"\"`) is also broken, so even benign paths with spaces fail.
   ```
   getCommand = serverFtpClient + " " + serverSessionName + " /command " + "\"lcd \"\"" + localDirectory + "\"\"\"" + " \"get \"\"" + fileBaseName + "\"\"\"" + " \"exit\""
@@ -108,7 +108,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pass an argument list with shell=False. Validate or escape the file name (for example, reject path separators and quotes) and do not rely on the remote document being trusted.
 
 ### D7. Submodule fetch is malformed and the installed PythonMetrics files come from that submodule
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`PythonMetricsCalculator/CMakeLists.txt:10`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PythonMetricsCalculator/CMakeLists.txt#L10): WORKING_DIRECTORY is placed inside COMMAND, so it is passed to git as a pathspec instead of being an execute_process keyword; the submodule update therefore fails (and GIT_EXECUTABLE may be unset). The files that CMake installs (PythonMetrics/ElapsedTime.py, PathLength.py, TissueDamage.py, TissuePath.py, TissueTime.py) exist only in the PythonMetrics submodule declared in .gitmodules, which is not present in the repository tree, so a build from a plain clone without submodule support cannot install the metric scripts the module loads at runtime (AddCoreMetricsToScene, line 97).
   ```
   execute_process(
@@ -125,7 +125,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Pin the submodule to a commit, check the result of execute_process, and prefer a declared dependency or a vendored copy of the PythonMetrics scripts.
 
 ### D8. exec() of Python source stored in MRML scene nodes
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`PythonMetricsCalculator/PythonMetricsCalculator.py:229`](https://github.com/PerkTutor/PerkTutor/blob/b2489393d5454b2ba4e101f2712993887d909931/PythonMetricsCalculator/PythonMetricsCalculator.py#L229): Metric scripts are Python source embedded in vtkMRMLMetricScriptNode, which is serialized into .mrml/.mrb scenes. Opening a scene or session file obtained from a colleague, a shared training database, or the FTP server and then computing metrics executes that embedded Python with full Slicer/Python privileges, with no warning. This is a design-level risk for a module whose whole purpose is exchanging session files.
   ```
   for i in range( metricScriptNodes.GetNumberOfItems() ):
@@ -143,23 +143,23 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Document that metric scripts are executed code and should only come from trusted sources. Consider an explicit user confirmation before executing scripts from newly loaded scenes.
 
 ### D9. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D10. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D11. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D12. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D13. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

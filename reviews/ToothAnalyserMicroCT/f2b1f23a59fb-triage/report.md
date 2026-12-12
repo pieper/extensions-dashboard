@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Batch mode recursively deletes all contents of a user-chosen directory without confirmation
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`ToothAnalyserMicroCT/ToothAnalyserMicroCT.py:444`](https://github.com/lukaskonietzka/SlicerToothAnalyser/blob/f2b1f23a59fbb26f38ce02bcf9642b7446c925b8/ToothAnalyserMicroCT/ToothAnalyserMicroCT.py#L444): In batch mode `executeAsBatch` builds `targetDirectory = <user target path>/_AnatomicalSegmentationOtsu` and then calls `self.clearDirectory(targetDirectory)` (line 965) before writing results. `clearDirectory` unconditionally unlinks every file and recursively `shutil.rmtree`s every subdirectory, with no confirmation, no dry-run and no check that the directory was created by this extension. If a user points the target path at a folder that already contains a directory with that name (e.g. a previous export they curated, or a shared results folder), all of its contents are destroyed on a single Apply click. The docstring even advertises this as a general-purpose 'Delete all files in the given directory' helper.
   ```
           try:
@@ -41,7 +41,7 @@ single; category safety; raised by deepseek
   Suggestion: Only delete files this module created (e.g. write into a fresh timestamped subfolder, or delete only files matching the generated name pattern), and ask the user for confirmation before removing anything that already exists.
 
 ### D2. GPL notice in Scanco.py conflicts with the Apache-2.0 LICENSE
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ToothAnalyserMicroCT/ToothAnalyserMicroCTLib/Algorithms/Scanco.py:10`](https://github.com/lukaskonietzka/SlicerToothAnalyser/blob/f2b1f23a59fbb26f38ce02bcf9642b7446c925b8/ToothAnalyserMicroCT/ToothAnalyserMicroCTLib/Algorithms/Scanco.py#L10): The repository LICENSE is Apache-2.0, but `Algorithms/Scanco.py` carries a GPL notice ('Copyright (C) 2019 Peter Rösch ... GNU General Public License for more details') and no GPL text or version is shipped. Apache-2.0 and GPL are not freely interchangeable for a combined distribution, so the terms under which this file is redistributed are ambiguous. This is a conflicting-terms question, not an assumption that the license is unsuitable.
   ```
   This program is distributed in the hope that it will be useful,
@@ -59,7 +59,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: State the license of Scanco.py (or relicense with the copyright holder's consent) and note it in the README.
 
 ### D3. Input volume node is silently removed from the scene when 'reduce resolution' is used
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ToothAnalyserMicroCT/ToothAnalyserMicroCT.py:911`](https://github.com/lukaskonietzka/SlicerToothAnalyser/blob/f2b1f23a59fbb26f38ce02bcf9642b7446c925b8/ToothAnalyserMicroCT/ToothAnalyserMicroCT.py#L911): When 'reduce resolution' (pre.compress) is checked, `loadResultsToScene` replaces the parameter's current image with the downsampled copy and then removes the original input volume node from the MRML scene. The user's loaded input volume therefore disappears from the scene without any prompt; if that node was produced in-scene (e.g. by another module) rather than loaded from disk, its data is unrecoverable. The user is not told that the input was replaced or removed.
   ```
               param.currentImage = compressedNode
@@ -68,15 +68,15 @@ single; category safety; raised by deepseek
   Suggestion: Keep the original input node in the scene (only add the downsampled node), or ask the user before removing it; at minimum warn in the UI that the input volume will be replaced.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Starting a batch crashes when no mask is loaded (missing mask column or missing mask file)
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerCaseIterator/SlicerCaseIteratorLib/CsvTableIterator.py:328`](https://github.com/JoostJM/SlicerCaseIterator/blob/5a7816dc28870c272b9fb4e4b983686c2c776a09/SlicerCaseIterator/SlicerCaseIteratorLib/CsvTableIterator.py#L328): The mask column is optional (the user can clear the 'Mask Column' field, and _parseConfig only adds 'mask' when the field is non-empty), and _loadMaskNode returns None when the file does not exist (line 435-437). In both cases ma_node is None, yet line 342 unconditionally calls ma_node.GetID(), raising AttributeError. The batch therefore cannot be started for a mask-less review batch or when one mask file is missing; onReset only logs 'Error loading batch!' (SlicerCaseIterator.py:296-301) so the user sees a disabled GUI with no clear cause.
   ```
     ma = self._getColumnValue('mask', case_idx)
@@ -40,7 +40,7 @@ single; category soundness; raised by deepseek
   Suggestion: Guard the mask ID, e.g. "InputMask_ID": ma_node.GetID() if ma_node is not None else None, and handle None in closeCase/getCaseData.
 
 ### D2. eval() of case data stored in an MRML parameter node allows code execution from a crafted scene
-partial; category safety; raised by deepseek, flash-lite
+partial; category safety; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerCaseIterator/SlicerCaseIteratorLib/CsvTableIterator.py:366`](https://github.com/JoostJM/SlicerCaseIterator/blob/5a7816dc28870c272b9fb4e4b983686c2c776a09/SlicerCaseIterator/SlicerCaseIteratorLib/CsvTableIterator.py#L366): The case data is serialized with dict.__str__() into a vtkMRMLScriptedModuleNode parameter (line 340-345) and later parsed with eval(). IteratorBase._findParameterNodeInScene (IteratorBase.py:145-150) returns ANY scripted-module node whose GetModuleName() == 'SlicerCaseIterator', so a .mrml scene received from a collaborator can contain such a node with a crafted 'CaseData' string. When the user opens that scene, opens Case Iterator and starts a batch, getCaseData()/closeCase() evaluate the string and run arbitrary Python with the user's privileges. The same pattern exists in CsvInferenceIterator.py:429. The fix is trivial: ast.literal_eval is already used at CsvTableIterator.py:354.
   ```
     if self.parameterNode:
@@ -55,11 +55,11 @@ partial; category safety; raised by deepseek, flash-lite
   ```
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

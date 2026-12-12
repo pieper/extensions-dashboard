@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Downloaded archive extracted and existing directory rmtree'd at a path derived from server-supplied URIs
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote partly verified) [`XNATSlicer/XnatSlicerLib/io/Loader.py:98`](https://github.com/NrgXnat/XNATSlicer/blob/db5601f341a69fd74ae817e2f2883e5a7a6113dc/XNATSlicer/XnatSlicerLib/io/Loader.py#L98): Loader_Images builds self._dst from file URIs returned by the XNAT server (Loader.py:247 `self._dst = self._dstBase + fileDirs[0] + '.zip'`), and extractDst then recursively deletes that derived directory and unpacks the downloaded zip into it via MokaUtils.file.extractAllFiles (Loader.py:118). If a server (or a malicious/compromised XNAT instance the user is told to log into) returns names containing '..' or absolute paths, the rmtree target and the extraction target can escape the module cache and delete or overwrite unrelated user files. I did not verify whether upstream code sanitises these URIs, nor did I read MokaUtils.file.extractAllFiles, so zip-slip behaviour of the extractor is unconfirmed.
   ```
           self.extractPath = os.path.join(os.path.dirname(self._dst), 
@@ -40,7 +40,7 @@ single; category safety; raised by deepseek
   Suggestion: Normalise and confine both paths with os.path.realpath and verify they stay under XnatSlicerGlobals.LOCAL_URIS['downloads'] before rmtree/extract; reject or sanitise URI components containing '..' or path separators, and use a safe extraction routine that validates each member path.
 
 ### D2. Module import appends many generic directories to the global sys.path
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`XNATSlicer/XnatSlicer.py:30`](https://github.com/NrgXnat/XNATSlicer/blob/db5601f341a69fd74ae817e2f2883e5a7a6113dc/XNATSlicer/XnatSlicer.py#L30): Scripted modules are imported at Slicer startup, so this runs for every user who installs the extension, even if they never open XNATSlicer. The appended directories expose top-level module names such as 'View', 'Settings', 'Timer', 'Error', 'Popup', 'Buttons', 'Loader', 'io', 'ui' and 'utils' to the whole Slicer Python process, which can shadow or be shadowed by other extensions' modules and produce hard-to-diagnose import failures. Note also that 'ext/urllib3' (line 35) does not exist in the repository.
   ```
   LIB_PATH = os.path.join(MODULE_PATH, "XnatSlicerLib")
@@ -52,7 +52,7 @@ single; category environment; raised by deepseek
   Suggestion: Use package-relative imports (make XnatSlicerLib a package with __init__.py files) or insert paths only inside the functions that need them, and remove the nonexistent ext/urllib3 entry.
 
 ### D3. Settings, cache and downloads are written inside the extension install directory
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`XNATSlicer/XnatSlicerLib/utils/XnatSlicerGlobals.py:21`](https://github.com/NrgXnat/XNATSlicer/blob/db5601f341a69fd74ae817e2f2883e5a7a6113dc/XNATSlicer/XnatSlicerLib/utils/XnatSlicerGlobals.py#L21): XnatSlicerUtils.constructNecessaryModuleDirectories (XnatSlicerUtils.py:56-63) creates these directories at widget construction. On a system-wide Slicer install the extension directory is typically not writable, so login/settings and all downloaded patient images fail or land in an unexpected location; on an extension update the whole directory is replaced, silently discarding the user's settings and cached data. Downloaded medical images and the stored username (SettingsFile.py:341) end up in a program directory rather than a user or temporary folder.
   ```
   LIB_URI =  os.path.dirname(os.path.dirname(os.path.abspath( __file__ )))
@@ -64,7 +64,7 @@ single; category soundness; raised by deepseek
   Suggestion: Store settings and cache under slicer.app.userSettingsPath()/slicer.util.tempDirectory() or a user-chosen folder, and keep the install directory read-only.
 
 ### D4. `import imp` at module import breaks loading on Python 3.12+
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`XNATSlicer/XnatSlicer.py:13`](https://github.com/NrgXnat/XNATSlicer/blob/db5601f341a69fd74ae817e2f2883e5a7a6113dc/XNATSlicer/XnatSlicer.py#L13): The `imp` module was deprecated in Python 3.4 and removed in Python 3.12. Because this import is at module top level (and is also used in onReload at line 197), the whole XNATSlicer module fails to import on Slicer builds that ship Python 3.12 or newer, so the module silently disappears from the module list for those users.
   ```
   import imp
@@ -72,19 +72,19 @@ single; category soundness; raised by deepseek
   Suggestion: Drop `imp` and use importlib (importlib.util.spec_from_file_location / importlib.reload) in onReload, or simply call the standard ScriptedLoadableModuleWidget reload helper.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D7. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

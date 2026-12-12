@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Commercial-use license check uses substring matching and misclassifies restrictive licenses
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`MHubRunner/MHubRunner.py:3390`](https://github.com/MHubAI/SlicerMHubRunner/blob/3a06d789da065807440c688abd2be75450d58fb2/MHubRunner/MHubRunner.py#L3390): Any license string containing the letters 'mit' (e.g. 'Use is not permitted for commercial purposes', 'submit', 'limit') is reported as commercial-use allowed, and any string containing 'cc' (e.g. 'according to the terms, commercial use is prohibited') is treated as a Creative Commons license without 'nc'. The resulting commercial_use flag is shown to users in the model table and license summary, so a user can be told a research-only model is cleared for commercial use.
   ```
           text = license_text.lower()
@@ -41,7 +41,7 @@ single; category soundness; raised by deepseek
   Suggestion: Match on normalized license identifiers/names (exact tokens such as 'MIT', 'Apache-2.0', 'CC-BY-NC-4.0') or, better, display the raw license text from the API and let the user judge, rather than deriving a boolean from substrings.
 
 ### D2. Windows file-open uses shell=True, allowing command injection from output filenames
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`MHubRunner/MHubRunner.py:4491`](https://github.com/MHubAI/SlicerMHubRunner/blob/3a06d789da065807440c688abd2be75450d58fb2/MHubRunner/MHubRunner.py#L4491): On Windows, shell=True routes the argument list through cmd.exe; list2cmdline does not quote a path without spaces, so a file named e.g. 'report&calc.txt' in the run output directory becomes two commands. Output filenames are written by the pulled model container (mhubai/<model>:latest), so a compromised or malicious image can plant such a name; when the user opens that output from the module, arbitrary commands run with the user's privileges. Requires Windows plus a user click, hence major rather than blocking.
   ```
           if sys.platform.startswith('win'):
@@ -59,11 +59,11 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use os.startfile(file_path) on Windows, or call subprocess without shell=True and pass the path as a single argument.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

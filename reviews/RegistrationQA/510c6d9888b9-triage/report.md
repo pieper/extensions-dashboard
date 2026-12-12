@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Scripted module uses Python 2 APIs and legacy hardcoded HTTP download
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`CreateRegistrationHierarchy/CreateRegistrationHierarchy.py:725`](https://github.com/gsi-biomotion/SlicerRegistrationQA/blob/510c6d9888b9beea0cfc5be786a6b03f11657276/CreateRegistrationHierarchy/CreateRegistrationHierarchy.py#L725): The test uses urllib.urlretrieve (removed in Python 3, which current Slicer uses) and then asserts logic.hasImageData(volumeNode), but CreateRegistrationHierarchyLogic defines no hasImageData method. The module's self-test therefore cannot pass on any supported Slicer version, so it provides no regression protection.
   ```
         import urllib
@@ -45,7 +45,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Port to urllib.request.urlretrieve, use https and a pinned checksum, or use SampleData / the Slicer download utilities; remove the legacy-URL fetch from the module file.
 
 ### D2. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

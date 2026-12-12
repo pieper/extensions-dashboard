@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Binary ONNX model downloaded and loaded without user confirmation or integrity verification
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FootSegmentation/FootSegmentation.py:405`](https://github.com/cuneytozdemir/SlicerFootSegmentation/blob/4cf880828ee189be2e6a17882d804de811a84308/FootSegmentation/FootSegmentation.py#L405): On the first click of 'Start Segmentation' the module silently downloads a binary model from https://github.com/cuneytozdemir/SlicerFootSegmentation/releases/download/v1.0.0/foot_segmentation.onnx into the extension's own installation directory and immediately loads it with onnxruntime (line 447). The user is never told that a download of unknown size is starting, and there is no size or SHA-256 check, so a replaced/corrupted release asset or a truncated transfer is loaded without detection. Writing into the module directory also fails or is shared when Slicer is installed system-wide or multi-user.
   ```
               # Download
@@ -45,7 +45,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Download to modelPath + '.part' with a timeout, verify size and/or SHA-256 against a published value, then os.replace into place; delete the partial file on exception.
 
 ### D2. Downloaded model is executed without any integrity verification
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`FootSegmentation/FootSegmentation.py:365`](https://github.com/cuneytozdemir/SlicerFootSegmentation/blob/4cf880828ee189be2e6a17882d804de811a84308/FootSegmentation/FootSegmentation.py#L365): The patch size is a hard-coded constant derived from 'error analysis' rather than read from the loaded model's input shape, and it disagrees with README.md:71 ('Input Size | 64 x 128 x 128'). If the release asset is ever replaced with a model of a different input shape, inference fails at runtime with an opaque onnxruntime error.
   ```
           # Model configuration - must match ONNX model input shape (batch, depth, height, width, channels)
@@ -61,7 +61,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Publish a SHA-256 for the model in the code and verify it before loading; ask the user to confirm the download; consider pinning the catalog scm_revision to a commit.
 
 ### D3. No license terms for the downloaded model weights or the sample CT data
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:96`](https://github.com/cuneytozdemir/SlicerFootSegmentation/blob/4cf880828ee189be2e6a17882d804de811a84308/README.md#L96): The MIT LICENSE covers the source code only. The extension downloads two author-distributed binary/data assets - foot_segmentation.onnx (FootSegmentation.py:357) and sample_foot_ct.nrrd (FootSegmentation.py:104) - and neither the README nor any other file states their license, provenance, or the consent/ethics basis for the training and sample CT data ('Training Data | Foot CT scans', README.md:73). Users and the index therefore have no stated permission to redistribute or use these assets, and no way to judge whether the sample data is anonymised.
   ```
   ## License
@@ -71,7 +71,7 @@ single; category license; raised by deepseek
   Suggestion: Add an explicit license and provenance statement for the model weights and the sample data (including confirmation that the sample CT is anonymised and may be redistributed), and reference it from the README and the module help text.
 
 ### D4. Segment rename and recolor affects a pre-existing segment, not the new one
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified, other lines) [`FootSegmentation/FootSegmentation.py:609`](https://github.com/cuneytozdemir/SlicerFootSegmentation/blob/4cf880828ee189be2e6a17882d804de811a84308/FootSegmentation/FootSegmentation.py#L609): ImportLabelmapToSegmentationNode appends the new segment to the output segmentation, which may already contain user segments. The code then renames and recolors segment index 0, which is the first pre-existing segment if one exists. This silently mislabels user data.
   ```
   segment = segmentation.GetNthSegment(0)
@@ -81,7 +81,7 @@ single; category soundness; raised by haiku
   Suggestion: Record segment IDs before the import and rename only the newly added segment (or the one with the imported labelmap value), then check for an existing 'Foot' segment.
 
 ### D5. Sliding-window inference runs on the GUI thread and can be re-entered
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FootSegmentation/FootSegmentation.py:522`](https://github.com/cuneytozdemir/SlicerFootSegmentation/blob/4cf880828ee189be2e6a17882d804de811a84308/FootSegmentation/FootSegmentation.py#L522): runSegmentation is called directly from the button slot (line 318) and the whole patch loop executes on the main thread; progress is only pumped every 5 patches (line 534) and updateProgress calls slicer.app.processEvents() (line 343). A full CT volume with 64x64x128 patches on CPU can take many minutes, during which the UI is unresponsive, and because processEvents() is pumped while segmentButton is still enabled (it is only toggled by updateButtonState on node change, line 284) the user can click Segment again and start a second, nested inference that writes into the same segmentation node and scene.
   ```
           for i, (z, y, x) in enumerate(patch_locations):
@@ -94,7 +94,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the inference in a worker thread (e.g. a ctk.ctkWorkers/qSlicerScriptedLoadableModuleLogic-style worker) or at minimum disable the button and use a modal progress dialog with a cancel option while the loop runs.
 
 ### D6. onnxruntime installed into Slicer's shared Python environment without asking and unpinned
-partial; category environment; raised by deepseek, flash-lite
+partial; category environment; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FootSegmentation/FootSegmentation.py:38`](https://github.com/cuneytozdemir/SlicerFootSegmentation/blob/4cf880828ee189be2e6a17882d804de811a84308/FootSegmentation/FootSegmentation.py#L38): The first segmentation run (loadModel -> ensureOnnxruntimeInstalled, lines 429/567) runs `pip install onnxruntime` into the Slicer Python environment shared by all extensions, with no confirmation dialog and no version constraint. Because the requirement is unpinned, a future onnxruntime release whose numpy requirement exceeds Slicer's bundled numpy can cause pip to upgrade numpy inside Slicer, breaking Slicer and unrelated extensions for users who never open this module. The user is not informed that a package will be installed.
   ```
       except ImportError:
@@ -111,19 +111,19 @@ partial; category environment; raised by deepseek, flash-lite
   Suggestion: Declare onnxruntime in EXTENSION_DEPENDS in CMakeLists.txt or prompt the user before silent installation.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D10. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

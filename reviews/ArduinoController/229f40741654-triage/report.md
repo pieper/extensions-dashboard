@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. A second node named 'arduinoNode' is created, so observers may watch a node that never receives data
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ArduinoPedalBoard/ArduinoPedalBoard.py:186`](https://github.com/pzaffino/SlicerArduinoController/blob/229f407416549b33f8431a960c7d0479a7a5b564/ArduinoPedalBoard/ArduinoPedalBoard.py#L186): ArduinoConnectLogic already adds a node named 'arduinoNode' (ArduinoConnect.py:376-378) and writes incoming serial data into it. ArduinoPedalBoardLogic adds a second node with the same name, and every consumer resolves the node with GetFirstNodeByName, so the pedal board can observe the empty duplicate while ArduinoConnect writes into the other one: the pedal board silently does nothing. The duplicate nodes are also saved into the user's scene.
   ```
   self.parameterNode=slicer.vtkMRMLScriptedModuleNode()
@@ -38,7 +38,7 @@ single; category soundness; raised by deepseek
   Suggestion: Reuse the existing node (GetFirstNodeByName, create only if absent) and do not add a second node with the same name; consider making it a scene singleton.
 
 ### D2. ArduinoPedalBoard and ArduinoMotionSensor crash when opened before ArduinoConnect
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ArduinoPedalBoard/ArduinoPedalBoard.py:36`](https://github.com/pzaffino/SlicerArduinoController/blob/229f407416549b33f8431a960c7d0479a7a5b564/ArduinoPedalBoard/ArduinoPedalBoard.py#L36): The 'arduinoNode' node is only created by ArduinoConnectLogic.__init__ (ArduinoConnect.py:376-378), which runs when the ArduinoConnect widget is first opened. If a user opens ArduinoPedalBoard (or ArduinoMotionSensor, ArduinoMotionSensor.py:41-42 and :59) first, GetFirstNodeByName returns None and the subsequent self.ArduinoNode.AddObserver(...) raises AttributeError, so the module panel fails to open with a Python error instead of a helpful message.
   ```
   self.ArduinoNode = slicer.mrmlScene.GetFirstNodeByName("arduinoNode")
@@ -47,7 +47,7 @@ single; category soundness; raised by deepseek
   Suggestion: Create the parameter node if it is missing (or reuse the ArduinoConnect logic) and show a user-facing message telling the user to open ArduinoConnect first.
 
 ### D3. Blocking serial readline() runs on the GUI thread and can freeze Slicer
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ArduinoConnect/ArduinoConnect.py:426`](https://github.com/pzaffino/SlicerArduinoController/blob/229f407416549b33f8431a960c7d0479a7a5b564/ArduinoConnect/ArduinoConnect.py#L426): The port is opened without a timeout, and pollSerialDevice (scheduled by qt.QTimer.singleShot) calls self.arduinoConnection.readline(), which blocks until a newline arrives. The in_waiting > 0 guard does not help when the board sends a partial line or stops mid-line (e.g. unplugged, reset, or a sketch using Serial.print without newline): the main thread blocks and the whole Slicer UI hangs until data arrives.
   ```
   self.arduinoConnection = serial.Serial(self.port, self.baud)
@@ -55,7 +55,7 @@ single; category soundness; raised by deepseek
   Suggestion: Open the port with a short timeout (e.g. serial.Serial(port, baud, timeout=0.1)) and buffer partial lines, or move polling to a worker thread/Qt thread with signals back to the GUI.
 
 ### D4. Connect guard for empty port list never triggers
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`ArduinoConnect/ArduinoConnect.py:284`](https://github.com/pzaffino/SlicerArduinoController/blob/229f407416549b33f8431a960c7d0479a7a5b564/ArduinoConnect/ArduinoConnect.py#L284): currentText is a Qt method, but the code compares the method object to "" without calling it. The comparison is always True, so the 'no device selected' branch is never reached. The code then attempts serial.Serial('') and reports a misleading 'Impossible to connect' error.
   ```
   if toggle and self.ui.portSelectorComboBox.currentText != "":
@@ -63,7 +63,7 @@ single; category soundness; raised by haiku
   Suggestion: Use self.ui.portSelectorComboBox.currentText() (with parentheses) in both places, or better, check currentText() once and use the result.
 
 ### D5. pyserial is pip-installed at module import, i.e. at Slicer startup, without user consent
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ArduinoConnect/ArduinoConnect.py:12`](https://github.com/pzaffino/SlicerArduinoController/blob/229f407416549b33f8431a960c7d0479a7a5b564/ArduinoConnect/ArduinoConnect.py#L12): Scripted module files are imported by Slicer's module factory at startup, so this pip_install runs for every user who has the extension installed, even if they never open ArduinoConnect, and it modifies Slicer's shared Python environment without asking. If the machine is offline or pip fails, the exception propagates out of the import and the module (and possibly the extension's other modules) fails to load. The extension index policy explicitly asks for changes on package installation at import.
   ```
   except ModuleNotFoundError:
@@ -83,11 +83,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Move the serial import into the functions that need it, and ask the user to confirm before calling pip_install, with a clear message.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

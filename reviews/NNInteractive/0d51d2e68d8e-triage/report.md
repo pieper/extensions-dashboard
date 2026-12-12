@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. EXTENSION_DEPENDS lists PyTorch but catalog build_dependencies is empty
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`slicer_plugin/CMakeLists.txt:15`](https://github.com/coendevente/SlicerNNInteractive/blob/0d51d2e68d8e9431a2b971fd20176a6f97e8cbaf/slicer_plugin/CMakeLists.txt#L15): The catalog entry lists `"build_dependencies": []` while the extension declares PyTorch as EXTENSION_DEPENDS. Because the module only touches PyTorchUtils at runtime through importlib (SlicerNNInteractive.py:5353), an empty build_dependencies is defensible, but the two must agree on what the index must build first; otherwise a dependency-driven build/install ordering cannot be relied on and the PyTorch extension may not be present when the Full install runs.
   ```
   set(EXTENSION_DEPENDS "PyTorch") # Specified as a list or "NA" if no dependencies
@@ -41,7 +41,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Set "build_dependencies": ["PyTorch"] in the catalog entry so it matches EXTENSION_DEPENDS, or remove the declaration if PyTorch is not required at build time.
 
 ### D2. PyTorch installed with plain pip and a PyTorch CUDA index URL when PyTorchUtils is unavailable
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`slicer_plugin/SlicerNNInteractive/SlicerNNInteractive.py:5366`](https://github.com/coendevente/SlicerNNInteractive/blob/0d51d2e68d8e9431a2b971fd20176a6f97e8cbaf/slicer_plugin/SlicerNNInteractive/SlicerNNInteractive.py#L5366): ensure_torch_installed() falls back to `slicer.util.pip_install("torch --index-url https://download.pytorch.org/whl/cu126")` whenever PyTorchUtils is not importable or light-the-torch fails (e.g. after a failed/declined PyTorch-extension install, or offline). This bypasses the Slicer PyTorch extension's GPU-matched selection and can install a wheel mismatched to the driver or an unvetted torch build into Slicer's shared Python, affecting every extension in that Slicer install. The review policy explicitly lists `pip_install("torch")` and PyTorch index URLs as changes to request.
   ```
           if os.name == "nt":
@@ -59,11 +59,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Make PyTorchUtils a hard requirement for installing torch (fail with a clear message and direct the user to the PyTorch extension), or document and get explicit confirmation for the pip fallback. Remove the hardcoded cu126 index URL from the default path.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D4. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

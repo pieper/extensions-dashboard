@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Conflicting license declarations: LICENSE.txt is Apache-2.0 while README and CMake say AGPL
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (blocking, high confidence, quote verified) [`LICENSE.txt:1`](https://github.com/OpenwaterHealth/SlicerOpenLIFU/blob/32e92cf30f7f7c05b4d96b2ef8810c5e56567d54/LICENSE.txt#L1): LICENSE.txt is the Apache License 2.0 text. README.md states the project is AGPL and CMakeLists.txt describes it as AGPL. A redistributor or downstream user cannot tell which terms apply to the extension. Because the catalog exists to distribute the extension, the license grant must be unambiguous before listing.
   ```
   Apache License
@@ -37,7 +37,7 @@ single; category license; raised by haiku
   Suggestion: Confirm the intended license with the author, then make LICENSE.txt, README.md, CMakeLists.txt, and AGENTS.md agree. Provide the full AGPL text if AGPL is intended.
 
 ### D2. Cloud sync of the local patient database starts automatically in the background after a single login
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenLIFUCloudSync/OpenLIFUCloudSync.py:166`](https://github.com/OpenwaterHealth/SlicerOpenLIFU/blob/32e92cf30f7f7c05b4d96b2ef8810c5e56567d54/OpenLIFUCloudSync/OpenLIFUCloudSync.py#L166): OpenLIFUHomeWidget.setup() calls getCloudSyncLogic() (OpenLIFUHome.py:93), which constructs OpenLIFUCloudSyncLogic; its __init__ starts a 50 s monitorTimer (lines 133-152). On every tick, heartbeat() refreshes the token and calls attemptAutoStartSync(), which launches OpenLIFUCloudSyncCLI.py with the user's whole database directory (--db_path db_dir) and calls openlifu.cloud.Cloud.sync()/start_background_sync(). So any user who logged in once (refresh token persisted in QSettings 'OpenLIFU/CloudRefreshToken') has their local OpenLIFU database - subjects, sessions, medical images - uploaded to Openwater's cloud on every Slicer session, with no per-session confirmation, no visible indicator, and no way to see what is transmitted. Consent is only the earlier username/password login, which does not state that data will be uploaded.
   ```
       def heartbeat(self):
@@ -49,7 +49,7 @@ single; category safety; raised by deepseek
   Suggestion: Make background sync an explicit, visible opt-in (a checkbox with a description of what is uploaded and where), show an ongoing status indicator while syncing, and do not auto-start the sync process merely because a stored token exists.
 
 ### D3. Hardcoded fallback admin account with a known password
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`OpenLIFULogin/OpenLIFULogin.py:662`](https://github.com/OpenwaterHealth/SlicerOpenLIFU/blob/32e92cf30f7f7c05b4d96b2ef8810c5e56567d54/OpenLIFULogin/OpenLIFULogin.py#L662): _initDefaultUsers builds a User with id 'default_admin', password_hash 'default_admin', and roles ['admin']. The description says it is assigned automatically when no admin exists in the loaded database. Anyone who knows the source can authenticate as admin in user-account mode on any install without an admin user. I did not trace the login code that consumes this hash (line ~792 calls bcrypt.checkpw), so the exact exploitability is unverified.
   ```
   id = "default_admin",
@@ -59,7 +59,7 @@ single; category safety; raised by haiku
   Suggestion: Remove the default admin credential, or generate a random credential per install and require the user to set one. Document how the fallback behaves when no database is loaded.
 
 ### D4. Long-lived cloud refresh token passed on the child process command line
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`OpenLIFUCloudSync/OpenLIFUCloudSync.py:221`](https://github.com/OpenwaterHealth/SlicerOpenLIFU/blob/32e92cf30f7f7c05b4d96b2ef8810c5e56567d54/OpenLIFUCloudSync/OpenLIFUCloudSync.py#L221): The Firebase refresh token (a long-lived credential that grants access to the user's cloud account and its data) is placed in the argv of the spawned Python process. On Linux/macOS any other local user can read it with `ps`/`/proc/<pid>/cmdline` for the lifetime of the sync process, and it is also visible in process listings and crash/telemetry dumps. The same token is stored in QSettings in clear text (line 350-351).
   ```
           args = [scriptPath, "--db_path", db_dir, "--api_key",
@@ -75,7 +75,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Pass the refresh token and API key through an environment variable or stdin, or a file with restricted permissions. Avoid printing tokens to stdout.
 
 ### D5. Requirements install an unpinned `requests` and a pinned openlifu[app] into Slicer's Python
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`OpenLIFULib/OpenLIFULib/Resources/python-requirements.txt:1`](https://github.com/OpenwaterHealth/SlicerOpenLIFU/blob/32e92cf30f7f7c05b4d96b2ef8810c5e56567d54/OpenLIFULib/OpenLIFULib/Resources/python-requirements.txt#L1): install_python_requirements() runs `slicer.util.pip_install(['-r', requirements_path])` (dependency_utils.py:15-19) into Slicer's shared environment. `requests` is a package Slicer bundles; listing it unpinned lets pip upgrade/replace Slicer's version, which can break Slicer core and other extensions for users who never open the module. The `openlifu[app]==0.22.0` extra's transitive dependencies could not be inspected here; if it pulls torch, numpy, scipy, vtk or opencv-python (non-headless) from PyPI this would violate the index policy on PyTorch installation and bundled Qt/VTK.
   ```
   openlifu[app]==0.22.0
@@ -92,19 +92,19 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Verify the resolved dependency tree in a clean Slicer and confirm it adds no Qt or VTK binding and no downgrade of bundled packages.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, blocking)**
 Ratings: deepseek minor, flash-lite ok, haiku blocking
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Catalog points at a moving branch and the superbuild fetches unpinned IGSIO master
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`SuperBuild/External_IGSIO.cmake:19`](https://github.com/IGSIO/SlicerIGSIO/blob/6e020186281cc0bc0967c27ae923bd248eb414da/SuperBuild/External_IGSIO.cmake#L19): IGSIO is cloned from GitHub at the moving branch 'master', so the code compiled into the extension changes without any review of the new commit. Additionally SuperBuild/External_YASM.cmake:44 clones yasm from a personal fork ("https://github.com/jamesobutler/yasm.git") and SuperBuild/External_VP9.cmake:104-106 downloads a prebuilt Windows libvpx zip from ShiftMediaProject releases with no URL_HASH, so a tampered or replaced artifact would be used silently. All of this happens at build time on the build machine, not on end users' machines, which limits the impact.
   ```
     ExternalProject_SetIfNotDefined(
@@ -47,7 +47,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Pin scm_revision to a reviewed commit hash and pin the IGSIO GIT_TAG to a specific commit or release tag.
 
 ### D2. SequenceBrowserToTrackedFrameList logs invalid input but keeps dereferencing it
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx:423`](https://github.com/IGSIO/SlicerIGSIO/blob/6e020186281cc0bc0967c27ae923bd248eb414da/SlicerIGSIOCommon/vtkSlicerIGSIOCommon.cxx#L423): After logging the error the function continues and calls inputSequenceBrowserNode->GetMasterSequenceNode() (line 434) and outputTrackedFrameList->AddTrackedFrame(...) (line 446). Any caller passing a null browser node (e.g. a script calling the Python-wrapped helper with an unset node) gets a null-pointer dereference and crashes Slicer instead of a clean error return.
   ```
     if (!inputSequenceBrowserNode)
@@ -60,7 +60,7 @@ single; category soundness; raised by deepseek
   Suggestion: Return false immediately after each LOG_ERROR, as the other helpers in this file do.
 
 ### D3. Video write always reports success even when encoding or writing fails
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SequenceIO/MRML/vtkMRMLStreamingVolumeSequenceStorageNode.cxx:156`](https://github.com/IGSIO/SlicerIGSIO/blob/6e020186281cc0bc0967c27ae923bd248eb414da/SequenceIO/MRML/vtkMRMLStreamingVolumeSequenceStorageNode.cxx#L156): WriteDataInternal discards the boolean results of ReEncodeVideoSequence, VolumeSequenceToTrackedFrameList and WriteVideo and unconditionally returns 1. If the codec is missing, the re-encode fails, or the .mkv cannot be written (disk full, read-only folder, unsupported codec), Slicer's save workflow still reports success, so the user believes the sequence was saved and may discard the in-memory data. This is the classic 'errors swallowed' pattern the rubric calls out.
   ```
     vtkSlicerIGSIOCommon::ReEncodeVideoSequence(videoStreamSequenceNode, 0, -1, this->CodecFourCC, parameters, false, true);
@@ -73,11 +73,11 @@ single; category soundness; raised by deepseek
   Suggestion: Check each return value and return 0 (with vtkErrorMacro) on failure, so Slicer reports the save error to the user.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

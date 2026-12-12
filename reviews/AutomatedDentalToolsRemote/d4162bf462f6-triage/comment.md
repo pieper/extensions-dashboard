@@ -1,4 +1,4 @@
-> *This review was done by AI models (Claude Haiku 5.5, Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=AutomatedDentalToolsRemote&dir=d4162bf462f6-triage*
+> *This review was done by AI models (Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=AutomatedDentalToolsRemote&dir=d4162bf462f6-triage*
 
 Thanks for AutomatedDentalToolsRemote!
 

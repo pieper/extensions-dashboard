@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: triage (Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`), Gemini 3.5 Flash-Lite (`google/gemini-3.5-flash-lite`), DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`))
 - Reviewed 2026-12-06T09:35:46Z; cost $0.04
+- Could not read the submission of haiku (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -28,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. Widget silently pip-installs python-dateutil and pywavelets into Slicer's shared Python environment
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`SlicerRadiomics/SlicerRadiomics.py:55`](https://github.com/AIM-Harvard/SlicerRadiomics/blob/063a9ded6e9a8a5af3f0dea209321e9e30237c0d/SlicerRadiomics/SlicerRadiomics.py#L55): Opening the Radiomics module runs pip_install into Slicer's own site-packages with no user confirmation and no version constraint. pywavelets is a compiled wheel that depends on numpy, so pip may resolve and install a numpy that differs from the one Slicer bundles, shadowing it for every extension in that Slicer installation; the install also blocks the GUI thread and, without network access, raises inside __init__ so the module fails to load. Users who never open the module are unaffected, but anyone who does gets an unannounced environment mutation.
   ```
     try:
@@ -48,11 +49,11 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Declare these dependencies in the extension build (e.g. via pyradiomics/PyPI installation into the extension's python-packages directory) or ask the user for confirmation before calling pip_install; pin versions compatible with Slicer's bundled packages; move the import checks out of __init__ into setup() with an error shown to the user instead of a print to stdout.
 
 ### D2. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: deepseek concern, flash-lite ok, haiku unknown
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (concern, ok)**
 Ratings: deepseek concern, flash-lite ok, haiku unknown
 
 

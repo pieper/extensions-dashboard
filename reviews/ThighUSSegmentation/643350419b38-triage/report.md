@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Multi-minute inference runs synchronously on the GUI thread
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ThighUSSegmentation/ThighUSSegmentation.py:767`](https://github.com/UPNa-Biomedical-Engineering-Group/SlicerThighUSSegmentation/blob/643350419b387f40c98699944d03c23e9cfd2b02/ThighUSSegmentation/ThighUSSegmentation.py#L767): `onApply` calls `self.logic.run(...)` directly from the button handler (lines 261-270); the only `slicer.app.processEvents()` calls are in `appendLog` (line 230) and around the call (lines 259, 318). During nnU-Net inference Slicer's window is unresponsive, there is no progress bar and no cancel, and the global stdout/stderr redirect (lines 767-769) captures output from any other code that prints during that window.
   ```
   with contextlib.redirect_stdout(
@@ -45,7 +45,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Run the pipeline in a worker thread or a separate process with progress reporting and cancellation, and update the log via signals from the main thread.
 
 ### D2. pip_install of the wrapper package pulls nnU-Net (and its torch dependency) into Slicer's shared Python
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ThighUSSegmentation/ThighUSSegmentation.py:636`](https://github.com/UPNa-Biomedical-Engineering-Group/SlicerThighUSSegmentation/blob/643350419b387f40c98699944d03c23e9cfd2b02/ThighUSSegmentation/ThighUSSegmentation.py#L636): `PACKAGE_SPEC = "thigh-us-segmentation>=0.2.9"` (line 353) is installed into Slicer's shared Python. README line 91 lists `nnU-Net v2 >= 2.6` as a requirement and the code adds `nnUNetv2_predict_from_modelfolder` to PATH (line 466), so nnunetv2 is resolved from PyPI as a dependency. nnunetv2 declares a torch requirement, so pip may upgrade/downgrade the shared torch that PyTorchUtils installed (e.g. to a CPU wheel or to 2.9.x, which this extension itself excludes at line 518) and thereby break other extensions for users who never open this module. The index policy explicitly names nnunetv2 as a package that must use the NNUNet extension's install logic instead. I could not inspect the package's dependency metadata, so the exact resolution is unverified.
   ```
   self.log(f"Installing {self.PACKAGE_SPEC} with slicer.util.pip_install...")
@@ -59,15 +59,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Install nnU-Net and torch-dependent packages through the NNUNet extension's install logic, or pass pip constraints that pin torch to the installed version (or use --no-deps followed by an explicit list of non-torch dependencies). Document the exact transitive dependencies, and test a clean install with PyTorch already present to confirm torch is not reinstalled.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

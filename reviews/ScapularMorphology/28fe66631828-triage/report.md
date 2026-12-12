@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Inference script is never installed, so the module cannot run after installation
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`ScapularMorphology/CMakeLists.txt:5`](https://github.com/liukuan5625/SlicerScapularMorphology/blob/28fe666318286c72303515ba32902b51cf1864a5/ScapularMorphology/CMakeLists.txt#L5): Only ScapularMorphology.py is installed by slicerMacroBuildScriptedModule. The logic launches `os.path.join(self.path, 'Scripts', "scapularmorphology_inference.py")` (ScapularMorphology.py:461), which does not exist in an installed extension, so every Apply fails with a CalledProcessError from logProcessOutput and no result is produced. The same missing directory is also the download target for the weights.
   ```
   set(MODULE_PYTHON_SCRIPTS
@@ -45,7 +45,7 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Add Scripts/scapularmorphology_inference.py to the installed files (for example through an extra install(FILES ...) call or by placing it in a location the module can find after installation). Store downloaded weights in a user-writable location such as the Slicer cache or a user-chosen folder.
 
 ### D2. GUI update crashes when only the humerus mask is selected
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ScapularMorphology/ScapularMorphology.py:242`](https://github.com/liukuan5625/SlicerScapularMorphology/blob/28fe666318286c72303515ba32902b51cf1864a5/ScapularMorphology/ScapularMorphology.py#L242): The condition is true when only the humerus selector is filled, but the body dereferences scapulaVolume, which is then None, raising AttributeError inside the parameter-node observer each time the user picks a humerus node. The GUI then stops updating.
   ```
   if humerusVolume or scapulaVolume:
@@ -62,7 +62,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use whichever input is set, or fall back to a fixed name when scapulaVolume is None.
 
 ### D3. Module setup assumes a 'Red' slice view exists
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ScapularMorphology/ScapularMorphology.py:120`](https://github.com/liukuan5625/SlicerScapularMorphology/blob/28fe666318286c72303515ba32902b51cf1864a5/ScapularMorphology/ScapularMorphology.py#L120): initializeISrange() is called from setup() (line 110). In layouts without a Red slice view (e.g. a 3D-only layout) sliceWidget('Red') returns None, so setup() raises AttributeError and the module panel fails to open for that user.
   ```
   redCompositeNode = slicer.app.layoutManager().sliceWidget('Red').sliceLogic().GetSliceCompositeNode()
@@ -71,7 +71,7 @@ single; category soundness; raised by deepseek
   Suggestion: Guard for a missing slice widget (or use the first slice view / the parameter node's volume) and fall back to a disabled range widget.
 
 ### D4. Unpinned pip installs can pull torch/torchvision from PyPI and upgrade Slicer-bundled packages
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ScapularMorphology/ScapularMorphology.py:353`](https://github.com/liukuan5625/SlicerScapularMorphology/blob/28fe666318286c72303515ba32902b51cf1864a5/ScapularMorphology/ScapularMorphology.py#L353): `monai[fire,pyyaml,nibabel,pynrrd,psutil,tensorboard,skimage,itk,tqdm]>=1.3` (line 350) installs pip `itk`, tensorboard and scikit-image into Slicer's shared environment, and `segmentation_models_pytorch` is unpinned and depends on torch/torchvision, so pip may install or upgrade torch from PyPI instead of using the PyTorch extension's build, and may upgrade numpy/scipy/protobuf that Slicer bundles. This affects every user of that Slicer installation, and it happens without any confirmation dialog.
   ```
   slicer.util.pip_install(monaiInstallString)
@@ -88,23 +88,23 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for confirmation before installing. Pin or constrain versions so Slicer-bundled packages (numpy, scipy, SimpleITK, etc.) are not changed, and confirm that segmentation_models_pytorch does not pull torch from PyPI. Check the installed MONAI and smp versions against the ones the models were trained with.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite ok, haiku blocking
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Built-in unit tests are broken (Python 2 urllib call and dead download URL)
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`LSSegmenter/LSSegmenter.py:608`](https://github.com/CSIM-Toolkits/Slicer-LesionSpotlightExtension/blob/8bb4e99ef1cbe37ab8402f7feda5cad39fb31380/LSSegmenter/LSSegmenter.py#L608): The three module tests are unmodified templates: they download an FA volume and only assert `logic.hasImageData(volumeNode)`, never exercising the segmentation logic. They also call `urllib.urlretrieve(url, filePath)` (line 617), which does not exist in Python 3, so the tests registered by `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)` fail with AttributeError in every Slicer build. The download is test-only and sends no user data, but it is plain HTTP.
   ```
         import urllib
@@ -46,7 +46,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use urllib.request.urlretrieve, or better, use SampleData/ a bundled small test volume; update the download URL to a currently hosted location and wire the Testing/Python directories into CMake.
 
 ### D2. Double iterator increment in WeightedEnhancementImageFilter statistics loops can read past the image buffer
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`WeightedEnhancementImageFilter/WeightedEnhancementImageFilter.cxx:96`](https://github.com/CSIM-Toolkits/Slicer-LesionSpotlightExtension/blob/8bb4e99ef1cbe37ab8402f7feda5cad39fb31380/WeightedEnhancementImageFilter/WeightedEnhancementImageFilter.cxx#L96): Both statistics loops increment the iterators twice per iteration (once inside the `if`, once after it), so every second voxel is skipped and the iterators are advanced past `IsAtEnd()` for the last voxels of the buffer. ITK iterators incremented past the end are undefined behaviour (garbage reads or a crash) and the reported 'mean contrast enhancement' is computed from a wrong subset. The same pattern repeats at lines 147-155 for `contrastIt`. Additionally `meanBoost+=(enhancedIt.Get()/origIt.Get())` divides by the original voxel value, which is 0 for background voxels, producing inf/NaN in the mean.
   ```
                   ++origIt;
@@ -58,7 +58,7 @@ single; category soundness; raised by deepseek
   Suggestion: Remove the duplicated `++` statements (single increment per loop iteration) and guard the division against zero-valued original voxels.
 
 ### D3. MNI-space path omits the required regionMask input for WeightedEnhancementImageFilter
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`LSSegmenter/LSSegmenter.py:372`](https://github.com/CSIM-Toolkits/Slicer-LesionSpotlightExtension/blob/8bb4e99ef1cbe37ab8402f7feda5cad39fb31380/LSSegmenter/LSSegmenter.py#L372): In the 'MNI152 space?' branch of LSSegmenterLogic.run the WeightedEnhancementImageFilter call never sets `regionMask`, although the CLI XML declares it as a required input (`<image type="label"> <name>regionMask</name> ... <channel>input</channel> <index>2</index>`, WeightedEnhancementImageFilter.xml lines 28-34). The non-MNI branch does set it (LSSegmenter.py line 479). Users who tick 'MNI152 space?' get a failing or unmasked enhancement step, and because the CLI result is ignored the module still reports success.
   ```
           regParams["inputVolume"] = inputFLAIRVolume_tmp.GetID()
@@ -70,7 +70,7 @@ single; category soundness; raised by deepseek
   Suggestion: Pass `regParams["regionMask"] = MNIWM_thin_Label.GetID()` (and `lesionThr`) in the MNI-space branch and check the CLI result before continuing.
 
 ### D4. MNI152 template volumes used by all three modules could not be verified in the repository
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, low confidence, quote verified) [`LSSegmenter/CMakeLists.txt:9`](https://github.com/CSIM-Toolkits/Slicer-LesionSpotlightExtension/blob/8bb4e99ef1cbe37ab8402f7feda5cad39fb31380/LSSegmenter/CMakeLists.txt#L9): All three Python modules load `MNI152_T1_1mm.nii.gz` and `MNI152_T1_1mm_brain.nii.gz` from `LSSegmenter/Resources/LSSegmenter-Data/` (LSSegmenter.py 390-400, AFTSegmenter.py 355-369, LSContrastEnhancer.py 409-419), but my directory listing of that folder returned only three files (MNI152_T1_1mm_WhiteMatter_thinner.nii.gz, MNI152_T1_1mm_brain_tissues.nii.gz, MNI152_T1_WhiteMatter.nii.gz), while the automated scan reports the two templates as 10 MB / 3 MB binaries it could not read. If they are absent, `slicer.util.loadVolume` returns `(False, None)` and the next line raises AttributeError, so every module fails at run time; if present, ~13 MB of atlas binaries are committed rather than downloaded on demand. The CMake glob would install them either way, so this is not a build break, but the files' presence must be confirmed.
   ```
   file(GLOB LSSegmenter_DATASET RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "Resources/LSSegmenter-Data/*.nii.gz")
@@ -86,11 +86,11 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Consider ExternalData or a download-on-demand mechanism with checksums; at least state the size trade-off in the docs.
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

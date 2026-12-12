@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. User-selected pickle file is deserialized with pickle.load
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ANTsRegistration/ANTsPyRegistration.py:2032`](https://github.com/SlicerMorph/SlicerANTsPy/blob/ee2d24e6f063089e752092f0bc5e53cbf6e039ec/ANTsRegistration/ANTsPyRegistration.py#L2032): The 'load cache' button (ui.loadPickleButton, connected at line 709) unpickles whatever file the user selects in `loadCachePathLineEdit`. `pickle.load` executes arbitrary code from the file, so a cache file received from a collaborator or downloaded from a tutorial page gives that file's author code execution inside the user's Slicer session. The module only ever writes this cache itself, so the risk is limited to files the user did not create, but the UI does not say so.
   ```
       def unpickleDBM(self):
@@ -47,7 +47,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Store the DBM as a non-executable format (JSON, NPZ, or a pandas/CSV-based structure), or warn users not to load cache files from untrusted sources.
 
 ### D2. antspyx and dependencies are pip-installed on module entry without user confirmation
-single; category environment; raised by haiku
+single; category environment; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote partly verified) [`ANTsRegistration/ANTsPyRegistration.py:1109`](https://github.com/SlicerMorph/SlicerANTsPy/blob/ee2d24e6f063089e752092f0bc5e53cbf6e039ec/ANTsRegistration/ANTsPyRegistration.py#L1109): enter() calls self.logic.installANTsPyX() every time the module is opened (once per session). If antspyx is not importable, it runs slicer.util.pip_install for antspyx==0.6.3 --no-deps and then pip installs pandas, pyyaml, statsmodels, webcolors, matplotlib and scikit-learn into Slicer's shared Python. There is no confirmation dialog, no progress, and no size warning. The sibling ITKANTsCommon.installITK does ask via confirmOkCancelDisplay, so the two installers are inconsistent. Users who open the module get a large install with no consent, and the install blocks the GUI thread.
   ```
       def enter(self):
@@ -58,7 +58,7 @@ single; category environment; raised by haiku
   Suggestion: Ask the user before installing, as ITKANTsCommon.installITK does (confirmOkCancelDisplay, skipped under testing), and show progress. Consider running the install only when the user clicks a run button.
 
 ### D3. antspyx and seven dependencies are pip-installed into Slicer's Python on module open, without confirmation and unpinned
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ANTsRegistration/ANTsPyRegistration.py:2935`](https://github.com/SlicerMorph/SlicerANTsPy/blob/ee2d24e6f063089e752092f0bc5e53cbf6e039ec/ANTsRegistration/ANTsPyRegistration.py#L2935): The first time a user opens the module, `enter()` calls `self.logic.installANTsPyX()` (ANTsRegistration/ANTsPyRegistration.py:1115), which pip-installs antspyx plus seven packages into Slicer's shared Python with no confirmation dialog and no progress reporting. The antspyx wheel and its dependencies are hundreds of megabytes, and the second call installs unpinned `pandas pyyaml statsmodels webcolors matplotlib scikit-learn`, so pip is free to upgrade or downgrade Slicer-bundled numpy/scipy/pillow etc. The code itself acknowledges this hazard for antspyx (the `--no-deps` workaround) but leaves the hand-listed dependencies unconstrained. Compare ITKANTsCommon.installITK, which does ask via `slicer.util.confirmOkCancelDisplay`.
   ```
               antspyx_deps = 'pandas pyyaml statsmodels webcolors matplotlib scikit-learn'
@@ -76,15 +76,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Use a constraints file that pins the numpy and scipy versions Slicer bundles, or install with --no-deps and list the transitive requirements explicitly. Verify with the CI check on both release and preview Slicer.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

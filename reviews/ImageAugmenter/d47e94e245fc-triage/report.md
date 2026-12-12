@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyTorch is installed from PyPI via `pip_install("monai[itk]")` instead of the PyTorch extension
-partial; category environment; raised by deepseek, flash-lite
+partial; category environment; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`ImageAugmenter/ImageAugmenter.py:133`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/ImageAugmenter/ImageAugmenter.py#L133): MONAI declares torch as a hard dependency, so this pip call installs a PyPI torch build into Slicer's shared Python environment. The index policy explicitly forbids installing PyTorch other than through the Slicer PyTorch extension (PyTorchUtils), including 'packages that pull torch from PyPI as a dependency'. The result is a torch build that may be incompatible with Slicer's Python/VTK and that is invisible to the PyTorch extension's version management, affecting every user of that Slicer installation, not just this module. The [itk] extra additionally pulls SimpleITK from PyPI, which Slicer already bundles.
   ```
               slicer.util.pip_install("munch")
@@ -43,7 +43,7 @@ partial; category environment; raised by deepseek, flash-lite
   Suggestion: Declare PyTorchUtils in EXTENSION_DEPENDS and build_dependencies, and ensure dependencies are checked and installed properly via Slicer's extension mechanisms.
 
 ### D2. Augmented files are written in a detached thread; write errors are swallowed and completion is reported early
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ImageAugmenter/ImageAugmenterLib/ImageAugmenterUtils.py:116`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/ImageAugmenter/ImageAugmenterLib/ImageAugmenterUtils.py#L116): save() starts a non-daemon thread per output file and never joins it. Any failure (disk full, permission denied, invalid path) is raised inside the thread and never reaches the caller, so process() still prints 'Processing completed in ... seconds' (ImageAugmenter.py:334) while files are missing or truncated. With many transforms the number of concurrent writer threads is unbounded, and if Slicer is closed right after the run the writes may be cut off. The user is told the augmented dataset was produced when it may not have been.
   ```
       saveThread = threading.Thread(target=sitk.WriteImage, args=(img, f"{path}/{filename}{extension}"))
@@ -58,7 +58,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Write synchronously, or collect threads and join them, and surface exceptions to the user before reporting completion.
 
 ### D3. Case-name extraction uses '/' only, which breaks on Windows paths
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`ImageAugmenter/ImageAugmenterLib/ImageAugmenterUtils.py:74`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/ImageAugmenter/ImageAugmenterLib/ImageAugmenterUtils.py#L74): On Windows, os.walk returns paths with backslashes, so split('/') yields the whole path. In hierarchical mode the case name becomes the full path, and makeDir (line 47) then builds an invalid output directory name; in flat mode the 'case name' includes the directory prefix. Slicer is distributed for Windows, so this affects a large share of users.
   ```
       return fullImgPath.split("/")[-2] if (filesStructure == HIERARCHICAL) else fullImgPath.split("/")[-1]
@@ -71,7 +71,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use os.path.basename and os.path.basename(os.path.dirname(...)) for the case name.
 
 ### D4. Images and masks are paired by list index from independent directory walks
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ImageAugmenter/ImageAugmenterLib/ImageAugmenterValidator.py:26`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/ImageAugmenter/ImageAugmenterLib/ImageAugmenterValidator.py#L26): collectImagesAndMasksList (ImageAugmenterUtils.py:21-33) builds imgs and masks as two separate lists in os.walk order, and the only validation is that the counts match. If a folder contains images and masks whose sort order differs (e.g. 'case1.nrrd'/'case1_mask.nrrd' vs 'case1_mask.nrrd'/'case1.nrrd', or extra files matching the mask pattern), the counts still match but image i is augmented with mask j. The augmented mask then does not correspond to the augmented image, silently producing mislabelled training data.
   ```
       if len(masks) > 0 and (len(masks) != len(imgs)):
@@ -80,7 +80,7 @@ single; category soundness; raised by deepseek
   Suggestion: Pair each image with its mask explicitly (derive the mask path from the image path, or match by case name) and fail loudly when a pair cannot be formed.
 
 ### D5. No PyTorch dependency declared in EXTENSION_DEPENDS or build_dependencies
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`CMakeLists.txt:13`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/CMakeLists.txt#L13): The module requires torch and monai at runtime (ImageAugmenter.py:36, 91), but the extension declares no dependency and the catalog entry has "build_dependencies": []. Users therefore get no PyTorch extension installed automatically, which is what pushes the author into the forbidden pip path, and the index cannot express the intended dependency.
   ```
   set(EXTENSION_DEPENDS "NA") # Specified as a list or "NA" if no dependencies
@@ -93,7 +93,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Declare PyTorch (PyTorchUtils) as a build and runtime dependency, and use the PyTorch extension's install logic rather than relying on a pre-existing torch.
 
 ### D6. Unconditional `import torch` in setup() makes the module unloadable before dependencies are installed
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ImageAugmenter/ImageAugmenter.py:91`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/ImageAugmenter/ImageAugmenter.py#L91): checkDependencies() (line 55) only toggles button visibility when torch/monai are missing; setup() then imports torch unconditionally at line 91. On a clean Slicer installation without torch, opening the module raises ImportError inside setup(), so the module panel never appears and the 'Install requirements' button that was just made visible can never be clicked. The advertised first-run installation path is therefore unreachable.
   ```
           import torch
@@ -110,7 +110,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Guard the torch import with find_spec, or move GPU enumeration into a try block that tolerates a missing torch.
 
 ### D7. pip install of monai[itk] can upgrade/downgrade Slicer-bundled SimpleITK and numpy
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ImageAugmenter/ImageAugmenter.py:134`](https://github.com/ciroraggio/SlicerImageAugmenter/blob/d47e94e245fc77e773d4f91332d123940fecd080/ImageAugmenter/ImageAugmenter.py#L134): The 'itk' extra installs SimpleITK from PyPI, and MONAI's own requirements pull numpy/scipy. pip resolves these against whatever versions are already present, so a user clicking 'Install requirements' can silently replace the SimpleITK/numpy versions Slicer ships, breaking other modules and Slicer core code that rely on the bundled builds. The module itself imports SimpleITK at top level (ImageAugmenter.py:10), so it does not need the extra at all.
   ```
               slicer.util.pip_install("monai[itk]")
@@ -118,7 +118,7 @@ single; category environment; raised by deepseek
   Suggestion: Drop the [itk] extra and install only MONAI (and munch), letting Slicer's bundled SimpleITK/numpy satisfy the requirements; verify the resolved versions afterwards and report failures to the user.
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

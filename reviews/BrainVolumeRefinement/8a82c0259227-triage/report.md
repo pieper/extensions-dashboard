@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Convergence counters totalVolumeI/totalVolumeII are read uninitialized
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BVeR/BVeR.cxx:145`](https://github.com/CSIM-Toolkits/SlicerBrainVolumeRefinement/blob/8a82c02592272537514802b96071e13370b85c81/BVeR/BVeR.cxx#L145): totalVolumeI (line 145) and totalVolumeII (line 417) are declared without initialization and then incremented, so the first read is undefined behaviour. The stopping criterion c_i = ((totalVolumeI-totalVolumeII)/totalVolumeI) at line 428 therefore uses garbage: it can be negative, huge, or 0/0 = NaN when the stack slot happens to be 0. In practice the advertised convergence option (BVeR.xml 'convergence', default 0.01) may never trigger and the module silently runs all 20 iterations, or stops at an arbitrary point, giving results that do not match the documented behaviour.
   ```
   double totalVolumeI;
@@ -44,7 +44,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Initialize totalVolumeI = 0.0 and totalVolumeII = 0.0 at their declarations. Also guard the division at line 428 when totalVolumeI is zero.
 
 ### D2. Local-mode neighbourhood mean is summed in the input pixel type and overflows
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`BVeR/BVeR.cxx:270`](https://github.com/CSIM-Toolkits/SlicerBrainVolumeRefinement/blob/8a82c02592272537514802b96071e13370b85c81/BVeR/BVeR.cxx#L270): wIntensity is declared as InputPixelType (line 261). For unsigned char input with the default radius (3,3,3) N = 343, so summing 343 intensities of e.g. 100 wraps around in 8 bits and the 'local mean' is meaningless; the subsequent integer division by N further truncates. Users running the module on 8-bit data get an arbitrary threshold and therefore arbitrary voxel removal.
   ```
   wIntensity += imageIt.GetPixel(p);
@@ -61,7 +61,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Declare wIntensity as double (and globalMean as double) and cast only the final comparison value. Add a test with an 8-bit or 16-bit input whose neighbourhood sums exceed the type range.
 
 ### D3. Output volume and mask are written as all zeros when the loop exits before the first mask copy
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BVeR/BVeR.cxx:238`](https://github.com/CSIM-Toolkits/SlicerBrainVolumeRefinement/blob/8a82c02592272537514802b96071e13370b85c81/BVeR/BVeR.cxx#L238): newBrainMask is allocated and filled with 0 (lines 108-112) and only receives data inside the loop body (lines 385-402). The convergence branch at lines 237-240 breaks out of the loop before that copy, and numberOfIterations can also be 0 (BVeR.xml has no minimum). In both cases the module writes an all-zero 'Updated Brain Mask' (line 444) and an all-zero 'Updated Volume' (line 466) and still returns EXIT_SUCCESS, so the user gets an empty image with no error message. The break condition (image size > window size in any dimension) is plausible for masks that span the whole field of view.
   ```
   stoppedByConvergence=true;
@@ -69,7 +69,7 @@ single; category soundness; raised by deepseek
   Suggestion: Initialize newBrainMask from the input mask before the loop, or report an error/return EXIT_FAILURE when the loop produced no mask; also add a minimum of 1 to numberOfIterations in BVeR.xml.
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license for the extension or its bundled metric code
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (blocking, high confidence, quote verified) [`Metrics/IntensityDifference/IntensityDifferenceMetric.xml:14`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/Metrics/IntensityDifference/IntensityDifferenceMetric.xml#L14): The repository has no LICENSE or COPYING file and the metric descriptors leave the license field empty. Without stated terms, redistribution through the Extensions Index is not clearly permitted. The ITK-derived SurfaceTracking source cites only ITK's copyright.
   ```
   <license></license>
@@ -36,7 +36,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE file at the repository root with explicit open-source terms, fill in the <license> fields, and state the license for the ITK-derived code it includes.
 
 ### D2. No license terms anywhere in the repository
-severity dispute; category license; raised by deepseek, flash-lite, haiku
+severity dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README:1`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/README#L1): The repository contains no LICENSE/COPYING file (the complete file list is CMakeLists.txt, README, ChangeTracker/, Metrics/, Misc/, Testing/ — no license text anywhere), and the README states only that the code is a work in progress. The CLI XML descriptors also leave the license field empty (`<license></license>` in Metrics/IntensityDifference/IntensityDifferenceMetric.xml:14, Metrics/DemonsSegmentation/DemonsSegmentationMetric.xml:14, Metrics/DemonsJacobian/ChangeTrackerDemonsRegistrationJacobianMetric.xml:14, Metrics/SurfaceTracking/ChangeTrackerSurfaceTrackingMetric.xml:14). Without terms granting redistribution, the index cannot lawfully package and distribute this extension to users. Only Metrics/SurfaceTracking/ChangeTrackerSurfaceTrackingMetric.cxx:9-10 carries a copyright notice (ITK/Insight Software Consortium), which covers that one file, not the extension.
   ```
   This is work in progress to migrate ChangeTracker module from Slicer3 to
@@ -56,7 +56,7 @@ severity dispute; category license; raised by deepseek, flash-lite, haiku
   Suggestion: Add a research-use disclaimer, update the documentation links, and describe the validation status of the metrics.
 
 ### D3. Helper.ErrorPopup uses qt without importing it, so error reporting raises NameError
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ChangeTracker/ChangeTrackerWizard/Helper.py:2`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/ChangeTracker/ChangeTrackerWizard/Helper.py#L2): Helper.py imports only `vtk` and `slicer` from __main__, but Helper.ErrorPopup (line 45-46) uses `qt.QMessageBox()` and Helper.findChildren (line 121) calls `mainWindow()`. When registration fails, ChangeTrackerAnalyzeROIStep.py:275 calls Helper.ErrorPopup('Registration step failed...'), which raises NameError instead of telling the user what went wrong; the failure is then only visible as a Python traceback. The same applies to findChildren, used by ChangeTrackerAnalyzeROIStep.py:92.
   ```
     from __main__ import vtk, slicer
@@ -64,7 +64,7 @@ single; category soundness; raised by deepseek
   Suggestion: Import qt (and slicer.util.mainWindow) in Helper.py, e.g. `from __main__ import vtk, qt, slicer`, and use slicer.util.mainWindow() in findChildren.
 
 ### D4. Module widget construction calls a nonexistent scene API and an undefined name
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ChangeTracker/ChangeTracker.py:43`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/ChangeTracker/ChangeTracker.py#L43): These two lines run unconditionally in ChangeTrackerWidget.__init__ (they are outside the `if not parent:` block), i.e. every time the module panel is opened. `vtkMRMLScene` has no `GetTagByClassName` method in current Slicer, and `vtkMRMLScriptedModuleNode` is not imported at the top of the file (`from __main__ import vtk, qt, ctk, slicer`), so this raises AttributeError/NameError and the module widget fails to build. The module therefore cannot be used as shipped.
   ```
     if slicer.mrmlScene.GetTagByClassName( "vtkMRMLScriptedModuleNode" ) != 'ScriptedModule':
@@ -79,7 +79,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use slicer.vtkMRMLScriptedModuleNode() or remove the call, as the parameter node is created later in setup().
 
 ### D5. Python 2 API in the test-data loader; failure check is always false
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`ChangeTracker/ChangeTrackerWizard/ChangeTrackerSelectScansStep.py:67`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/ChangeTracker/ChangeTrackerWizard/ChangeTrackerSelectScansStep.py#L67): The 'Load test data' button sets both selectors to the baseline volume (vol1) instead of baseline=vol1, followup=vol2. The next validate() then rejects the selection with 'Please select distinctive baseline and followup volumes!', so the built-in sample-data path cannot be completed by a user.
   ```
       if vol1 != None and vol2 != None:
@@ -96,7 +96,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use urllib.request.urlretrieve (or six), catch exceptions, and use https URLs.
 
 ### D6. Return code of BRAINSResample ignored
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified, other lines) [`Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx:46`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx#L46): The resample call's status is discarded, so a failed resample still goes on to read a missing warped segmentation and produces a misleading error or an empty change map with no user-visible error.
   ```
   system(cmdLine.str().c_str());
@@ -105,7 +105,7 @@ single; category soundness; raised by haiku
   Suggestion: Assign the return value to ret before checking it.
 
 ### D7. Shell command built by string concatenation of file paths in Demons metric
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx:38`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx#L38): This CLI builds a shell command string from user-supplied file paths (baselineVolume, followupVolume, tmpDirectory, reportFileName) and passes it to system() without quoting, so a path containing shell metacharacters (e.g. `;`, backticks, `$()`) would execute arbitrary commands with the user's privileges. Mitigating factor: Metrics/CMakeLists.txt lines 2-4 comment out DemonsSegmentation and DemonsJacobian, so this code is not built or shipped today. It becomes a real vulnerability if those subdirectories are re-enabled. A second bug: line 64 calls system() again but line 65 tests the stale `ret` from the first call.
   ```
     cmdLine << PLUGINS_PATH << "BRAINSDemonWarp " <<
@@ -122,7 +122,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Invoke the BRAINS tools with an argument vector (execv/posix_spawn or the Slicer CLI API) instead of system() on a concatenated string.
 
 ### D8. Shrink-mask iterator is bound to the growth mask, corrupting change quantification
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`Metrics/IntensityDifference/IntensityDifferenceMetric.cxx:256`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/Metrics/IntensityDifference/IntensityDifferenceMetric.cxx#L256): The iterator intended to walk the shrink mask is constructed over `growthMask`, so in the main loop (lines 265-284) `itShrinkMask.Get()` returns growth-mask values. Shrinkage voxels are therefore labelled using the growth region, producing wrong growth/shrinkage volumes and percentages in the report that clinicians would read. This is the only metric actually built (Metrics/CMakeLists.txt:1).
   ```
     IterType itGrowthMask(growthMask, growthMask->GetBufferedRegion());
@@ -131,7 +131,7 @@ single; category soundness; raised by deepseek
   Suggestion: Construct itShrinkMask over shrinkMask: `IterType itShrinkMask(shrinkMask, shrinkMask->GetBufferedRegion());`.
 
 ### D9. validationSucceeded calls super().validate with the wrong number of arguments
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`ChangeTracker/ChangeTrackerWizard/ChangeTrackerStep.py:49`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/ChangeTracker/ChangeTrackerWizard/ChangeTrackerStep.py#L49): ctkWorkflowWidgetStep.validate takes a single argument (desiredBranchId); passing two arguments (True, desiredBranchId) raises TypeError. Every step's validate() calls validationSucceeded, so workflow navigation (goForward) would fail with a Python exception instead of advancing. I could not run Slicer to confirm the exact PythonQt binding signature, hence medium confidence.
   ```
     def validationSucceeded( self, desiredBranchId ):
@@ -142,7 +142,7 @@ single; category soundness; raised by deepseek
   Suggestion: Call `super(ChangeTrackerStep, self).validate(desiredBranchId)` after setting the branch result, following the ctkWorkflowWidgetStep API.
 
 ### D10. vrColorMap may be unbound when thresholds are not used
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`ChangeTracker/ChangeTrackerWizard/ChangeTrackerSegmentROIStep.py:163`](https://github.com/fedorov/ChangeTrackerPy/blob/b8e042921c64efb3104d2afb6426898e77f6a499/ChangeTracker/ChangeTrackerWizard/ChangeTrackerSegmentROIStep.py#L163): `vrColorMap` is only assigned inside `if self.__useThresholds:` (line 168) but is used unconditionally at line 175 (`vrColorMap.RemoveAllPoints()`). When the user unchecks 'Use thresholds for segmentation' (the advanced path, which sets __useThresholds = False at line 224), entering the Segment ROI step raises UnboundLocalError and the step's UI/visualization breaks.
   ```
       if self.__useThresholds:
@@ -155,15 +155,15 @@ single; category soundness; raised by deepseek
   Suggestion: Initialize vrColorMap (and __vrDisplayNode/__vrOpacityMap) unconditionally before the `if self.__useThresholds:` block, and guard the later uses with None checks.
 
 ### D11. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D12. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D13. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

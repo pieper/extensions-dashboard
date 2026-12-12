@@ -29,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. CMake lists a resource file that is not in the repository
-single; category packaging; raised by haiku
+single; category packaging; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (blocking, medium confidence, quote verified) [`NeedleFinder/CMakeLists.txt:28`](https://github.com/needlefinder/NeedleFinder/blob/ba7442ee287a792f7b47551ed93b44edb0757694/NeedleFinder/CMakeLists.txt#L28): The module's RESOURCES list names NeedleFinderLib/needle_unet3d.onnx. The directory listing for NeedleFinder/NeedleFinderLib does not show this file (it shows the other .onnx and .npz files). If it is missing from the source revision, the scripted-module build will fail at configure or install time and the extension cannot be built from the catalog entry. The automated hint says the file is 13 MB and was not readable, so it may be present but not visible to the tools, which is why this is rated medium confidence.
   ```
   ${MODULE_NAME}Lib/needle_unet3d.onnx
@@ -37,7 +37,7 @@ single; category packaging; raised by haiku
   Suggestion: Confirm that needle_unet3d.onnx is tracked at the pinned revision (ideally pin a commit instead of 'master'). If the file is large, consider downloading it at install time with a checksum, or use Git LFS and document that.
 
 ### D2. Native library is compiled at runtime from source with cargo/g++/clang++
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified, other lines) [`NeedleFinder/NeedleFinderLib/RustCore.py:66`](https://github.com/needlefinder/NeedleFinder/blob/ba7442ee287a792f7b47551ed93b44edb0757694/NeedleFinder/NeedleFinderLib/RustCore.py#L66): When the shared library is missing or older than the source, RustCore runs cargo build (and a C++ compiler) inside the installed extension directory, with an environment whose PATH is prepended with ~/.cargo/bin, /opt/homebrew/bin and /usr/local/bin. Users who never asked for a compile step get build tooling run on their machine, and the library is loaded with ctypes. The loaded code is the repository's own source, so this is not a malicious payload, but it is code execution beyond the Slicer module's own install, and failures are silently swallowed (stdout/stderr are DEVNULL, and exceptions are passed). It is worth confirming whether this path runs at import or only on first use (code past line 212 was not read).
   ```
   subprocess.run(
@@ -47,15 +47,15 @@ single; category safety; raised by haiku
   Suggestion: Ship prebuilt, platform-specific binaries through the Slicer extension package, or make the compile an explicit user action with visible errors. Do not silently fall back to compiling on import.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

@@ -6,6 +6,7 @@
 - Context: pull request 2435 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-13T17:12:29Z; cost $1.20
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -43,7 +44,7 @@ single; category safety; raised by gpt; outcome after cross-examination: **real,
 - gemini on re-check: **real: yes, minor**: Verified in PictologicsSlicer/PictologicsSlicer.py:2700-2715 (`onExport` only checks overwrite confirmation for the main CSV path via `QFileDialog.getSaveFileName` or `path.with_suffix(".csv").exists()`), PictologicsSlicer/PictologicsSlicer.py:3849-3873 (`writeSet` always generates `<stem>.provenance.json` and `<stem>_catalog.csv` alongside `<stem>.csv` and notes in line 3862-3863: "Always write it, so that an empty catalog replaces the one of an older export"), and PictologicsSlicer/PictologicsLib/exports.py:44-58 (`export_file_set` calls `os.replace(source, target)` for every file in the set). While the code does replace existing `<stem>.provenance.json` and `<stem>_catalog.csv` without separate prompts if `<stem>.csv` didn't exist, these are tightly named sidecar files (`<stem>.provenance.json` and `<stem>_catalog.csv`) in a user-selected save directory during an explicit export action. Prompting before overwriting pre-existing sidecars when the main file doesn't exist would be a nice minor UX improvement, not a blocking safety issue.
 
 ### D2. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, minor**: The only safety issue I verified is the unconfirmed overwrite of companion export files (exports.py:44-58, PictologicsSlicer.py:3849-3871). That issue is minor and deliberate, with backup and rollback. I did not do a full audit for network access, downloads or deserialization, so I rate this minor rather than blocking. The cited evidence does not support blocking.
 - gpt on re-check: **rating blocking**: The verified unconfirmed companion-file overwrite in D1 is a concrete path to user data loss, so safety is blocking rather than ok or unknown: PictologicsSlicer/PictologicsSlicer.py:3849-3873 generates companions and PictologicsSlicer/PictologicsLib/exports.py:55-57 calls `os.replace(source, target)`. I also checked the export dialog at PictologicsSlicer/PictologicsSlicer.py:2691-2742 and searched the GUI and CLI sources for network, process-execution, deserialization and deletion APIs; this is not a complete audit. The downloaded Pictologics package and exact repository revision were not independently verified.

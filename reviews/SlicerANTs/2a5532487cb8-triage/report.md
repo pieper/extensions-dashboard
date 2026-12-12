@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. CLI may delete the registration output when output name lacks '.nrrd'
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`antsRegistrationCLI/antsRegistrationCLI.cxx:34`](https://github.com/netstim/SlicerANTs/blob/2a5532487cb88506e90fc5a8ae3b9bb46bde862b/antsRegistrationCLI/antsRegistrationCLI.cxx#L34): If the output volume (or displacement field) filename does not contain '.nrrd', outputCompositeTransform becomes identical to the requested output path; ANTs then writes the composite transform over that file and lines 98-102 (std::remove(outputCompositeTransform.c_str()) and std::remove(outputBase.append("InverseComposite.h5").c_str())) delete it, so the requested output is missing. In normal Slicer use the CLI output paths are Slicer-managed temp files with .nrrd, which limits the impact, but the CLI is also exposed directly to users and the deletion is not restricted to files the module created.
   ```
     } else if (!useCompositeTransform && !useDisplacementField){
@@ -45,7 +45,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Derive the temporary transform path from a dedicated name (for example, a temp file in the output directory with a unique suffix) rather than from outputVolume, and never call std::remove on a path that can equal a user output. Add a check that the transform path differs from outputVolume and from inputs.
 
 ### D2. Generated ANTs command is split on single spaces, so paths containing spaces break registration
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`antsRegistrationCLI/antsRegistrationCLI.cxx:71`](https://github.com/netstim/SlicerANTs/blob/2a5532487cb88506e90fc5a8ae3b9bb46bde862b/antsRegistrationCLI/antsRegistrationCLI.cxx#L71): The Python side substitutes node file paths into the command string (antsRegistration.py:657-670) and the CLI re-tokenizes it on every space. Any input/output path containing a space (common on Windows, e.g. 'C:/Users/John Doe/AppData/Local/Temp/Slicer/...', or a user-chosen output folder) is split into several arguments, so antsRegistration receives truncated filenames and fails with a confusing error. The same applies to the antsCommand string itself.
   ```
     std::vector<std::string> commandArguments;
@@ -58,7 +58,7 @@ single; category soundness; raised by deepseek
   Suggestion: Pass the arguments as a proper list (e.g. a string-vector parameter or a quoted/escaped tokenizer) instead of splitting a single string on spaces.
 
 ### D3. User presets are written into the extension install directory, not a user folder
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`antsRegistration/antsRegistration.py:459`](https://github.com/netstim/SlicerANTs/blob/2a5532487cb88506e90fc5a8ae3b9bb46bde862b/antsRegistration/antsRegistration.py#L459): saveStagesAsPreset() writes <presetName>.json next to the installed module (line 691: outFilePath = os.path.join(self.presetPath, f'{presetName}.json')). On read-only or system-wide Slicer installs (e.g. macOS app bundle owned by another user, managed deployments) the write fails and the user only sees 'Unable to write into ...'; where it succeeds, the preset is silently lost on the next extension update/reinstall and is not part of the user's scene or settings. Slicer convention is to write user content to a user-chosen or per-user settings directory.
   ```
       def __init__(self):
@@ -67,11 +67,11 @@ single; category soundness; raised by deepseek
   Suggestion: Store presets in a per-user location (e.g. slicer.util.settingsValue / QStandardPaths AppDataLocation) and merge built-in presets from the install directory read-only.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek ok, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

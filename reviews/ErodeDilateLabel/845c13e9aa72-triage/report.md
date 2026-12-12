@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Missing license file
-partial; category license; raised by deepseek, flash-lite
+partial; category license; raised by deepseek, flash-lite; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`CMakeLists.txt:1`](https://github.com/tokjun/ErodeDilateLabel/blob/845c13e9aa724f17a2f8c417f64d4973c64078f6/CMakeLists.txt#L1): CMake 4.0 and later refuse to configure projects that require compatibility with CMake < 3.5 ("Compatibility with CMake < 3.5 has been removed"). If the factory build uses such a CMake, the extension cannot be configured at all (the whole superbuild project is configured with the same CMake). I could not verify which CMake version the extension factory uses.
   ```
   cmake_minimum_required( VERSION 2.8.9 )
@@ -41,7 +41,7 @@ partial; category license; raised by deepseek, flash-lite
   Suggestion: Add a LICENSE file to the repository specifying the license terms for the extension code.
 
 ### D2. No license granting distribution permission; sources say "All rights reserved"
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`ErodeLabel/ErodeLabel.cxx:8`](https://github.com/tokjun/ErodeDilateLabel/blob/845c13e9aa724f17a2f8c417f64d4973c64078f6/ErodeLabel/ErodeLabel.cxx#L8): The repository contains no LICENSE/COPYING file, both XML descriptors have an empty <license></license> (ErodeLabel.xml:11, DilateLabel.xml:11), and the only terms in the source are an "All rights reserved" notice plus a warranty disclaimer. Nothing grants the right to redistribute or use the code, so the extension cannot be distributed through the extension catalog until the copyright holder adds terms (e.g. a BSD-3-Clause license text) to the repository and to the XML <license> element.
   ```
     Copyright (c) Brigham and Women's Hospital. All rights reserved.
@@ -53,7 +53,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file with permissive terms from the copyright holder (Brigham and Women's Hospital / Junichi Tokuda), restore the full license text in the source headers, and fill in <license> in both .xml files.
 
 ### D3. No license terms for the extension or its modules
-severity dispute; category license; raised by deepseek, haiku
+severity dispute; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`ErodeLabel/ErodeLabel.xml:6`](https://github.com/tokjun/ErodeDilateLabel/blob/845c13e9aa724f17a2f8c417f64d4973c64078f6/ErodeLabel/ErodeLabel.xml#L6): The module panel title/description and the output port description ("Distance map volume", line 32) describe a distance map, but the CLI performs binary erosion. Users selecting the module in the GUI are misled about what the output is. Identical text in DilateLabel/DilateLabel.xml lines 6-8 and 32.
   ```
       <description>

@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. `pip_install("voxtell")` pulls nnunetv2, which installs torch from PyPI outside PyTorchUtils
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, medium confidence, quote verified) [`VoxTell/VoxTell.py:844`](https://github.com/lassoan/SlicerVoxTell/blob/a4a4bee2205338a4e75d0e3701e9b1b071e6da89/VoxTell/VoxTell.py#L844): The module correctly installs torch through PyTorchUtils first (VoxTell.py:788-836), but then pip-installs `voxtell` with no version constraint. The author's own comment states this also installs nnunetv2, and nnunetv2 is imported at VoxTell.py:557 and 902 while never being installed explicitly anywhere in the code — so it can only arrive through voxtell's dependency chain. nnunetv2 declares torch as a dependency, so pip resolves torch from PyPI: if the PyTorchUtils-installed torch does not satisfy nnunetv2's constraint, pip replaces the CUDA-enabled build with a PyPI wheel, silently disabling GPU inference for this module and for every other extension that relies on PyTorchUtils' torch. This is the exact pattern the index policy lists as requiring changes ("packages that pull torch from PyPI as a dependency (for example nnunetv2; use the NNUNet extension's install logic instead)").
   ```
           # Install voxtell (this will also install nnunetv2 and other dependencies)
@@ -46,7 +46,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Install voxtell with --no-deps (or with a constraints file pinning the installed torch) and install its non-torch dependencies explicitly, or follow the NNUNet extension's install logic; verify torch is unchanged after install.
 
 ### D2. Inference runs synchronously on the GUI thread with no progress dialog or cancel
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`VoxTell/VoxTell.py:371`](https://github.com/lassoan/SlicerVoxTell/blob/a4a4bee2205338a4e75d0e3701e9b1b071e6da89/VoxTell/VoxTell.py#L371): `onApplyButton` calls the whole pipeline (model load, preprocessing, sliding-window inference, per-segment import) directly in the Qt slot. On CPU this can take many minutes; the only UI refresh is `qt.QCoreApplication.processEvents(qt.QEventLoop.ExcludeUserInputEvents)` inside `appendStatusMessage` (VoxTell.py:235), which keeps the window painting but gives the user no cancel button and no progress bar, and re-enters the event loop from inside a slot. Slicer convention is to run long work off the GUI thread or in a `slicer.cli.run`-style progress dialog.
   ```
           qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)
@@ -58,7 +58,7 @@ single; category soundness; raised by deepseek
   Suggestion: Move the pipeline into a worker thread (e.g. `qt.QThread`/`slicer.util.createProgressDialog` with a cancel flag) and report progress through signals rather than `processEvents`.
 
 ### D3. Unpinned pip installs can upgrade/downgrade packages Slicer bundles
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`VoxTell/VoxTell.py:852`](https://github.com/lassoan/SlicerVoxTell/blob/a4a4bee2205338a4e75d0e3701e9b1b071e6da89/VoxTell/VoxTell.py#L852): `pip_install("voxtell")` (line 847) and `pip_install("huggingface_hub")` (lines 854 and 876) are unversioned and run in Slicer's shared Python. voxtell's chain (nnunetv2 and friends) declares numpy, scipy, SimpleITK, requests, Pillow and similar packages that Slicer bundles; pip may upgrade or downgrade them, which affects users who never open this module and can break other extensions or Slicer itself. Unpinned installs also mean a future voxtell release can change behavior without any change in this repository.
   ```
           if importlib.util.find_spec("huggingface_hub") is None:
@@ -68,15 +68,15 @@ single; category environment; raised by deepseek
   Suggestion: Pin the versions you tested (or use a constraints file) and avoid reinstalling packages Slicer already provides; at minimum check the resolved versions and warn the user before changing Slicer-bundled packages.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

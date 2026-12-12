@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Registered unit test calls logic.process() with the wrong signature and will fail
-partial; category packaging; raised by deepseek, haiku
+partial; category packaging; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`EVARSim/EVARSim.py:1567`](https://github.com/rwic/SlicerEVARSim/blob/0568d174ab552f3ff41e42d380e2cfaf80a35e8e/EVARSim/EVARSim.py#L1567): process() is defined as process(self, centerlineCurve, inputModel, outputModel, radius, length, position, numberOfTubes, resolution, showResult=True) (lines 1403-1412), so this call passes only 5 of 8 required positional arguments and raises TypeError. EVARSim/CMakeLists.txt line 27 registers this class as a ctest (slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)), so the extension's test step fails and the core geometry code is effectively untested.
   ```
   logic.process(centerlineCurve, outputModel, radius, length, resolution)
@@ -41,11 +41,11 @@ partial; category packaging; raised by deepseek, haiku
   Suggestion: Update the test to the current signature, e.g. logic.process(centerlineCurve, None, outputModel, 2.0, 10.0, 0.5, 1, 16), and add assertions for the input-model path and multi-tube output.
 
 ### D2. Rating of packaging
-rating dispute; category packaging; raised by deepseek, flash-lite, haiku
+rating dispute; category packaging; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

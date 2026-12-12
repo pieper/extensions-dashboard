@@ -2,9 +2,12 @@
 
 Thanks for DeformView!
 
-Suggestions for a later update:
+Please fix these, or tell us why they are fine, before we merge:
 
 - [`DeformView/DeformView.py:454-456`](https://github.com/elisedl1/SlicerDeformView/blob/7ca647fe4d6550c5fa07939d3e10f7da8431dd17/DeformView/DeformView.py#L454-L456): When `DeformViewWidget.setup()` runs, `enableVTKErrorTracking()` replaces Slicer's global `vtkOutputWindow` singleton with a default `vtkFileOutputWindow()`. This redirects all subsequent VTK warnings and errors across the entire Slicer session away from Slicer's error log into a local file in the current working directory. Remove `enableVTKErrorTracking()` or do not replace the global `vtk.vtkOutputWindow` instance.
+
+Smaller suggestions (fine to do later):
+
 - [`DeformView/DeformView.py:235-240`](https://github.com/elisedl1/SlicerDeformView/blob/7ca647fe4d6550c5fa07939d3e10f7da8431dd17/DeformView/DeformView.py#L235-L240): During widget setup, removeAllNamedNode is called on a generic name. Its implementation at lines 688–707 removes every matching node without checking its class or ownership, so an unrelated unsaved image, segmentation, or other scene node named JacobianMap is deleted simply by opening DeformView. Manage only color nodes created by this extension, using a unique ownership attribute or stored node reference; never remove arbitrary same-named scene nodes.
 - [`DeformView/DeformView.py:2191-2197`](https://github.com/elisedl1/SlicerDeformView/blob/7ca647fe4d6550c5fa07939d3e10f7da8431dd17/DeformView/DeformView.py#L2191-L2197): After a new computation, onLoadDisplacementVolume selects the first matching scene volume rather than the newly created one. Lines 2233–2253 then copy the newly computed array into that selected volume: if an older result has the same voxel count, its data is silently overwritten; if counts differ, the assignment can fail. This also applies to Jacobian maps when loaded. Keep explicit references to the newly computed output nodes and only restore arrays to their corresponding nodes after checking geometry; never select writable outputs by name substring.
 - [`DeformView/DeformView.py:1262-1264`](https://github.com/elisedl1/SlicerDeformView/blob/7ca647fe4d6550c5fa07939d3e10f7da8431dd17/DeformView/DeformView.py#L1262-L1264): Changing the slider alters the selected transform itself rather than a display-only copy. Other scene nodes using this transform are also changed, and saving the scene while it is at an intermediate setting may preserve an unintended registration; selecting 0% actually applies 0.0001 rather than zero. Apply scaling to an extension-owned transform or resampled display copy, preserving the user's original transform and its prior scale.

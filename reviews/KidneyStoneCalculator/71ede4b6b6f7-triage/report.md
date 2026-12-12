@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Clinical time estimates lack provenance and a disclaimer
-partial; category utility; raised by deepseek, haiku
+partial; category utility; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`KidneyStoneCalculator/KidneyStoneCalculator.py:93`](https://github.com/fredericpanthier/SlicerKidneyStoneCalculator/blob/71ede4b6b6f7d64ee7189200c77670a666adb77e/KidneyStoneCalculator/KidneyStoneCalculator.py#L93): The module outputs a "Time of lithotripsy" per stone derived from hard-coded ablation-rate coefficients (vpp) with no cited source, no validation data, and no disclaimer that the estimate is not a clinical decision aid. A clinician could read the table as a validated operative-time prediction. README.md and the module helpText describe the feature without any limitation statement.
   ```
       self.TLS_per_min_2=\
@@ -43,7 +43,7 @@ partial; category utility; raised by deepseek, haiku
   Suggestion: Cite the source of the vpp values (publication or manufacturer data), add a research-use-only disclaimer to helpText, and state the validation status.
 
 ### D2. No license file; only an informal 'Slicer License' claim
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`KidneyStoneCalculator/KidneyStoneCalculator.py:31`](https://github.com/fredericpanthier/SlicerKidneyStoneCalculator/blob/71ede4b6b6f7d64ee7189200c77670a666adb77e/KidneyStoneCalculator/KidneyStoneCalculator.py#L31): The repository has no LICENSE/COPYING file. The only terms are text statements ('It's Licensed under the Slicer License.') pointing to Slicer's License.txt. Distribution through the Extensions Index needs an explicit, checkable license in the source repository for users and redistributors.
   ```
   It's Licensed under the Slicer License.
@@ -51,7 +51,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE file (e.g., the Slicer BSD-style text) at the repository root and reference it in README and module help.
 
 ### D3. Silently clears any user segmentation named 'rc_seg'
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified, other lines) [`KidneyStoneCalculator/KidneyStoneCalculator.py:361`](https://github.com/fredericpanthier/SlicerKidneyStoneCalculator/blob/71ede4b6b6f7d64ee7189200c77670a666adb77e/KidneyStoneCalculator/KidneyStoneCalculator.py#L361): The module identifies its output node by a hard-coded name. If the user has a segmentation node called "rc_seg" (for example the module's own output from a previous session, which the user then edited or extended manually, or a node loaded from a saved scene), pressing Apply deletes all of its segments without any confirmation or warning. The user's segmentation work is lost from the scene; only Slicer's undo history may recover it.
   ```
       for SegmentationNode in SegmentationNodeCol:
@@ -68,19 +68,19 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Create uniquely named nodes (e.g., via slicer.mrmlScene.GenerateUniqueName) or ask before clearing; never clear nodes the module did not create.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D7. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

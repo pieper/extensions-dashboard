@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. No license file: no distribution permission for code, data, or PDFs
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (blocking, high confidence, quote verified) [`CMakeLists.txt:7`](https://github.com/gattia/Slicer-T2mapping/blob/1c1e1d6ff0faa3891a7edea4a9f4779d51c2bea6/CMakeLists.txt#L7): The repository file listing (root and subfolders) contains no LICENSE/COPYING file, and neither README.md, CMakeLists.txt nor T2mapping.py states a license. Without explicit terms, users and the index cannot rely on any permission to redistribute the extension, the bundled Example_multi_echo_mri DICOMs, or the SupportingDocuments PDFs (ila0403.pdf, lec10.pdf, which look like third-party course material).
   ```
   set(EXTENSION_HOMEPAGE "https://github.com/gattia/Slicer-T2mapping#readme")
@@ -37,7 +37,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE file at the repo root with an OSI-style license covering the code. State the terms for the example DICOMs and the supporting PDFs, or remove the PDFs unless their redistribution is permitted.
 
 ### D2. No license file: no permission to distribute the extension
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/gattia/Slicer-T2mapping/blob/1c1e1d6ff0faa3891a7edea4a9f4779d51c2bea6/README.md#L1): The repository root contains only .gitignore, CMakeLists.txt, README.md, T2mapping.png, Example_multi_echo_mri/, Screenshots/, SupportingDocuments/ and T2mapping/ — there is no LICENSE, COPYING or LICENSE.txt, and a case-insensitive search for MIT/GPL/BSD/Apache/Creative Commons/copyright/non-commercial across all text files returned no matches. Without any terms, the Extensions Index has no permission to build and redistribute the extension to users, which fails the index admission requirement for clear distribution permission.
   ```
   ## T2 Mapping Slicer Extension 
@@ -47,7 +47,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file (any OSI-approved or equivalent license is acceptable) to the repository root and reference it from README.md and CMakeLists.txt metadata.
 
 ### D3. Bundled lecture/course PDFs with unclear redistribution rights
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:15`](https://github.com/gattia/Slicer-T2mapping/blob/1c1e1d6ff0faa3891a7edea4a9f4779d51c2bea6/README.md#L15): SupportingDocuments/ila0403.pdf and SupportingDocuments/lec10.pdf (138 KB and 170 KB) look like third-party lecture slides or course notes; they are redistributed as part of the extension download without any attribution or statement that the author holds redistribution rights. If they are course material owned by a university or publisher, shipping them to every Slicer user is an unauthorized distribution.
   ```
   There are supporting documentation notes within the module repository that explain some of the linear algebra used. https://github.com/gattia/Slicer-T2mapping/tree/master/SupportingDocuments
@@ -55,7 +55,7 @@ single; category license; raised by deepseek
   Suggestion: Remove the PDFs and link to the original source instead, or document that the author owns them and add a compatible license/attribution notice.
 
 ### D4. Missing MultiVolume FrameLabels attribute crashes with an unhandled AttributeError
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, high confidence, quote verified) [`T2mapping/T2mapping.py:219`](https://github.com/gattia/Slicer-T2mapping/blob/1c1e1d6ff0faa3891a7edea4a9f4779d51c2bea6/T2mapping/T2mapping.py#L219): The only guard is that input and T2 output nodes exist (line 213). A vtkMRMLMultiVolumeNode created without MultiVolume.FrameLabels (or with a 3D/one-frame multivolume) makes GetAttribute return None, so .split(',') raises AttributeError; likewise t2Data.shape[3] indexing at lines 224/249 fails for a non-4D array. The user sees a Python traceback in the console and no explanation in the GUI.
   ```
       t2Node = slicer.util.getNode(inputVolume.GetID())
@@ -73,7 +73,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Check for None and for len(TE) == shape[3], and show a qt.QMessageBox or raise a clear error before computing.
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

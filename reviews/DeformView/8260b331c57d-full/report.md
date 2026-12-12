@@ -6,6 +6,7 @@
 - Context: pull request 2371 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-14T17:28:31Z; cost $1.02
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -125,7 +126,7 @@ partial; category environment; raised by gemini, gpt; outcome after cross-examin
 - gemini on re-check: **real: yes, major**: In DeformView/DeformView.py lines 235 and 442-456, `setup()` calls `self.enableVTKErrorTracking()`, which executes `errorObserver = vtk.vtkFileOutputWindow()` and `vtk.vtkOutputWindow.SetInstance(errorObserver)`. This replaces Slicer's process-wide VTK output window singleton for the entire session when the module is opened.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: concern (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: no, info**: I found no network access, pip installs, subprocess calls, downloads, unsafe deserialization or credentials in the code. The only exec( hit is in DeformView_shift_check.py:5, which looks like a stand-alone helper script. The items raised are ordinary bugs and side effects, with no concrete path to harm. My rating for safety is ok.
 - gpt on re-check: **rating blocking**: Safety is blocking because DeformView/DeformView.py:237-238 calls `self.removeAllNamedNode("JacobianMap")`, whose implementation removes every name match at 688-707, risking loss of unrelated unsaved data. Independent destructive paths are the input transform changes at 2067-2069 and 2098-2105, and the array overwrite at 2193-2197 and 2233-2239. I inspected those paths, setup, cleanup, relevant calculation and output code, and searched the available repository for downloads, process execution, and removal APIs; this is not a complete execution or dependency audit. The supplied snapshot is identified as 8260b331c57d, but its revision and remote catalog source could not be independently verified with these tools. 🔴 Do not merge yet: fix unintended scene-data deletion and overwriting.

@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-20T02:45:53Z; cost $1.42
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -63,14 +64,14 @@ partial; category safety; raised by gemini, gpt; outcome after cross-examination
 - gemini on re-check: **real: yes, major**: Checked Scripted/CIP_/CIP/logic/geometry_topology_data.py:126-182, Scripted/CIP_LesionModel/CIP_LesionModel.py:1085-1115, and Scripted/CIP_/CIP/logic/Util.py:92-102, 396. to_xml() returns a str while to_xml_file() opens xml_file_path with 'w+b', which truncates any existing file at that path and then raises TypeError in Python 3 when writing a str. Also Util.create_directory() calls os.chmod(path, 0o777) and Util.centroid() uses removed np.int. Under the rubric, Python 2/3 and NumPy compatibility bugs and permissive chmod on a module Results folder are soundness/minor safety issues (major overall), not blocking admission defects.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (minor, blocking, minor)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by majority: minor (2 of 3)**
 Ratings: claude unknown, gemini minor, gpt blocking
 - claude on re-check: **rating minor**: I found no network, telemetry, downloads, eval, pickle or credential use in the active modules. The only subprocess calls are in Util.py:416 and 422 (open and xdg-open on a file path). The 0o777 chmod calls and the truncating write in D2 are minor hygiene bugs. The shell=True and ssh code is under Scripted/attic/CIP_GetImage, which I did not confirm is built or enabled.
 - gpt on re-check: **rating blocking**: Safety is blocking on the verified destructive save path: Scripted/CIP_/CIP/logic/geometry_topology_data.py:179-181 opens with `"w+b"` and writes a string to that binary file; Scripted/CIP_LesionModel/CIP_LesionModel.py:1089-1091,1114 supplies a fixed seed-file path. This can truncate existing user data before failure once the module is usable. Scripted/CIP_/CIP/logic/Util.py:97-101 also makes newly created result directories 0o777, subject to parent access. Inspected the save flows and selected build/security search hits, not all extension code or the external CIP source; exact source revision and runtime behavior were not independently verified.
 - gemini on re-check: **rating minor**: Checked Scripted/CIP_/CIP/logic/Util.py:92-102 (os.chmod(path, 0o777)), Scripted/CIP_/CIP/logic/geometry_topology_data.py:172-182, and SuperBuild/External_CIP.cmake:31-35. There is no malicious behavior, unauthorized telemetry, or unsafe code execution; the only safety-relevant observations are overly permissive 0o777 directory permissions in Util.create_directory and an unpinned 'develop' branch in External_CIP.cmake, which warrant a 'minor' rating.
 
 ### D4. Rating of packaging
-rating dispute; category packaging; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (ok, blocking, minor)**
+rating dispute; category packaging; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: ok (ok, blocking, minor)**
 Ratings: claude unknown, gemini minor, gpt blocking
 - claude on re-check: **rating ok**: Every file listed in CIP_LesionModel/CMakeLists.txt exists as a .py file, and the extensionless entries are accepted by the Slicer macro. I found no packaging blocker, but I did not check the other module CMake files or the catalog entry's dependencies.
 - gpt on re-check: **rating blocking**: Scripted/CMakeLists.txt:11-15 enables CIP_LesionModel. Scripted/CIP_LesionModel/CMakeLists.txt:5-18 supplies extensionless helper paths to the build macro at lines 26-29, while the directory listing contains only .py versions. The module imports those packages at CIP_LesionModel.py:17-19. This is a concrete broken build/installation, not just an ordinary module bug. I did not execute CMake, verify the index entry or source revision, or inspect the external CIP repository; SuperBuild/External_CIP.cmake:31-35 fetches its moving develop branch.

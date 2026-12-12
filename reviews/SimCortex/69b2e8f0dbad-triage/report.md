@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Docker image referenced by mutable tag and pulled without digest pinning or confirmation
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`SimCortex/SimCortex.py:1296`](https://github.com/Kaveh-Moradkhani/SlicerSimCortex/blob/69b2e8f0dbad74cd248eedfd5e13f45fd8378337/SimCortex/SimCortex.py#L1296): The module pulls and runs kavehmoradkhani/simcortex:0.2.4 from Docker Hub with the GPU and a read-write mount of the user's output folder. A tag can be re-pushed, and a compromised account would run arbitrary code on users' machines with their file access. Running the image is the advertised function, but the pull happens automatically from the Run button (startDockerImagePull) with no explicit confirmation of the size or source.
   ```
   "-v", inputRoot + ":/input:ro",
@@ -39,18 +39,18 @@ single; category safety; raised by haiku
   Suggestion: Pin the image by sha256 digest in the default and in validation, and show a confirmation dialog with the image name and approximate size before pulling and before downloading assets.
 
 ### D2. The code that actually processes the MRI runs in an unpinned, unreviewable third-party Docker image
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`SimCortex/SimCortex.py:136`](https://github.com/Kaveh-Moradkhani/SlicerSimCortex/blob/69b2e8f0dbad74cd248eedfd5e13f45fd8378337/SimCortex/SimCortex.py#L136): The Slicer module is only a frontend; all image processing happens inside `kavehmoradkhani/simcortex:0.2.4` (pulled at line 820, run at 1278-1315) whose contents are not part of this repository and cannot be audited here. The reference is a mutable tag, not a digest, so the image author (or a compromised Docker Hub account/token) can change what executes on users' machines after review, and `docker run` there gets default network access plus a read-write mount of the user's whole chosen output folder (`-v
   ```
           self.dockerImageLineEdit.text = "kavehmoradkhani/simcortex:0.2.4"
   ```
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

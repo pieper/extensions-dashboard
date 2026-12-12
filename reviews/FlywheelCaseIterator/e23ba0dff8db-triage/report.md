@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. pip install and dependency check run at module import (Slicer startup)
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) `FlywheelCaseIterator/FlywheelCaseIterator.py` line 41: Scripted module files are imported when Slicer registers modules, so every user who installs this extension triggers a PyPI install of fw-pyqt-management (and whatever check_requirements pulls in, e.g. the flywheel SDK) at startup, without being asked. This modifies Slicer's shared Python environment for users who never open the module, can downgrade/pin packages Slicer bundles, and makes module loading fail entirely when the machine is offline or PyPI is unreachable.
   ```
   if not importlib.util.find_spec("fw_pyqt_management"):
@@ -49,7 +49,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Move the import and install into setup() (widget creation), ask the user to confirm the install, and keep pip installs out of module import. Also pin the version consistently with required_modules.json.
 
 ### D2. Case cleanup deletes every volume and segmentation node in the scene
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py` line 917: closeCase() runs on every case change and in its finally block removes all vtkMRMLScalarVolumeNode and vtkMRMLSegmentationNode instances in the scene, not just the nodes belonging to the current case. Any volume or segmentation the user loaded independently (e.g. a reference atlas, or work in progress in another module) is silently destroyed when advancing to the next case.
   ```
   deque(
@@ -71,7 +71,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Remove only nodes tracked in the case data (InputImage_ID, InputMask_ID, and the additional IDs). If an orphan sweep is needed, restrict it to nodes this extension created and tagged.
 
 ### D3. Connecting to Flywheel clears the whole MRML scene without confirmation
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py` line 377: Pressing 'Connect Flywheel' discards every node in the current scene, including the user's own loaded volumes, segmentations and any unsaved work, with no prompt and no undo. A user who has been annotating in another module and then connects to Flywheel loses that work.
   ```
   # Clear out any other instance's data from Slicer before proceeding.
@@ -87,7 +87,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Ask for confirmation before clearing, or clear only nodes this extension created (for example by tracking node IDs or using the parameter node). Do not clear the entire scene.
 
 ### D4. Undeclared pinned dependency fw-pyqt-management 0.0.4 with upgrade disabled
-single; category environment; raised by deepseek
+single; category environment; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) `FlywheelCaseIterator/Resources/required_modules.json` line 2: The extension hard-pins a third-party package and disables upgrades, and its transitive requirements (flywheel SDK and anything else fw-pyqt-management declares) are installed into Slicer's Python without review or declaration. If those requirements pin or downgrade packages Slicer bundles (numpy, requests, etc.), other extensions break for all users of the installation.
   ```
   "fw_pyqt_management": {
@@ -99,7 +99,7 @@ single; category environment; raised by deepseek
   Suggestion: Declare the dependency in the catalog entry/CMake and let the user install it, or at minimum document the full transitive requirement set and avoid exact pins of shared packages.
 
 ### D5. eval() of a string read from the MRML scene
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) `FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py` line 954: The CaseData parameter is read from a vtkMRMLScriptedModuleNode that lives in the MRML scene. A scene (.mrml/.mrb) received from a colleague or downloaded from a data repository can contain a node named 'FlywheelCaseIterator' whose CaseData parameter holds arbitrary Python; when the user starts or advances a batch, getCaseData() executes it with Slicer's privileges. closeCase() already uses the safe ast.literal_eval for the same value (line 910), so the eval is unnecessary.
   ```
   caseData = eval(self.parameterNode.GetParameter("CaseData"))
@@ -112,15 +112,15 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use ast.literal_eval as closeCase does, or store the case data as JSON with json.loads.
 
 ### D6. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D8. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

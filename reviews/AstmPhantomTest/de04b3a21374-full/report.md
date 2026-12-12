@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-18T03:18:58Z; cost $1.07
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -101,14 +102,14 @@ single; category soundness; raised by gpt; outcome after cross-examination: **re
 - gemini on re-check: **real: yes, major**: Checked AstmPhantomTest/AstmPhantomTestClasses/Phantom.py:185-206, AstmPhantomTest/AstmPhantomTest.py:1250-1279, and AstmPhantomTest/AstmPhantomTestClasses/Measurements.py:218-225. `Phantom.calibrate()` uses `ldmkTransfo.SetModeToSimilarity()` (allowing isotropic scaling) and transforms `self.gtPts` into `self.calGtPts`. `self.calGtPts` is then passed to `distMeasurement.fullReset` / `setGtPts` and used in `updateDistStats` to compute ground-truth pairwise distances `gtDist = Dist(self.gtPts[kp[0]], self.gtPts[kp[1]])`, scaling the ground-truth reference distances instead of using rigid registration or unscaled CMM coordinates `Phantom.gtPts`.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes**: My search found no pip_install, subprocess, os.system, urllib or requests, and no pickle, eval or exec. ast.literal_eval is used only on module-generated strings. The only network use is an OpenIGTLink client connector (AstmPhantomTest.py:267-270), which is part of the tracker workflow and sends no data out. Name-based node removal and the root-logger file handler are ordinary robustness issues, not harm paths. I did not audit the license or the other files in full.
 - gpt on re-check: **rating blocking**: Safety rating: blocking because the scene-node deletion in Phantom.py:28-32 ("      slicer.mrmlScene.RemoveNode(prevTransfoNode)") can destroy unrelated unsaved scene data; it occurs after output-folder selection and initialization (AstmPhantomTest.py:124-152,914-918). Root-logger persistence at AstmPhantomTest.py:129-131 and 796-800 adds a privacy concern. I inspected the source file list, imports, build scripts and searched for network, execution and file operations; actual connector defaults, external dependencies, runtime behavior and independent commit verification were not available.
 - gemini on re-check: **rating ok**: Checked all Python files in AstmPhantomTest/ and AstmPhantomTest/AstmPhantomTestClasses/. There is no malicious behavior, unauthorized network transmission (only local OpenIGTLink connector on default localhost), command injection, or user file destruction. Note: `ast.literal_eval` is used only on internal VTK event calldata strings, and the salted SHA-256 hash in AstmPhantomTest.py:640-645 only unlocks UI developer shortcut buttons (`hackCollapsibleButton`).
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (concern, ok)**
+rating dispute; category environment; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: claude unknown, gemini ok, gpt concern
 - claude on re-check: **real: yes, minor**: I found no package installation. There are some global side effects when the module widget opens: it resizes and maximizes the main window (AstmPhantomTest.py:73-75), registers a custom layout, hides the box and axis labels on all view nodes (lines 105-108), and adds a root-logger FileHandler (line 131). These only happen when the user opens the module, not at Slicer startup or import. They are minor.
 - gpt on re-check: **rating concern**: Environment rating: concern. On module setup, AstmPhantomTest.py:129-131 uses "      logging.getLogger().addHandler(fh)" and cleanup at 796-800 only has "    self.removeObservers()", so process-wide logging continues to be redirected into the chosen folder after leaving. Setup also changes the shared main window and layout (73-75,98-108). I inspected imports, CMake and searched for pip installation, sys.path and environment changes; none were found in the available source. These effects are triggered on opening the module, not merely installing it; runtime and external dependency behavior were not checked.

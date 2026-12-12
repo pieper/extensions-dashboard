@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Model weights downloaded with TLS verification disabled and loaded via torch.load without integrity check
-severity dispute; category safety; raised by deepseek, flash-lite, haiku
+severity dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BUS_Diagnosis/BUS_Diagnosis.py:738`](https://github.com/ZhyBrian/SlicerBreastUltrasoundAnalysis/blob/8ef5c700d3f635d686ce1e820d88cce009baf3b1/BUS_Diagnosis/BUS_Diagnosis.py#L738): downloadShowProgress() is used both for the model weights (line 768) and the sample volume (line 458) with verify=False, so a man-in-the-middle can substitute the payload. Combined with the torch.load path this makes the code-execution risk practical; for the sample data it silently replaces the intended sample file with whatever the attacker sends.
   ```
       response = requests.get(url, stream=True, verify=False, headers=headers)
@@ -46,7 +46,7 @@ severity dispute; category safety; raised by deepseek, flash-lite, haiku
   Suggestion: Enable certificate verification, pin a SHA-256 checksum of the weight file and verify it before loading, and use torch.load(..., weights_only=True) or a safetensors format. Host the weights on a stable HTTPS source tied to a release.
 
 ### D2. Model weights fetched without integrity check are loaded with torch.load (unsafe deserialization of a remote file)
-partial; category safety; raised by deepseek, haiku
+partial; category safety; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`BUS_Diagnosis/BUS_Diagnosis.py:772`](https://github.com/ZhyBrian/SlicerBreastUltrasoundAnalysis/blob/8ef5c700d3f635d686ce1e820d88cce009baf3b1/BUS_Diagnosis/BUS_Diagnosis.py#L772): On first use the module downloads net_weight_base.pth from files.zohopublic.com.cn into the extension's Resources folder (lines 762-768) and immediately unpickles it with torch.load (line 772), without weights_only, checksum or signature. Because the same download disables TLS verification (line 738), anyone able to intercept or compromise that host can deliver an arbitrary pickle that executes with the user's privileges the moment they click 'AI Automatically Segment and Diagnose'.
   ```
         self.model_seg.load_state_dict(torch.load(self.weight_path_seg, map_location=torch.device(self.device)))
@@ -59,7 +59,7 @@ partial; category safety; raised by deepseek, haiku
   Suggestion: Use torch.load(path, map_location=..., weights_only=True) after checksum verification.
 
 ### D3. Heavy inference runs on the GUI thread with a modal dialog but no event processing
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BUS_Diagnosis/BUS_Diagnosis.py:939`](https://github.com/ZhyBrian/SlicerBreastUltrasoundAnalysis/blob/8ef5c700d3f635d686ce1e820d88cce009baf3b1/BUS_Diagnosis/BUS_Diagnosis.py#L939): In 'Segment All' mode the module loops over every slice, running the full ConvFormer on each, synchronously in the button handler; progressDiag.setValue() is never followed by processEvents, so the window does not repaint and Slicer appears frozen for the 'several minutes' the UI warns about. The model is also constructed eagerly in BUS_DiagnosisLogic.__init__ (line 700), slowing the first module open.
   ```
             result_img_temp[:, :, i] = np.squeeze(self.AIAssistedSegment(input_img[:, :, i])[0], axis=2)
@@ -67,7 +67,7 @@ single; category soundness; raised by deepseek
   Suggestion: Run the loop in a slicer.util.ProgressDialog/CLI-style worker (or at least call qt.QApplication.processEvents() per slice) and build/load the network lazily in setupNet().
 
 ### D4. No license or provenance terms for the downloaded weights and sample data
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`README.md:57`](https://github.com/ZhyBrian/SlicerBreastUltrasoundAnalysis/blob/8ef5c700d3f635d686ce1e820d88cce009baf3b1/README.md#L57): The Apache-2.0 LICENSE covers the repository code only. The net_weight_base.pth and BenignSample.nrrd payloads are distributed exclusively through third-party file-hosting links (also Zoho/Google Drive), with no license statement, no redistribution permission, and no information on how the sample ultrasound data was obtained or de-identified. The extension cannot be said to have clear distribution permission for the material it fetches.
   ```
   - [NetWeight (Zoho WorkDrive)](https://workdrive.zoho.com.cn/file/jy075dd560e5a2fe7475b8a02ebc889aca769)
@@ -80,7 +80,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: State the license for the weights and sample data in the README, or add a LICENSE/NOTICE for those artifacts.
 
 ### D5. PyTorchUtils result ignored and failures swallowed
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`BUS_Diagnosis/BUS_Diagnosis.py:34`](https://github.com/ZhyBrian/SlicerBreastUltrasoundAnalysis/blob/8ef5c700d3f635d686ce1e820d88cce009baf3b1/BUS_Diagnosis/BUS_Diagnosis.py#L34): Even when PyTorchUtils successfully installs a matching torch, the code then runs pip_install of the newest PyPI torch anyway (line 37); the return value of installTorch is discarded and the bare 'except: pass' (line 35) hides failures. Users get either a silently upgraded/duplicated torch or an obscure import error, with no explanation of what was installed.
   ```
         torch = torchLogic.installTorch(askConfirmation=True)
@@ -94,7 +94,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Route the button through PyTorchUtils.PyTorchUtilsLogic().installTorch(askConfirmation=True).
 
 ### D6. Sample-data download over unverified TLS with no checksum
-single; category safety; raised by haiku
+single; category safety; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`BUS_Diagnosis/BUS_Diagnosis.py:453`](https://github.com/ZhyBrian/SlicerBreastUltrasoundAnalysis/blob/8ef5c700d3f635d686ce1e820d88cce009baf3b1/BUS_Diagnosis/BUS_Diagnosis.py#L453): The sample NRRD is fetched from a third-party URL with verify=False and no checksum, then loaded into the scene. A MITM could substitute crafted image data. The file is then parsed by Slicer's loader, so the impact is limited, but the download is still unauthenticated.
   ```
   url = "https://files.zohopublic.com.cn/public/workdrive-public/download/jy075c6237954580e4ccf98fca3fd55bacf66?x-cli-msg=%7B%22isFileOwner%22%3Afalse%2C%22version%22%3A%221.0%22%7D"
@@ -102,19 +102,19 @@ single; category safety; raised by haiku
   Suggestion: Verify TLS and check a SHA-256 digest of the sample file before loading it.
 
 ### D7. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: blocking (2 of 3)**
 Ratings: deepseek blocking, flash-lite minor, haiku blocking
 
 ### D8. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D9. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D10. Rating of utility
-rating dispute; category utility; raised by deepseek, flash-lite, haiku
+rating dispute; category utility; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

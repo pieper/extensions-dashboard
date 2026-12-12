@@ -6,6 +6,7 @@
 - Context: Extensions Index catalog entry
 - Panel: triage (Claude Haiku 5.5 (`anthropic/claude-haiku-5.5`), Gemini 3.5 Flash-Lite (`google/gemini-3.5-flash-lite`), DeepSeek V4.1 Flash (`deepseek/deepseek-v4.1-flash-1017`))
 - Reviewed 2026-11-17T12:34:43Z; cost $0.05
+- Could not read the submission of deepseek (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -28,7 +29,7 @@
 ## Disagreements (start here)
 
 ### D1. Unhandled exceptions leave the widget stuck in EXECUTING state
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, high confidence, quote verified) [`BoneThicknessMapping/BoneThicknessMapping.py:514`](https://github.com/Auditory-Biophysics-Lab/SlicerBoneThicknessMappingExtension/blob/56c40be2e11af6534b84203f7977e2c6d0c9c8ad/BoneThicknessMapping/BoneThicknessMapping.py#L514): click_execute runs a long pipeline with no try/except. The author notes this in a TODO. If any step raises (for example, a missing segmentation result, a degenerate triangle in numpy.linalg.solve, or an empty hit list), the state remains EXECUTING. The Execute button stays hidden and the user gets only a Python console traceback, with no way back except reloading the module.
   ```
       def click_execute(self):
@@ -39,7 +40,7 @@ single; category soundness; raised by haiku
   Suggestion: Wrap the pipeline in try/except/finally, reset state to READY on failure, report the error with qt.QMessageBox or slicer.util.errorDisplay, and consider running heavy work with progress events or a thread.
 
 ### D2. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (ok, concern)**
 Ratings: deepseek unknown, flash-lite ok, haiku concern
 
 

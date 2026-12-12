@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Heavy voxel-wise fitting runs on the GUI thread and errors are silently swallowed
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`IVIMFitSlicer/IVIMFitSlicer.py:406`](https://github.com/Atakanisik/SlicerIVIMFit/blob/8f3b37587ab39b41b30a37e197a91c567f866981/IVIMFitSlicer/IVIMFitSlicer.py#L406): run_fitting is called from the button handler on the main thread; only processEvents between chunks keeps the UI alive, so Slicer appears frozen for minutes on real volumes. Any per-voxel fit failure is discarded by 'except: pass', leaving zeros in the parameter maps with no indication to the user that the fit failed.
   ```
               except: pass
@@ -47,7 +47,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Catch Exception, count failed voxels, and report the count in the status message or log.
 
 ### D2. Version check compares version strings lexicographically
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`IVIMFitSlicer/IVIMFitSlicer.py:530`](https://github.com/Atakanisik/SlicerIVIMFit/blob/8f3b37587ab39b41b30a37e197a91c567f866981/IVIMFitSlicer/IVIMFitSlicer.py#L530): String comparison makes e.g. '0.1.10' or '0.1.7.10' compare as older than '0.1.7.2', so every run re-triggers pip_install and importlib.reload, repeatedly touching the shared environment and slowing each analysis. Also the except clause 'except (ImportError, Exception)' catches everything, so genuine import errors are indistinguishable from an outdated version.
   ```
           if importlib.metadata.version("ivimfit") < "0.1.7.2":
@@ -61,7 +61,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Compare parsed versions, for example with packaging.version.Version, and handle the ImportError path separately from the version check.
 
 ### D3. pip requirement string embeds the --upgrade option
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, medium confidence, quote verified) [`IVIMFitSlicer/IVIMFitSlicer.py:534`](https://github.com/Atakanisik/SlicerIVIMFit/blob/8f3b37587ab39b41b30a37e197a91c567f866981/IVIMFitSlicer/IVIMFitSlicer.py#L534): slicer.util.pip_install treats a string argument as a single requirement, so 'ivimfit>=0.1.7.2 --upgrade' is passed to pip as one requirement specifier and pip rejects it as an invalid requirement; the install then fails and the subsequent 'import ivimfit' raises, so the module cannot run on a machine without ivimfit pre-installed. (Slicer's util.py was not available to me, so this is inferred from the documented API.)
   ```
           slicer.util.pip_install("ivimfit>=0.1.7.2 --upgrade")
@@ -69,7 +69,7 @@ single; category soundness; raised by deepseek
   Suggestion: Pass the requirement and the option separately, e.g. pip_install("ivimfit>=0.1.7.2", extraOptions=["--upgrade"]) or pip_install(["ivimfit>=0.1.7.2"]).
 
 ### D4. pip_install of ivimfit and pymc into Slicer's shared Python without user confirmation
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote partly verified) [`IVIMFitSlicer/IVIMFitSlicer.py:534`](https://github.com/Atakanisik/SlicerIVIMFit/blob/8f3b37587ab39b41b30a37e197a91c567f866981/IVIMFitSlicer/IVIMFitSlicer.py#L534): Clicking 'Run Analysis' silently installs/upgrades packages into the Slicer Python environment shared by all modules. 'pymc' is a large download whose dependency chain (numpy, scipy, pandas, pytensor) can upgrade or downgrade packages Slicer bundles, which can break Slicer and other extensions for users who never open this module. The policy requires user confirmation for such installs and forbids changing Slicer-bundled packages.
   ```
           slicer.util.pip_install("ivimfit>=0.1.7.2 --upgrade")
@@ -87,15 +87,15 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask the user for confirmation before installing, show the packages and their sizes, avoid --upgrade on shared packages, and check that the bundled numpy/scipy versions are not downgraded. Document these installs in the README.
 
 ### D5. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D6. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D7. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

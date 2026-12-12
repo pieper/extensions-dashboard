@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. PyAutoscoper is pip-installed into Slicer's shared Python without asking the user
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`AutoscoperM/AutoscoperM.py:76`](https://github.com/BrownBiomechanics/SlicerAutoscoperM/blob/4fe9c41c151d2ab3777117d5967cb567a249dccd/AutoscoperM/AutoscoperM.py#L76): The first time a user clicks 'Start Autoscoper', the extension silently installs a PyPI package into Slicer's shared Python environment on the GUI thread, with no confirmation dialog and no error handling if pip fails (the ImportError path re-raises). Any transitive requirements of PyAutoscoper are installed at the same time and could upgrade or downgrade packages Slicer bundles (numpy etc.), affecting every Slicer session and other extensions, not just this module. I could not inspect PyAutoscoper's dependency set, so the actual conflict risk is unverified.
   ```
           try:
@@ -48,7 +48,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Ask for confirmation (confirmOkCancelDisplay, as in Hierarchical3DRegistration.installITKElastix) before pip_install, state the package name and source, and pin or check the transitive dependencies against Slicer-bundled packages.
 
 ### D2. Sequence-volume segmentation passes a tuple as a volume node
-single; category soundness; raised by haiku
+single; category soundness; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`AutoscoperM/AutoscoperM.py:705`](https://github.com/BrownBiomechanics/SlicerAutoscoperM/blob/4fe9c41c151d2ab3777117d5967cb567a249dccd/AutoscoperM/AutoscoperM.py#L705): getItemInSequence returns a tuple (proxy node, name) (AutoscoperM.py:1203). The result is assigned to currentVolumeNode and then used as a node in currentVolumeNode.GetName() (line 710) and SubVolumeExtraction.automaticSegmentation(currentVolumeNode, ...) (line 711). For sequence volumes this raises an AttributeError, so the sequence workflow cannot run. Also, self.logic.cleanFilename(...) on line 710 has its return value discarded, so it does nothing.
   ```
   currentVolumeNode = self.logic.getItemInSequence(volumeNode, 0)
@@ -57,15 +57,15 @@ single; category soundness; raised by haiku
   Suggestion: Unpack the tuple (e.g. currentVolumeNode, _ = self.logic.getItemInSequence(...)) and check the return value of cleanFilename or remove the call. Add a test for the sequence path.
 
 ### D3. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D4. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 

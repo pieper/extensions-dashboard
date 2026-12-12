@@ -28,12 +28,12 @@
 ## Disagreements (start here)
 
 ### D1. Missing license file
-single; category license; raised by flash-lite
+single; category license; raised by flash-lite; outcome after cross-examination: **not re-checked**
 - **flash-lite** (blocking, high confidence, quote no quote) no file cited: No license file (such as LICENSE, LICENSE.txt, or COPYING) is present in the repository or referenced in metadata, meaning clear distribution permission is missing.
   Suggestion: Add an open source license file (e.g., MIT, Apache-2.0, or BSD) to the repository.
 
 ### D2. No license file, headers or terms anywhere in the repository
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/ReynoldsJ20/SlicerFiducialsToModelDistance/blob/9ba774a39460fac85da215c5cfbbb19881094d6b/README.md#L1): A repository-wide search for 'licen[cs]e|copyright|BSD|Apache|MIT' returned no matches: there is no LICENSE/COPYING file, no license header in FiducialsToModelDistance/FiducialsToModelDistance.py, and README.md states no terms. Without explicit permission, the Extensions Index cannot redistribute the extension in the binary package, so the 'clear distribution permission' admission requirement is unmet.
   ```
   # Fiducials to model distance
@@ -48,7 +48,7 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a LICENSE file (any OSI-approved or equivalent license) at the repository root and state the license in README.md.
 
 ### D3. Hausdorff distance is computed with min() instead of max()
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`FiducialsToModelDistance/FiducialsToModelDistance.py:267`](https://github.com/ReynoldsJ20/SlicerFiducialsToModelDistance/blob/9ba774a39460fac85da215c5cfbbb19881094d6b/FiducialsToModelDistance/FiducialsToModelDistance.py#L267): The symmetric Hausdorff distance is the maximum over both directions of the per-point minimum distances, but the code takes the minimum of the two minima. For the module's own test data (moving points 1.25-2.3 mm from the fixed set) the reported value is 1.25 mm instead of 2.3 mm, and the test at line 362 asserts the wrong value, so the bug is locked in. Users comparing registration accuracy would systematically under-report the worst-case error.
   ```
             # Hausdorff Distance is the max of the minimum distances
@@ -65,7 +65,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use the max of per-point nearest distances in each direction, or rename the metric and document the definition.
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

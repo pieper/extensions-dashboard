@@ -28,12 +28,12 @@
 ## Disagreements (start here)
 
 ### D1. Missing license file
-single; category license; raised by flash-lite
+single; category license; raised by flash-lite; outcome after cross-examination: **not re-checked**
 - **flash-lite** (blocking, high confidence, quote no quote) no file cited: The repository does not contain a LICENSE file or license terms specifying distribution permissions for the extension.
   Suggestion: Add an explicit open-source license file (e.g., MIT, Apache 2.0, or similar) to the repository.
 
 ### D2. No license or distribution-permission statement in the repository
-single; category license; raised by deepseek
+single; category license; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`README.md:1`](https://github.com/moselhy/SlicerSequenceRegistration/blob/3c817b51f5c09be672b818e76e176f568c779f50/README.md#L1): The repository has no LICENSE/COPYING/NOTICE file, and neither README.md nor SequenceRegistration.py carries a license header or any statement of terms. A repository-wide search for 'licen', 'BSD', 'Apache', 'MIT', 'copyright', 'SPDX' returned no matches. Under the index's admission requirement for clear distribution permission, the extension cannot be redistributed through the Slicer extension catalog because no terms grant that permission. This also matters for the bundled SlicerElastix/Elastix stack it invokes, though that code is not redistributed here.
   ```
   # Volume sequence registration for 3D Slicer
@@ -41,7 +41,7 @@ single; category license; raised by deepseek
   Suggestion: Add a LICENSE file (any OSI-style license such as MIT, BSD-3-Clause or Apache-2.0 that permits redistribution) plus a one-line license statement in README.md and a header in SequenceRegistration.py.
 
 ### D3. No license file found for the extension source
-single; category license; raised by haiku
+single; category license; raised by haiku; outcome after cross-examination: **not re-checked**
 - **haiku** (major, medium confidence, quote verified) [`SequenceRegistration/SequenceRegistration.py:1`](https://github.com/moselhy/SlicerSequenceRegistration/blob/3c817b51f5c09be672b818e76e176f568c779f50/SequenceRegistration/SequenceRegistration.py#L1): The reviewed file set contains no LICENSE/COPYING file and the module source has no license header. Without explicit terms, redistribution of the extension through the Slicer catalog cannot be confirmed. This may be resolved if the upstream repository has a license file not included in the review material.
   ```
   import os
@@ -53,7 +53,7 @@ single; category license; raised by haiku
   Suggestion: Add a LICENSE file at the repository root (for example BSD or MIT, as Slicer extensions commonly use) and state it in the module header.
 
 ### D4. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 

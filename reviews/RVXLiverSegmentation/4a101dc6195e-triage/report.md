@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Fallback installs PyTorch from PyPI and unpinned packages into Slicer's shared Python
-partial; category environment; raised by deepseek, haiku
+partial; category environment; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (blocking, high confidence, quote verified) [`RVXLiverSegmentationEffect/RVXLiverSegmentationEffect.py:76`](https://github.com/R-Vessel-X/SlicerRVXLiverSegmentation/blob/4a101dc6195e435ca1e39f6e4568df991dc29cb8/RVXLiverSegmentationEffect/RVXLiverSegmentationEffect.py#L76): When `PyTorchUtils` cannot be imported (e.g. the PyTorch extension is missing or failed to load), the module installs `torch` straight from PyPI, which the Extensions Index policy explicitly prohibits ('This includes pip_install("torch")'). It then pip-installs `itk`, `nibabel`, `scikit-image`, `gdown` and `monai>=1.3.1` without version constraints; monai itself declares torch as a dependency, so on a machine without the PyTorch extension this path can pull a second, uncontrolled torch/CPU build and can upgrade Slicer-bundled packages. These installs mutate the Slicer Python environment used by every other extension. The code does show a `Download dependencies and restart` button and calls `installTorch()` first, but the pip fallback remains reachable and is the actionable defect; the fix is to require the PyTorch extension (already in EXTENSION_DEPENDS) and abort with a message if it is absent, and to install only pinned/compatible versions with explicit user confirmation listing the packages.
   ```
       except ImportError:
@@ -48,7 +48,7 @@ partial; category environment; raised by deepseek, haiku
   Suggestion: Remove the pip_install("torch") fallback. Require PyTorchUtils and raise a clear error or prompt the user if it is missing. Do not install torch from PyPI.
 
 ### D2. Bundled model weights have no license or provenance statement
-partial; category license; raised by deepseek, haiku
+partial; category license; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (minor, medium confidence, quote verified) [`RVXLiverSegmentationEffect/CMakeLists.txt:10`](https://github.com/R-Vessel-X/SlicerRVXLiverSegmentation/blob/4a101dc6195e435ca1e39f6e4568df991dc29cb8/RVXLiverSegmentationEffect/CMakeLists.txt#L10): Two 19 MB `.pt` binaries are stored in the source repository and installed with the extension, so they are shipped in every extension package for every platform/Slicer version. Everything else in the CMakeLists matches the tree (all Lib/Test scripts are listed) and EXTENSION_DEPENDS matches the catalog entry, so this is a size/hygiene issue rather than a broken build; the weights could be downloaded on demand (with a checksum, as already done for sample data) or hosted as release assets.
   ```
   set(MODULE_PYTHON_RESOURCES
@@ -68,15 +68,15 @@ partial; category license; raised by deepseek, haiku
   Suggestion: Add a license or terms file for the weights, and document their training data, provenance, and intended use. Confirm that the training data permits distribution of derived weights.
 
 ### D3. Rating of environment
-rating dispute; category environment; raised by deepseek, flash-lite, haiku
+rating dispute; category environment; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (blocking, ok, concern)**
 Ratings: deepseek blocking, flash-lite ok, haiku concern
 
 ### D4. Rating of license
-rating dispute; category license; raised by deepseek, flash-lite, haiku
+rating dispute; category license; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: minor (minor, ok, concern)**
 Ratings: deepseek minor, flash-lite ok, haiku concern
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by the findings: ok (concern, ok, minor)**
 Ratings: deepseek concern, flash-lite ok, haiku minor
 
 

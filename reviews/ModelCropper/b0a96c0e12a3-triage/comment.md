@@ -2,8 +2,11 @@
 
 Thanks for ModelCropper!
 
-Suggestions for a later update:
+Please fix these, or tell us why they are fine, before we merge:
 
 - [`ModelCropper/ModelCropper.py:169`](https://github.com/sebastianandress/Slicer-ModelCropper/blob/b0a96c0e12a3b19e532c9c3c78e436408a33079d/ModelCropper/ModelCropper.py#L169): Whenever the user selects an existing node in the 'Output Model' selector (which is enabled in the UI, line 77 `addEnabled = True`, and reachable through onApplyButton, line 130), the else-branch is executed and `surface` is undefined — the whole computed `output` polydata is discarded and Slicer shows a NameError traceback. The result is that half of the module's advertised functionality (crop into a chosen output node) never works; no file or scene data is destroyed, so it is an ordinary correctness bug rather than a safety issue. Use `outputModel.SetAndObservePolyData(output)` (the polydata built on lines 195-210) instead of `surface.GetOutput()`.
+
+Smaller suggestions (fine to do later):
+
 - [`ModelCropper/ModelCropper.py:190`](https://github.com/sebastianandress/Slicer-ModelCropper/blob/b0a96c0e12a3b19e532c9c3c78e436408a33079d/ModelCropper/ModelCropper.py#L190): onApplyButton (lines 128-130) calls the logic directly on the UI thread; vtkBooleanOperationPolyDataFilter is slow on large clinical surface models, so the Slicer window freezes with no progress or cancel. There is also no try/except, but Slicer's scripted-module base reports exceptions, so errors are not silently swallowed. Run the logic in a slicer.util.ProgressDialog / CLI-style worker thread with progress reporting, or use the existing 'Models' module / combinatronics extension instead of re-implementing the filter.
 - [`ModelCropper/ModelCropper.py:129`](https://github.com/sebastianandress/Slicer-ModelCropper/blob/b0a96c0e12a3b19e532c9c3c78e436408a33079d/ModelCropper/ModelCropper.py#L129): The ctest registered by `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)` only calls run() with outputModel=None and then prints 'Test passed!'; it checks no geometry and never exercises the branch containing the `surface` NameError, so CI stays green while the feature is broken. Add a test that calls run() with a pre-created output model node and asserts on the resulting polydata bounds/point count.

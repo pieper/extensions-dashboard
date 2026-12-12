@@ -6,6 +6,7 @@
 - Context: pull request 2449 to the Extensions Index
 - Panel: full (Claude Sonnet 5.5 (`anthropic/claude-sonnet-5.5`), GPT-6.1 Terra (`openai/gpt-6.1-terra`), Gemini 4 Argon (`google/gemini-4-argon`))
 - Reviewed 2026-11-14T17:20:48Z; cost $0.85
+- Could not read the submission of claude (a garbled tool call), so its ratings and findings are missing; its answers when re-checking disagreements are still used.
 
 ## Overall
 
@@ -42,14 +43,14 @@ single; category safety; raised by gpt; outcome after cross-examination: **real,
 - gemini on re-check: **real: yes, minor**: In DICOMGatedDynamicPET/DynamicPETModeling.py:1886-1895, `onExport()` prompts via `qt.QFileDialog.getSaveFileName` for `path` (which only checks overwrite for `path` itself), and then calls `self.logic.exportCsv(path, ...)` at lines 384-399 which unconditionally writes both `path` and `tacPath = os.path.splitext(path)[0] + "_TACs.csv"` with `"w"` mode. While real, writing a companion `<stem>_TACs.csv` file alongside a user-chosen export path is advertised behavior (DynamicPETModeling.py:91, 385) and is a minor UX/file-handling detail, not a blocking safety issue.
 
 ### D2. Rating of safety
-rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (blocking, ok)**
+rating dispute; category safety; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: minor (blocking, ok)**
 Ratings: claude unknown, gemini ok, gpt blocking
 - claude on re-check: **real: yes, info**: I found no network access, subprocess calls, pip installs or unsafe deserialization in a search for urlopen, requests, subprocess and pip_install. The deletions I found are limited to a tempfile.mkdtemp folder (DynamicPETEditor.py:2087-2097). The CSV companion overwrite is minor. I did not read every file, so I rate safety ok.
 - gpt on re-check: **rating blocking**: The verified companion-file data-loss path in DICOMGatedDynamicPET/DynamicPETModeling.py:384-397 and 1882-1893 meets the blocking safety criterion; notably `with open(tacPath, "w", encoding="utf-8", newline="") as stream:` truncates without a separate confirmation. I also inspected the temporary DICOM export cleanup in DynamicPETEditor.py:2087-2097, which removes a newly created temporary directory, and searched the source for network, subprocess, unsafe deserialization, and file deletion APIs. This was not an exhaustive audit, and exact revision resolution and runtime testing were unavailable.
 - gemini on re-check: **rating ok**: Checked across the repository for network calls, subprocesses, eval/exec/pickle, and file deletions (`DICOMGatedDynamicPET/DynamicPETEditor.py:2087-2097` only removes its own `tempfile.mkdtemp` folder; `DICOMGatedDynamicPET/DynamicPETModeling.py:384-399, 1882-1895` writes user-initiated CSV exports). There is no malicious behavior, telemetry, unsafe deserialization, or blocking safety defect.
 
 ### D3. Rating of soundness
-rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **still disputed (concern, ok)**
+rating dispute; category soundness; raised by claude, gemini, gpt; outcome after cross-examination: **settled by the findings: ok (concern, ok)**
 Ratings: claude unknown, gemini ok, gpt concern
 - claude on re-check: **real: yes, minor**: The code is guarded (_guard on export, line 1893) and reports errors to the user. The only issue I verified is the unprompted companion-file overwrite (DynamicPETModeling.py:395-397). That is minor, so I rate soundness minor.
 - gpt on re-check: **rating concern**: DICOMGatedDynamicPET/DynamicPETModeling.py:231-255 initializes curves with NaNs and, if progress returns false, `break`s but returns those partial curves; lines 269-276 wrap them in an Analysis. The UI's cancellation callback returns `not dialog.wasCanceled` (1635-1640), but lines 1645-1646 cache the resulting analysis, so canceling can leave incomplete data treated as complete rather than discard it. Fit-all also returns partial results on cancellation (342-344). There are positive features: map work has progress and cancellation (1911-1928), cleanup removes observers (2009-2012), and Testing/test_kinetics.py:1-4 describes independent simulated-curve tests. These were inspected, not run.

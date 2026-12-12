@@ -28,7 +28,7 @@
 ## Disagreements (start here)
 
 ### D1. Margin color button overwrites the computed signed-distance array in place
-partial; category soundness; raised by deepseek, haiku
+partial; category soundness; raised by deepseek, haiku; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified, other lines) [`AblationPlanner/AblationPlanner.py:591`](https://github.com/naterex23/SlicerAblationPlanner/blob/5b9622a808096cb2d1a7b14410c8b50b1b6f29a3/AblationPlanner/AblationPlanner.py#L591): changeColorsByMargin_ replaces the 'Signed' distance values on the output model with region indices 0..num_regions, so the distance data that the margin evaluation produced is destroyed on the model. 'Revert Color' (regenerateOriginalModelColors, lines 628-636) only restores len(originalColorArray)-1 values and depends on widget state (self.originalColorArray) that is lost when the scene is reloaded or the module is reopened, leaving a model whose 'Signed' scalars are region indices rather than distances. For a tool whose purpose is reading margins, a model that silently shows wrong distance values is misleading.
   ```
       for i in range(0,VTKFieldDataArray.GetSize()-1):
@@ -47,7 +47,7 @@ partial; category soundness; raised by deepseek, haiku
   Suggestion: Use range(0, GetSize()) in all these loops (lines 353, 548, 591, 611, 633).
 
 ### D2. onLineButton deletes every markup line node in the scene, including user-created ones
-single; category safety; raised by deepseek
+single; category safety; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AblationPlanner/AblationPlanner.py:298`](https://github.com/naterex23/SlicerAblationPlanner/blob/5b9622a808096cb2d1a7b14410c8b50b1b6f29a3/AblationPlanner/AblationPlanner.py#L298): The handler removes all vtkMRMLMarkupsLineNode objects in the scene, not just the lines this module created. A user who has measurement or trajectory lines in the same scene loses them without confirmation, and Slicer has no undo for node removal. The removal also happens while iterating the live collection returned by GetNodesByClass, which mutates the scene during iteration. This runs on every 'Place Markup Line' click and again from onMarkupEndInteraction (line 462) after each fiducial drag, so the loss can repeat silently.
   ```
       lineNodes = slicer.mrmlScene.GetNodesByClass("vtkMRMLMarkupsLineNode")
@@ -59,7 +59,7 @@ single; category safety; raised by deepseek
   Suggestion: Track the IDs of the line nodes the module creates (as is already done for probe nodes) and remove only those; iterate over a copied list of IDs.
 
 ### D3. setParameterNode never observes the new parameter node
-single; category soundness; raised by deepseek
+single; category soundness; raised by deepseek; outcome after cross-examination: **not re-checked**
 - **deepseek** (major, high confidence, quote verified) [`AblationPlanner/AblationPlanner.py:220`](https://github.com/naterex23/SlicerAblationPlanner/blob/5b9622a808096cb2d1a7b14410c8b50b1b6f29a3/AblationPlanner/AblationPlanner.py#L220): Both guards test the old self._parameterNode instead of inputParameterNode, so the observer is removed from and re-added to the previous node and the incoming parameter node is never observed. After a scene close/reopen or a parameter-node switch, GUI updates from the parameter node stop working, and the module's saved selections are not reflected in the selectors.
   ```
       if self._parameterNode is not None:
@@ -70,11 +70,11 @@ single; category soundness; raised by deepseek
   Suggestion: Change the second guard to `if inputParameterNode is not None:` and add the observer to inputParameterNode.
 
 ### D4. Rating of safety
-rating dispute; category safety; raised by deepseek, flash-lite, haiku
+rating dispute; category safety; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: ok (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku ok
 
 ### D5. Rating of soundness
-rating dispute; category soundness; raised by deepseek, flash-lite, haiku
+rating dispute; category soundness; raised by deepseek, flash-lite, haiku; outcome after cross-examination: **settled by majority: concern (2 of 3)**
 Ratings: deepseek concern, flash-lite ok, haiku concern
 
 
