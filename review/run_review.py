@@ -23,7 +23,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import agent  # noqa: E402
 from common import (HERE, UPSTREAM_AGENTS_MD, BudgetExhausted, ModelError, Workspace, http_json, http_text,  # noqa: E402
-                    load_json, write_json)
+                    PANELS, REVIEW_PANELS, load_json, write_json)
 from compare import apply_positions, compare, needs_escalation  # noqa: E402
 from report import render_report  # noqa: E402
 
@@ -114,10 +114,33 @@ def fetch_source(scm_url, commit, dest):
     return skipped
 
 
+def prior_review(ext, commit):
+    """The latest complete review of this extension (same commit preferred), for a panel that reviews the reviews."""
+    root = os.path.join(os.path.dirname(HERE), "reviews")
+    runs = [r for r in (load_json(os.path.join(root, "index.json"), {}) or {}).get(ext, []) if r.get("complete")]
+    if not runs:
+        return None
+    r = max(runs, key=lambda r: (r.get("commit") == commit, r.get("panel") in REVIEW_PANELS, r.get("finished") or ""))
+    comp = load_json(os.path.join(root, ext, r["dir"], "comparison.json"))
+    meta = load_json(os.path.join(root, ext, r["dir"], "meta.json")) or {}
+    if not comp:
+        return None
+    items = []
+    for it in comp["items"][:40]:
+        f = (it.get("findings") or [{}])[0]
+        d = next((d for d in comp["dispute_items"] if d.get("id") and d["id"] == it.get("id")), None)
+        items.append({"title": it["title"], "severity": it["severity"], "category": it["category"], "raised_by": it["raised_by"],
+                      "where": f"{it.get('file')}:{it.get('line')}" if it.get("file") else "", "outcome": (d or {}).get("outcome"),
+                      "unverified": it.get("unverified"), "explanation": (f.get("explanation") or "")[:300]})
+    return {"panel": r["panel"], "commit": r["commit"], "same_commit": r["commit"] == commit,
+            "models": [x.get("label") or x["id"] for x in meta.get("reviewers", []) if x.get("ok") and not x.get("malformed")],
+            "overall": comp.get("overall", {}), "items": items}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--item", required=True, help="JSON file describing the extension (see plan.py)")
-    ap.add_argument("--panel", required=True, choices=["full", "triage"])
+    ap.add_argument("--panel", required=True, choices=PANELS)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     item = load_json(args.item)
@@ -128,6 +151,9 @@ def main():
     started = now()
     commit = item.get("commit") or resolve_commit(item["scm_url"], item.get("revision"))
     ctx = dict(item, commit=commit)
+    if settings.get("meta"):
+        ctx["prior"] = prior_review(item["extension"], commit)
+        log(f"   reviewing the earlier {ctx['prior']['panel']} review" if ctx["prior"] else "   no earlier review to check")
     outdir = os.path.join(args.out, item["extension"], f"{commit[:12]}-{args.panel}")
     os.makedirs(outdir, exist_ok=True)
     log(f"== {item['extension']} @ {commit[:12]} ({args.panel} panel)")

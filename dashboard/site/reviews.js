@@ -31,7 +31,7 @@
         h("td", null, h("span", { class: "name", text: r.ext }), h("span", { class: "by block", text: l.owner || "" })),
         h("td", { text: l.source === "pr" ? "PR " + l.pr : "catalog" }),
         h("td", { class: "num", text: U.fmtDays(U.daysSince(l.finished)) }),
-        h("td", { text: l.panel === "full" ? "full" : "first pass" + (l.escalate ? " → flagged" : "") }),
+        h("td", { text: l.panel === "triage" ? "first pass" + (l.escalate ? " → flagged" : "") : l.panel === "standard" ? "quick" : l.panel }),
         h("td", null, h("span", { class: "pill " + (U.OVERALL_CLASS[worst] || "muted"), text: worst }), " ", h("span", { class: "by", text: U.overallText(l.overall) })),
         h("td", { class: "num" + (c.disputed ? " hot" : ""), text: String(c.disputed || 0) }),
         h("td", { class: "num" + (c.unverified ? " hot" : ""), text: String(c.unverified || 0) }),
@@ -65,7 +65,7 @@
         var runs = index[ext];
         runs.forEach(function (r) { if ((r.finished || "").slice(0, 7) === month) spent += r.cost || 0; });
         var s = summaries[ext] || {};
-        return { ext: ext, latest: runs[runs.length - 1], full: runs.some(function (r) { return r.panel === "full"; }),
+        return { ext: ext, latest: runs[runs.length - 1], full: runs.some(function (r) { return r.panel !== "triage"; }),
           firstEscalated: runs.some(function (r) { return r.escalate; }), verdict: s.verdict, issue: s.issue };
       }).sort(function (x, y) { return (y.latest.finished || "").localeCompare(x.latest.finished || ""); });
       U.fill(document.getElementById("sub"), "Reviews of extensions in the ",

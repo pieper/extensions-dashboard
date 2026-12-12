@@ -2,8 +2,9 @@
 (function () {
   "use strict";
   var U = window.TriageUtil, h = U.h, a = U.a;
-  var NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$/, DIR_RE = /^[0-9a-f]{12}-(full|triage)$/;
-  var meta, labels = {};
+  var NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$/, DIR_RE = /^[0-9a-f]{12}-(triage|standard|full|deep)$/;
+  var PANEL_NAME = { triage: "first-pass panel", standard: "quick panel (small models)", full: "full panel", deep: "deep review (larger models checking the earlier review)" };
+  var meta, data, labels = {};
 
   function verification(v) {
     var st = (v && v.status) || "n/a";
@@ -62,6 +63,19 @@
   var ACTION_CLASS = { "merge": "ok", "merge with suggestions": "ok", "raise major issues": "warn", "decide disputes first": "new", "changes needed": "bad" };
 
   // The draft comment: editable, copied with one click, then pasted on the PR (or an issue on the extension's repository).
+  // Larger models re-check this review; started by opening an issue (see the dashboard's request workflow).
+  function deepLink() {
+    var info = (data || {}).deep_review || {};
+    if (meta.panel === "deep" || !/^[\w.-]+\/[\w.-]+$/.test((data || {}).self_repo || "")) return null;
+    var cost = info.estimate_usd ? "about $" + Math.round(info.estimate_usd) : "a few dollars";
+    var body = "Please run a deep review of " + meta.extension + (meta.pr ? " (Slicer/ExtensionsIndex#" + meta.pr + ")" : "") + ": " +
+      ((info.models || []).join(", ") || "larger models") + " check the earlier AI review against the code and look for anything it missed.\n\n" +
+      "Submitting this issue starts the review (" + cost + " from the OpenRouter key); the result is posted here and on the dashboard. " +
+      "Only this repository's owner and collaborators can start one.";
+    return a("https://github.com/" + data.self_repo + "/issues/new?title=" + encodeURIComponent("Deep review: " + meta.extension) +
+      "&body=" + encodeURIComponent(body), "Ask for a deep review (" + cost + ")", "fbtn");
+  }
+
   function renderDraft(text, action, summary) {
     var sec = document.getElementById("draft-section");
     if (!text) { U.fill(sec); return; }
@@ -82,7 +96,8 @@
       h("h2", null, "Draft comment ", action ? h("span", { class: "pill " + (ACTION_CLASS[action] || "muted"), text: "suggested: " + action }) : null),
       h("p", { class: "by", text: "Built from the findings most models judged real; unsettled disagreements are left out for you to decide. Edit here, copy, and paste it on GitHub. Nothing is posted automatically." }),
       box,
-      h("div", { class: "fbtns" }, copy, target, summary && summary.issue ? a(summary.issue.url, "Review issue (set the verdict label)", "fbtn") : null, status));
+      h("div", { class: "fbtns" }, copy, target, summary && summary.issue ? a(summary.issue.url, "Review issue (set the verdict label)", "fbtn") : null,
+        deepLink(), status));
   }
 
   function render(comparison, reviews, summary) {
@@ -94,7 +109,7 @@
       a(meta.scm_url.replace(/\.git$/, ""), meta.scm_url.replace(/^https?:\/\//, "").replace(/\.git$/, "")), " at ",
       a(meta.scm_url.replace(/\.git$/, "") + "/tree/" + meta.commit, meta.commit.slice(0, 12)),
       " · " + (meta.pr ? "PR " : "catalog entry"), meta.pr ? a("https://github.com/Slicer/ExtensionsIndex/pull/" + meta.pr, "#" + meta.pr) : null,
-      " · " + (meta.panel === "full" ? "full panel" : "first-pass panel") + " · " + U.fmtDate(meta.finished) + " · $" + meta.cost.toFixed(2));
+      " · " + (PANEL_NAME[meta.panel] || meta.panel) + " · " + U.fmtDate(meta.finished) + " · $" + meta.cost.toFixed(2));
     var v = summary && summary.verdict;
     U.fill(document.getElementById("verdict"), v ? h("p", null, h("span", { class: "pill " + U.VERDICT[v][1], text: U.VERDICT[v][0] }), " ", summary.issue ? a(summary.issue.url, "discussion") : null) :
       h("p", { class: "by" }, "No maintainer verdict yet.", summary && summary.issue ? [" ", a(summary.issue.url, "Review issue")] : meta.panel === "triage" ? " First-pass reviews get a maintainer issue only if they are escalated to the full panel." : null));
@@ -166,7 +181,8 @@
         U.getJSON("reviews/index.json").catch(function () { return {}; })]).then(function (res) {
         var reviews = {};
         ids.forEach(function (id, i) { reviews[id] = res[1][i]; });
-        var summary = ((res[2] || {}).reviews || {})[ext];
+        data = res[2] || {};
+        var summary = (data.reviews || {})[ext];
         var run = ((res[4] || {})[ext] || []).filter(function (r) { return r.dir === dir; })[0] || {};
         render(res[0], reviews, summary);
         renderDraft(res[3], run.action, summary);

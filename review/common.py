@@ -19,6 +19,11 @@ CRITERIA = ["safety", "environment", "packaging", "license", "soundness", "utili
 RATINGS = ["ok", "minor", "concern", "blocking", "unknown"]  # rank = index, except unknown
 SEVERITIES = ["info", "minor", "major", "blocking"]
 OVERALL = ["no concerns", "minor issues", "needs fixes", "do not accept", "incomplete"]
+# Panels whose result counts as the review of an extension (triage is only a first pass that may escalate).
+# standard: cheap models, the default for open PRs; full: the earlier mid-price panel; deep: larger models
+# reviewing the earlier reviews, on request.
+REVIEW_PANELS = ("standard", "full", "deep")
+PANELS = ("triage",) + REVIEW_PANELS
 
 
 class BudgetExhausted(Exception):
@@ -85,9 +90,9 @@ def key_status():
     return {"limit": None, "usage": None, "remaining": None}
 
 
-def chat(model, messages, tools=None, tool_choice=None, max_tokens=12000, temperature=0.2):
+def chat(model, messages, tools=None, tool_choice=None, max_tokens=12000, temperature=0.2, extra=None):
     body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature,
-            "usage": {"include": True}}
+            "usage": {"include": True}, **(extra or {})}
     if tools:
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"

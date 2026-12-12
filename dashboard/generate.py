@@ -662,10 +662,11 @@ def review_module(name):
 
 def ai_assessment(reviews_root, ext, runs, head_sha):
     """What the latest full-panel AI review of the extension says, in the terms the next-step rules use."""
-    full = [r for r in runs if r.get("panel") == "full" and r.get("complete")]
-    if not full:
+    rank = {"standard": 1, "full": 2, "deep": 3}  # for the same commit, prefer the larger models' review
+    done = [r for r in runs if r.get("panel") in rank and r.get("complete")]
+    if not done:
         return None
-    r = full[-1]
+    r = max(done, key=lambda r: (r.get("commit") == head_sha, rank[r["panel"]], r.get("finished") or ""))
     base = os.path.join(reviews_root, ext, r["dir"])
     try:
         with open(os.path.join(base, "comparison.json")) as f:
@@ -701,7 +702,7 @@ def ai_assessment(reviews_root, ext, runs, head_sha):
         pos = {rid: p.get("rating") or {"yes": "real" + (", " + p["severity"] if p.get("severity") else ""), "no": "not real"}.get(p.get("real"), "unsure")
                for rid, p in (d.get("positions") or {}).items()}
         disputes.append({"id": d["id"], "title": d["title"][:200], "category": d["category"], "outcome": d.get("outcome"), "positions": pos})
-    return {"dir": r["dir"], "commit": r["commit"], "current": r["commit"] == head_sha, "finished": r["finished"],
+    return {"dir": r["dir"], "commit": r["commit"], "current": r["commit"] == head_sha, "finished": r["finished"], "panel_name": r["panel"],
             "action": r.get("action"), "readable": len(readable), "panel": len(comp["reviewers"]), "malformed": sorted(bad),
             "settled": settled, "disputes": disputes,
             "blockers": [finding(s, it) for s, it in found if s == "blocking"],
@@ -825,7 +826,7 @@ def add_digests(prs, bodies, prev_prs):
         common = review_module("common")
         try:
             r = common.chat(model, [{"role": "system", "content": DIGEST_SYSTEM}, {"role": "user", "content": prompt}],
-                            max_tokens=1500, temperature=0.1)
+                            max_tokens=6000, temperature=0.1, extra={"reasoning": {"effort": "low"}})
         except (common.BudgetExhausted, common.ModelError) as e:
             print(f"  conversation summary for #{p['number']} failed: {str(e)[:200]}", file=sys.stderr)
             if isinstance(e, common.BudgetExhausted):
@@ -834,7 +835,14 @@ def add_digests(prs, bodies, prev_prs):
         made += 1
         cost = float((r.get("usage") or {}).get("cost") or 0)
         spent += cost
-        p["digest"] = clean_digest(common.parse_json_text(r["choices"][0]["message"].get("content")), key, cost, model)
+        choice = r["choices"][0]
+        content = choice["message"].get("content") or ""
+        digest = clean_digest(common.parse_json_text(content), key, cost, model)
+        if digest is None:
+            print(f"  conversation summary for #{p['number']} unreadable (finish_reason {choice.get('finish_reason')}, "
+                  f"{len(content)} chars): {content[:400]!r}", file=sys.stderr)
+            continue
+        p["digest"] = digest
     if made:
         print(f"{made} conversation summaries, ${spent:.3f}", file=sys.stderr)
 
@@ -903,7 +911,7 @@ def review_summaries(index_path, self_repo):
         if not runs:
             continue
         latest = runs[-1]
-        full = [r for r in runs if r.get("panel") == "full"]
+        full = [r for r in runs if r.get("panel") in ("standard", "full", "deep")]
         issue_no = next((r["issue"] for r in reversed(runs) if r.get("issue")), None)
         issue = issues.get(issue_no) if issue_no else None
         verdict = None
@@ -1032,7 +1040,16 @@ def main():
 
     seen = {m for p in out_prs for m in p["maintainers_seen"]}
     maintainers = KNOWN_MAINTAINERS + sorted(seen - set(KNOWN_MAINTAINERS))
+    deep = {}
+    try:
+        with open(os.path.join(REVIEW_DIR, "panels.json")) as f:
+            pj = json.load(f)
+        deep = {"models": [r.get("label") or r["model"] for r in pj["panels"]["deep"]["reviewers"]],
+                "estimate_usd": pj["budget"].get("estimate_deep_usd")}
+    except (OSError, KeyError, json.JSONDecodeError):
+        pass
     data = {"schema": SCHEMA, "repo": args.repo, "generated_at": iso(now), "run_url": args.run_url,
+            "self_repo": args.self_repo, "deep_review": deep,
             "default_me": args.default_me, "maintainers": maintainers, "baseline": baseline,
             "prs": out_prs, "infra": infra, "reviews": reviews}
     digest = hashlib.sha256(json.dumps(strip_volatile({"prs": out_prs, "infra": infra, "reviews": reviews}), sort_keys=True).encode()).hexdigest()[:16]

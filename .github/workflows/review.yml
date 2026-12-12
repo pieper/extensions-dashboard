@@ -9,6 +9,8 @@ name: AI reviews
 # - The "publish" job can write to this repository and open issues, but never sees the key or the
 #   extension source; it re-validates the review job's output as untrusted data before committing it.
 # - Triggers are schedule and manual dispatch only, so nobody outside the repository can start a run.
+#   (request.yml dispatches a deep review when the repository's owner or a collaborator opens a
+#   "Deep review: <Extension>" issue.)
 
 on:
   schedule:
@@ -22,18 +24,23 @@ on:
       panel:
         description: "Panel for the extension above"
         type: choice
-        options: [auto, full, triage]
+        options: [auto, triage, standard, full, deep]
         default: auto
       mode:
         description: "drain = work through everything outstanding in ~40-minute batches, each starting the next"
         type: choice
         options: [normal, drain]
         default: normal
+      request_issue:
+        description: "Issue that asked for this review (the result is posted there)"
+        type: string
+        default: ""
 
 permissions: {}
 
+# A requested review gets its own group, so a later scheduled run cannot replace it while it waits.
 concurrency:
-  group: ai-reviews
+  group: ai-reviews-${{ inputs.request_issue || 'queue' }}
   cancel-in-progress: false
 
 jobs:
@@ -95,9 +102,12 @@ jobs:
 
   publish:
     needs: review
-    if: always() && needs.review.result != 'skipped'
+    if: always() && (needs.review.result != 'skipped' || inputs.request_issue != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    concurrency:
+      group: ai-reviews-publish
+      cancel-in-progress: false
     permissions:
       contents: write
       issues: write
@@ -113,9 +123,13 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUEST_ISSUE: ${{ inputs.request_issue }}
+          EXTENSION: ${{ inputs.extension }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           PAGES_URL="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
-          python3 -I review/publish.py --in incoming --issues --pages-url "$PAGES_URL"
+          python3 -I review/publish.py --in incoming --issues --pages-url "$PAGES_URL" --run-url "$RUN_URL" \
+            ${REQUEST_ISSUE:+--request-issue "$REQUEST_ISSUE" --request-extension "$EXTENSION"}
       - name: Commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,6 +139,8 @@ jobs:
           if git diff --cached --quiet; then echo "Nothing to commit"; exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "Add AI reviews" -m "$SUMMARY"
+          # another run may have published meanwhile
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" pull -q --rebase
           git push -q
           gh workflow run dashboard.yml
       - name: Start the next batch

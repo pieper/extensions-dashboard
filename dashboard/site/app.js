@@ -180,6 +180,7 @@
 
   var ACTION_CLASS = { "merge": "good", "merge with suggestions": "good", "raise major issues": "warn",
     "decide disputes first": "warn", "changes needed": "bad" };
+  var PANEL_NAME = { standard: "Quick AI review", full: "Full AI review", deep: "Deep AI review" };
   var VERDICT = { ok: ["Maintainer verdict: OK", "ok"], concerns: ["Maintainer verdict: concerns", "warn"], blocking: ["Maintainer verdict: blocking", "bad"] };
 
   // One line about the extension's AI review.
@@ -188,7 +189,7 @@
     if (!ai) return h("div", { class: "by", text: r.latest ? "AI review: only a first pass so far; the full review is queued." : "AI review: not done yet; it is queued." });
     var counts = [ai.blockers.length ? ai.blockers.length + " blocking" : null, ai.majors.length ? ai.majors.length + " major" : null,
       ai.minors.length ? ai.minors.length + " minor" : null, ai.disputes.length ? ai.disputes.length + " undecided" : null].filter(Boolean);
-    return h("div", { class: "by" }, local(ai.page, "AI review"),
+    return h("div", { class: "by" }, local(ai.page, (PANEL_NAME[ai.panel_name] || "AI review")),
       " (" + ai.readable + " of " + ai.panel + " models readable, " + ago(ai.finished) + "): ",
       h("span", { class: "hint " + (ACTION_CLASS[ai.action] || "info"), text: ai.action || "no suggestion" }),
       counts.length ? " " + counts.join(", ") : " nothing to fix",
@@ -255,6 +256,21 @@
     return { button: button, details: h("details", { class: "draftbox" }, h("summary", { class: "by", text: "See or edit the draft first" }), box), status: status };
   }
 
+  // A deep review (larger models checking the earlier review) costs real money, so it is requested by opening an
+  // issue in the dashboard's repository; a workflow there starts it for the repository's owner and collaborators.
+  function deepLink(p) {
+    var d = state.data || {}, info = d.deep_review || {};
+    if (!/^[\w.-]+\/[\w.-]+$/.test(d.self_repo || "") || !/^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$/.test(p.name)) return null;
+    if (p.ai && p.ai.panel_name === "deep" && p.ai.current) return null;
+    var cost = info.estimate_usd ? "about $" + Math.round(info.estimate_usd) : "a few dollars";
+    var body = "Please run a deep review of " + p.name + " (Slicer/ExtensionsIndex#" + p.number + "): " +
+      ((info.models || []).join(", ") || "larger models") + " check the earlier AI review against the code and look for anything it missed.\n\n" +
+      "Submitting this issue starts the review (" + cost + " from the OpenRouter key); the result is posted here and on the dashboard. " +
+      "Only this repository's owner and collaborators can start one.";
+    return a("https://github.com/" + d.self_repo + "/issues/new?title=" + encodeURIComponent("Deep review: " + p.name) +
+      "&body=" + encodeURIComponent(body), "Ask for a deep review (" + cost + ") ↗", "fbtn");
+  }
+
   function mergeLinks(ps) {
     return ps.map(function (p) {
       return a(p.url + "#partial-pull-merging", "Merge #" + p.number + (ps.length > 1 ? " (" + branchName(p.base) + ")" : "") + " on GitHub ↗", "fbtn primary");
@@ -302,7 +318,8 @@
         actions.push(draft.button);
       }
     }
-    if (ai) actions.push(local(ai.page, "Full AI review", "fbtn"));
+    if (ai) actions.push(local(ai.page, "Read the AI review", "fbtn"));
+    actions.push(deepLink(p));
     if (draft) extra = [draft.details, draft.status];
     return h("div", { class: "nextbox " + n.kind },
       h("div", { class: "nexttitle" }, h("span", { class: "label", text: "Suggested next step" }), " ", title),

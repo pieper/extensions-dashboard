@@ -17,14 +17,15 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import CRITERIA, OVERALL, RATINGS, SEVERITIES, is_malformed, load_json, normalize_review, write_json  # noqa: E402
+from common import (CRITERIA, OVERALL, PANELS, RATINGS, REVIEW_PANELS, SEVERITIES, is_malformed, load_json,  # noqa: E402
+                    normalize_review, write_json)
 from compare import apply_positions  # noqa: E402
 from report import neutralize, render_issue, render_pr_comment, render_report, suggested_action  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REVIEWS = os.path.join(ROOT, "reviews")
 EXT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,99}$")
-DIR_RE = re.compile(r"^[0-9a-f]{12}-(full|triage)$")
+DIR_RE = re.compile(r"^[0-9a-f]{12}-(" + "|".join(PANELS) + r")$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 LABELS = {"ai-review": "1f6feb", "needs-human": "d93f0b", "disputed": "8250df", "pr": "0e8a16", "catalog": "c5def5",
           "verdict: ok": "2da44e", "verdict: concerns": "fbca04", "verdict: blocking": "b60205"}
@@ -130,7 +131,7 @@ def gh(*args, input=None):
 
 
 def file_issue(meta, comparison, index_runs, pages_url):
-    """Open an issue for a full-panel review, or comment on the extension's open one. Returns the issue number."""
+    """Open an issue for a review (not a first pass), or comment on the extension's open one. Returns the issue number."""
     report_url = review_url(pages_url, meta)
     body = render_issue(meta, comparison, report_url, pages_url + "/")
     open_issue = None
@@ -205,6 +206,23 @@ def rebuild(pages_url):
     write_json(os.path.join(REVIEWS, "index.json"), dict(sorted(index.items())))
 
 
+def answer_request(number, extension, published, pages_url, run_url):
+    """Report a requested review on the issue that asked for it, then close that issue."""
+    done = [(m, e) for ext, m, e in published if ext.lower() == extension.lower()]
+    if done:
+        meta, entry = done[-1]
+        body = (f"Done: [{meta['panel']} review of {meta['extension']}]({review_url(pages_url, meta)}) at commit "
+                f"`{meta['commit'][:12]}`, ${meta['cost']:.2f}. Suggested action: **{entry.get('action') or 'none'}**."
+                + (f" Discussion: #{entry['issue']}." if entry.get("issue") else ""))
+    else:
+        body = "The review did not finish (see the workflow run" + (f": {run_url}" if run_url else "") + ")."
+    try:
+        gh("issue", "comment", str(number), "--body", body)
+        gh("issue", "close", str(number))
+    except RuntimeError as e:
+        print(f"could not answer request #{number}: {e}", file=sys.stderr)
+
+
 def record_failures(indir):
     """Remember reviews that failed, so the planner can skip them for a while instead of retrying every batch."""
     raw = load_json(os.path.join(indir, "_failures.json"), []) or []
@@ -212,7 +230,7 @@ def record_failures(indir):
     known = load_json(path, []) or []
     for f in raw[:100]:
         if isinstance(f, dict) and EXT_RE.match(str(f.get("extension", ""))):
-            known.append({"extension": f["extension"], "panel": f.get("panel") if f.get("panel") in ("full", "triage") else None,
+            known.append({"extension": f["extension"], "panel": f.get("panel") if f.get("panel") in PANELS else None,
                           "when": s(f.get("when"), 25), "error": s(f.get("error"), 300)})
     if raw:
         write_json(path, known[-500:])
@@ -224,6 +242,9 @@ def main():
     ap.add_argument("--issues", action="store_true", help="Open or update GitHub issues for full-panel reviews")
     ap.add_argument("--pages-url", default="")
     ap.add_argument("--rebuild", action="store_true", help="Regenerate report.md and comment.md of all stored reviews")
+    ap.add_argument("--request-issue", type=int, help="Issue that asked for this run: report the result there and close it")
+    ap.add_argument("--request-extension", default="", help="The extension that issue asked about")
+    ap.add_argument("--run-url", default="")
     args = ap.parse_args()
     if args.rebuild:
         rebuild(args.pages_url)
@@ -235,7 +256,7 @@ def main():
     if args.issues:
         for name, color in LABELS.items():
             subprocess.run(["gh", "label", "create", name, "--color", color, "--force"], capture_output=True)
-    added = []
+    added, published = [], []
     for ext in sorted(os.listdir(args.indir)) if os.path.isdir(args.indir) else []:
         if not os.path.isdir(os.path.join(args.indir, ext)):
             continue
@@ -274,7 +295,7 @@ def main():
             write_reports(dest, meta, reviews, comparison, args.pages_url)
             runs = [r for r in index.get(ext, []) if r.get("dir") != d]
             entry = index_entry(meta, comparison)
-            if args.issues and meta["panel"] == "full" and meta["complete"]:
+            if args.issues and meta["panel"] in REVIEW_PANELS and meta["complete"]:
                 try:
                     # Look through every earlier run, including one of this same commit, so a re-run reuses its issue.
                     entry["issue"] = file_issue(meta, comparison, index.get(ext, []), args.pages_url.rstrip("/"))
@@ -282,7 +303,10 @@ def main():
                     print(f"issue for {ext}: {e}", file=sys.stderr)
             index[ext] = runs + [entry]
             added.append(f"{ext} ({meta['panel']}, ${meta['cost']:.2f})")
+            published.append((ext, meta, entry))
     write_json(index_path, dict(sorted(index.items())))
+    if args.issues and args.request_issue:
+        answer_request(args.request_issue, args.request_extension, published, args.pages_url, args.run_url)
     print("published: " + (", ".join(added) or "nothing"), file=sys.stderr)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as f:

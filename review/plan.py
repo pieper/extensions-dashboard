@@ -5,7 +5,7 @@ Order: open extension PRs (full panel) > catalog extensions the first pass flagg
 catalog backlog (first-pass panel; developers outside the core community first, newest first).
 Catalog work is paced so the month's budget lasts the month; PR reviews may use the whole remainder.
 
-Usage: plan.py --out queue.json [--dashboard-data URL-or-path] [--extension NAME --panel full|triage]
+Usage: plan.py --out queue.json [--dashboard-data URL-or-path] [--extension NAME --panel auto|triage|standard|full|deep]
 """
 
 import argparse
@@ -19,7 +19,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import HERE, http_json, load_json, write_json  # noqa: E402
+from common import HERE, PANELS, REVIEW_PANELS, http_json, load_json, write_json  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 INDEX = os.path.join(ROOT, "reviews", "index.json")
@@ -87,7 +87,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--dashboard-data", help="data.json of the dashboard (for open PRs)")
     ap.add_argument("--extension", help="Review this extension now (from a PR if one is open, else the catalog)")
-    ap.add_argument("--panel", choices=["full", "triage", "auto"], default="auto")
+    ap.add_argument("--panel", choices=list(PANELS) + ["auto"], default="auto")
     ap.add_argument("--drain", action="store_true",
                     help="Queue everything outstanding (PRs, then the catalog first pass, then escalations); "
                          "only the OpenRouter key's limit stops the work")
@@ -102,13 +102,12 @@ def main():
     month_left = budget["monthly_usd"] - spent(index, month)
     daily_allowance = max(0.0, month_left / days_left) - spent(index, month, day) + 0.0
     run_cap = budget["per_run_usd"]
-    est = {"full": estimate(index, "full", budget["estimate_full_usd"]),
-           "triage": estimate(index, "triage", budget["estimate_triage_usd"])}
+    est = {p: estimate(index, p, budget.get(f"estimate_{p}_usd", 1.0)) for p in PANELS}
     print(f"month left ${month_left:.2f}, today's allowance ${daily_allowance:.2f}, estimates {est}", file=sys.stderr)
 
-    def done(ext, panel, commit=None, within_hours=None):
+    def done(ext, panels, commit=None, within_hours=None):
         for r in index.get(ext, []):
-            if r.get("panel") != panel or not r.get("complete"):
+            if r.get("panel") not in panels or not r.get("complete"):
                 continue
             if commit and r.get("commit") == commit:
                 return True
@@ -146,7 +145,7 @@ def main():
     for p in prs:  # an extension can have more than one open PR; review the newest
         if p["extension"] not in newest or p["pr"] > newest[p["extension"]]["pr"]:
             newest[p["extension"]] = p
-    prs = [p for p in newest.values() if (p["extension"], "full") not in failed_recently]
+    prs = [p for p in newest.values() if not any((p["extension"], x) in failed_recently for x in REVIEW_PANELS)]
     if args.drain:
         run_cap = daily_allowance = month_left = float("inf")
 
@@ -157,33 +156,33 @@ def main():
             item = next((c for c in catalog() if c["extension"].lower() == args.extension.lower()), None)
         if item is None:
             sys.exit(f"{args.extension} is neither an open PR nor in the catalog")
-        panel = args.panel if args.panel != "auto" else ("full" if item["source"] == "pr" else "triage")
+        panel = args.panel if args.panel != "auto" else ("standard" if item["source"] == "pr" else "triage")
         if est[panel] > month_left:
             sys.exit(f"not enough budget left this month (${month_left:.2f})")
         queue.append({"item": item, "panel": panel})
     else:
         for p in sorted(prs, key=lambda p: -p["pr"]):
             recheck = 6 if p.get("answered") else panels["settings"].get("recheck_open_pr_hours", 72)
-            if done(p["extension"], "full", commit=p["commit"]) or done(p["extension"], "full", within_hours=recheck):
+            if done(p["extension"], REVIEW_PANELS, commit=p["commit"]) or done(p["extension"], REVIEW_PANELS, within_hours=recheck):
                 continue
-            if cost + est["full"] <= min(run_cap, month_left):
-                queue.append({"item": p, "panel": "full"})
-                cost += est["full"]
+            if cost + est["standard"] <= min(run_cap, month_left):
+                queue.append({"item": p, "panel": "standard"})
+                cost += est["standard"]
         cat = None
         blocks = ["triage", "escalate"] if args.drain else ["escalate", "triage"]
         for block in blocks:
             if block == "escalate":
                 for ext, runs in sorted(index.items()):
                     esc = [r for r in runs if r.get("panel") == "triage" and r.get("escalate")]
-                    if (esc and (ext, "full") not in failed_recently
-                            and not any(r.get("panel") == "full" and r.get("commit") == esc[-1]["commit"] for r in runs)):
+                    if (esc and (ext, "standard") not in failed_recently
+                            and not any(r.get("panel") in REVIEW_PANELS and r.get("commit") == esc[-1]["commit"] for r in runs)):
                         if any(q["item"]["extension"] == ext for q in queue):
                             continue
                         cat = cat if cat is not None else {c["extension"]: c for c in catalog()}
                         c = cat.get(ext)
-                        if c and cost + est["full"] <= min(run_cap, daily_allowance):
-                            queue.append({"item": dict(c, commit=esc[-1]["commit"], hints=[]), "panel": "full"})
-                            cost += est["full"]
+                        if c and cost + est["standard"] <= min(run_cap, daily_allowance):
+                            queue.append({"item": dict(c, commit=esc[-1]["commit"], hints=[]), "panel": "standard"})
+                            cost += est["standard"]
             else:
                 if cost + est["triage"] <= min(run_cap, daily_allowance):
                     cat = cat if cat is not None else {c["extension"]: c for c in catalog()}
