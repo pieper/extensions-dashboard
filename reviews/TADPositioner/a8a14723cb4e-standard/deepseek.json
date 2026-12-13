@@ -1,0 +1,109 @@
+{
+ "purpose": "TAD Positioner is a 3D Slicer scripted module for orthodontic planning: it loads STL/PLY/OBJ models (or generates a parametric mini-implant) and lets the clinician move, rotate, measure and save their positions over a CT scan, with handles in the 3D and slice views. It targets orthodontists and surgeons planning temporary anchorage devices.",
+ "summary": "No network access, no package installation, no eval/exec/pickle, no downloads; all imports are Slicer-bundled (numpy, vtk, qt, ctk, slicer). Files are written only to a user-chosen planning folder, with confirmation before overwriting a non-empty folder. MIT license, CMake installs the module script and both resources, EXTENSION_DEPENDS \"NA\" matches an empty build_dependencies. Minor points: a QTranslator is installed application-wide at module construction, Slicer's Edit-menu Ctrl+Z shortcuts are temporarily taken over while the module is open, and the 15 s–1 min mesh generation runs on the GUI thread. Documentation, tests and a clinical disclaimer are present.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the module for network, subprocess, eval/exec/pickle and download calls: none found; imports are limited to Slicer-bundled modules (TADPositioner.py:3-25). File writes go to a folder the user picks in a save dialog (TADPositioner.py:3208-3239) and the only rmtree calls are in tests on folders the test itself creates under slicer.app.temporaryPath (TADPositioner.py:3877-3928)."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No pip installs, no sys.path changes, no pins; but TADPositioner.__init__ calls installTranslation() at module construction, which installs a QTranslator into QCoreApplication for the whole application (TADPositioner.py:116-133, 154-157), and _takeShortcuts() blanks Slicer's own Edit-menu Ctrl+Z/Ctrl+Y QAction shortcuts while the module is open (TADPositioner.py:2552-2565). Both are restored on exit/cleanup, and the .qm only carries the TADPositioner context, so impact is limited."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "TADPositioner/CMakeLists.txt installs TADPositioner.py plus Resources/Icons/TADPositioner.png and Resources/Translations/TADPositioner_pt_BR.qm, all of which exist in the repository; the root CMakeLists.txt sets EXTENSION_DEPENDS \"NA\", matching the empty build_dependencies in the catalog entry. scm_revision is the branch \"main\", which the policy allows; the exact commit could not be resolved without network access."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is a standard MIT text permitting redistribution, and the README states the same (README.md:100). No third-party model weights, datasets or binaries are bundled or downloaded; the only bundled assets are the module icon, a screenshot and a Qt .qm translation of the module's own strings."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows Slicer conventions (ScriptedLoadableModule/Logic/Widget/Test, observers removed in cleanup at TADPositioner.py:2594-2603 and 1937-1949, errors shown with slicer.util.errorDisplay at 3227-3229). The main weakness is that mini-implant mesh generation, documented as taking 15 s to 1 min, runs on the GUI thread with only a wait cursor and processEvents (TADPositioner.py:3134-3143), so Slicer freezes during it."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md and README.pt-BR.md document install, every control, saving/resuming a planning, and include a clinical disclaimer (README.md:94-96); a ScriptedLoadableModuleTest with many behavioural tests is included (TADPositioner.py:3305 onward). Tier 1 matches the experimental maturity."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "QTranslator installed application-wide at module construction",
+   "file": "TADPositioner/TADPositioner.py",
+   "line_start": 154,
+   "line_end": 157,
+   "evidence": "    def __init__(self, parent):\n        ScriptedLoadableModule.__init__(self, parent)\n        installTranslation()\n        self.parent.title = _(\"TAD Positioner\")",
+   "explanation": "installTranslation() calls qt.QCoreApplication.installTranslator() (lines 116-133) from the module constructor, which runs when Slicer registers modules at startup. This changes translation state for the whole application, not only for this module's panel, for every user who never opens the module. The bundled .qm only contains the \"TADPositioner\" context, so the practical impact is small, but it is still a global side effect at load time rather than something done in the widget's setup/enter.",
+   "suggestion": "Install the translator from TADPositionerWidget.setup()/enter() and remove it in exit()/cleanup(), instead of from the module constructor.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Slicer's Edit-menu undo/redo shortcuts are disabled while the module is open",
+   "file": "TADPositioner/TADPositioner.py",
+   "line_start": 2552,
+   "line_end": 2565,
+   "evidence": "        taken = [shortcut.key.toString() for shortcut in self.shortcuts]\n        for action in slicer.util.mainWindow().findChildren(qt.QAction):\n            if action.shortcut.toString() in taken:\n                self.slicerShortcuts.append((action, action.shortcut.toString()))\n                action.setShortcut(qt.QKeySequence())",
+   "explanation": "On enter() the widget walks the main window's QActions and clears the Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y shortcuts of Slicer itself, so the application-wide undo/redo (scene undo, markups undo) stops responding while this module is open. They are restored in _releaseShortcuts() on exit() and cleanup(), so the effect is scoped, but it is a monkey-patch of Slicer's UI that other modules do not expect.",
+   "suggestion": "Prefer a shortcut context that only fires when the module panel has focus (e.g. Qt.WidgetWithChildrenShortcut on the module widget) instead of clearing Slicer's own QAction shortcuts.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long mesh generation blocks the GUI thread",
+   "file": "TADPositioner/TADPositioner.py",
+   "line_start": 3134,
+   "line_end": 3143,
+   "evidence": "        slicer.util.showStatusMessage(_(\"Generating the mini-implant...\"))\n        slicer.app.setOverrideCursor(qt.Qt.WaitCursor)\n        slicer.app.processEvents()\n        try:\n            sceneObject = self.logic.createMiniImplant(length, transmucosal, diameter, voxel=voxel)",
+   "explanation": "The README states generation takes 15 seconds to 1 minute (README.md:43). makeMiniImplant() builds a dense numpy field and runs FlyingEdges/smoothing/decimation synchronously on the main thread; only a wait cursor and a status message are shown, so Slicer is unresponsive for that period and the user cannot cancel. The same applies to resizeMiniImplant (lines 3050-3060).",
+   "suggestion": "Run the generation in a worker thread (or slicer.util.runInBackground / a CLI) with a progress dialog and a cancel button, then update the scene on the main thread.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Tests delete folders under the Slicer temporary path",
+   "file": "TADPositioner/TADPositioner.py",
+   "line_start": 3876,
+   "line_end": 3879,
+   "evidence": "        examFolder = os.path.join(slicer.app.temporaryPath, \"exame_teste\")\n        shutil.rmtree(examFolder, ignore_errors=True)\n        os.makedirs(examFolder)",
+   "explanation": "The module test removes and recreates fixed-name folders (\"exame_teste\", \"Planejamento teste\") inside slicer.app.temporaryPath. These are folders the test itself creates, so no user data is at risk, but a fixed name in a shared temporary directory could collide with another process' folder of the same name.",
+   "suggestion": "Use tempfile.mkdtemp() for the test folders instead of fixed names.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Copyright year in LICENSE.txt is in the future",
+   "file": "LICENSE.txt",
+   "line_start": 3,
+   "line_end": 3,
+   "evidence": "Copyright (c) 2026 Alan Camara Lins",
+   "explanation": "The MIT text is otherwise standard and permits distribution; the 2026 year is presumably a typo. It does not affect the permission granted, but a wrong year in a copyright notice is worth correcting.",
+   "suggestion": "Set the copyright year to the year of first publication.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Only about 1500 of the 4556 lines of TADPositioner/TADPositioner.py were read (lines 1-200, 240-540, 534-860, 907-1380, 1380-1520, 1930-2000, 2490-2680, 3020-3145, 3150-3300, 3800-4000); the mouse-interaction, overlay and remaining test code were not read line by line.",
+  "The binary resources (TADPositioner.png, Screenshots/1.png, TADPositioner_pt_BR.qm) and the .ts file were not inspected.",
+  "No network access: the existence of commit a8a14723cb4ea639bb3a1959faf70ba7829e2d7d, of the branch \"main\", and of the EXTENSION_ICONURL/EXTENSION_SCREENSHOTURLS URLs could not be verified.",
+  "The extension was not built or loaded in Slicer, so CMake install correctness and runtime behaviour are assessed from the files only."
+ ],
+ "questions_for_author": [
+  "Could the translation be installed from the widget's setup/enter instead of the module constructor, so it does not affect the whole application at startup?",
+  "Could the mini-implant generation run in a background thread with a progress/cancel dialog, since it can take up to a minute?",
+  "Is the 2026 copyright year in LICENSE.txt intentional?"
+ ]
+}
