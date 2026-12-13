@@ -1,0 +1,112 @@
+{
+ "purpose": "AutomatedDentalTools is a Slicer extension bundling many scripted modules (ALI, ASO, AREG, AMASSS, FlexReg, MRI2CBCT, VFACE, Agent, and others) for automatic CBCT/IOS landmark identification, segmentation and registration in orthodontics and dental imaging. It is used by clinicians and researchers who want automated dental analysis inside Slicer.",
+ "summary": "Partial review. The shared ADTLib env code routes PyTorch through a pinned torch channel (install_pytorch.py TORCH_PINS, cuda.py) and pins ocnn, and several modules install packages with pip_install at runtime after a user confirmation dialog (ALI.py install_function, ASO.py). Those are environment concerns that need fixing: AREG.py and Agent.py pip-install packages outside the PyTorch extension, and AMASSS.py/AREG.py force numpy downgrades. The Visor subtree fetches the newest tools-* release from GitHub, unpacks it and runs its tools with a uv environment; I did not confirm whether the tarball is verified against a pinned hash. Medical_Data_Anonymizer silences warnings globally at import. License is the 3D Slicer BSD-style text, which is acceptable. I did not verify the source revision, dependency manifests, or the model license.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Visor/SADTCore/SADTCoreLib/releases.py fetch_source downloads the newest tools-* tag archive from GitHub and extracts it (with path/link checks), and tools_store.py runs uv sync and tool code from it; no hash or signature verification of that archive was seen. No data exfiltration was seen in the parts read."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "ADT/ADTLib/env/install_pytorch.py installs torch==2.11.0 pins from download.pytorch.org outside the PyTorch extension; AREG/AREG.py:1676 runs pip_install(\"numpy<2.0.0\"); AMASSS/AMASSS.py:76 pins numpy; Agent/Agent.py:1032-1043 pip-installs transformers, numpy<2 and others; Medical_Data_Anonymizer_Module.py:45 calls warnings.filterwarnings('ignore') globally at import."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt lists the ADT, Visor and module scripts; ADT/CMakeLists.txt manifest was read and looks complete for ADTLib. EXTENSION_DEPENDS (SlicerDentalModelSeg, NNUNet, SlicerConda) could not be compared with a catalog entry because the catalog JSON was empty in the request."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the 3D Slicer Contribution and Software License Agreement (BSD-style), which permits redistribution. Licenses of the downloaded model weights and test data were not checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "ADT/ADTLib/testdata.py fetch() and ALI.py DownloadUnzip use urllib without timeouts or checksum checks, and ALI.py extracts zips with extractall. The test suite is substantial (ADT/Testing/Python, ci.yml runs the headless subset)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Large multi-module extension with CI in .github/workflows/ci.yml and many unit tests; no clinical-use disclaimer or model validation was seen in the files read."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Runtime pip installs into Slicer's shared environment, including PyTorch outside the PyTorch extension",
+   "file": "ASO/ASO.py",
+   "line_start": 89,
+   "line_end": 92,
+   "evidence": "libs = [('itk', None), ('pytorch_lightning',None),('dicom2nifti', '>=2.6.2'),('pydicom', '3.0.2')]\n...\ntorch_requirement = torch_install_arguments()",
+   "explanation": "Packages are installed into Slicer's Python from within a module after a confirmation dialog. The torch channel is chosen by ADT/ADTLib/env/cuda.py rather than through the PyTorchUtils extension, and pydicom 3.0.2 is an exact pin of a package Slicer bundles. Other users of the same Slicer may break.",
+   "suggestion": "Use the PyTorchUtils extension for torch and do not pin packages Slicer bundles (pydicom, numpy).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "numpy downgrade in the shared environment",
+   "file": "AREG/AREG.py",
+   "line_start": 1670,
+   "line_end": 1676,
+   "evidence": "if torch_needs_numpy1() and (\n numpy_version is None or numpy_version > Version(\"2.0\")):\n ...\n pip_install(\"numpy<2.0.0\")",
+   "explanation": "Downgrading numpy affects every Slicer extension and the bundled Slicer packages; this is a shared-environment change made during normal use of AREG.",
+   "suggestion": "Avoid forcing numpy versions; resolve the torch/numpy conflict through the PyTorch extension.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global warnings silenced at import",
+   "file": "Medical_Data_Anonymizer_Module/Medical_Data_Anonymizer_Module.py",
+   "line_start": 42,
+   "line_end": 45,
+   "evidence": "os.environ['PRESIDIO_SUPPRESS_WARNINGS'] = '1'\n\n\nwarnings.filterwarnings('ignore')",
+   "explanation": "Setting a process-wide warnings filter and an environment variable at import affects all Slicer code, not just this module.",
+   "suggestion": "Scope the filter with warnings.catch_warnings inside the functions that need it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Downloaded tools release is extracted and executed without a verified digest",
+   "file": "Visor/SADTCore/SADTCoreLib/releases.py",
+   "line_start": 212,
+   "line_end": 236,
+   "evidence": "data = _get(_ARCHIVE_URL.format(repo=REPOSITORY, tag=TAG_PREFIX + version), timeout)\n...\n with tarfile.open(fileobj=io.BytesIO(data), mode=\"r:gz\") as archive:",
+   "explanation": "The newest tools-* tag from GitHub is downloaded, unpacked and later run via uv sync and run_tool.py. The path checks in _safe_extract prevent traversal, but nothing pins or checksums the archive, so a compromised release reaches users' machines. Verified-looking behaviour was only partly checked.",
+   "suggestion": "Pin a commit or verify a published SHA256 before extracting and running tool code.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Network fetches without timeouts or integrity checks",
+   "file": "ADT/ADTLib/testdata.py",
+   "line_start": 72,
+   "line_end": 73,
+   "evidence": "with urllib.request.urlopen(url) as response:\n total = int(response.info().get(\"Content-Length\") or 0)",
+   "explanation": "Test-data and model downloads have no timeout and no checksum check, so a stalled or tampered download can hang or yield a bad file that is then used.",
+   "suggestion": "Add a timeout and verify SHA256 for downloaded models and data.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry (JSON) was empty, so EXTENSION_DEPENDS, build_dependencies, scm_revision and tier could not be compared.",
+  "The source revision ceebe4eaf7294428e2670edff84b9c18a4ee17d9 was not resolved, and no remote was fetched.",
+  "Most module files (ALI.py beyond line 2226 partial, AREG.py, ASO.py beyond the excerpts, VFACE, FlexReg, MRI2CBCT, Agent.py) were only partially read.",
+  "Model weights, test-data archives and their licenses (AMASSS, ALI, VFACE, Visor models) were not inspected.",
+  "The uv binary download in tools_store.py (lines 60-72 include SHA256 pins) was seen only at the table; the checksum-verification code near line 1715 was not read in full.",
+  "The Agent module's runtime network use (ollama, sentence-transformers) and any telemetry were not traced.",
+  "No tests were executed; CI results were read only from .github/workflows/ci.yml, not from a run."
+ ],
+ "questions_for_author": [
+  "Why is torch pinned to 2.11.0+cu128 in ADT/ADTLib/env/install_pytorch.py instead of going through the PyTorchUtils extension?",
+  "Is there a published SHA256 or signature for the tools-* release archives that SADTCore verifies before running them?",
+  "Why does AREG force numpy<2.0.0 into the shared Slicer environment?"
+ ]
+}

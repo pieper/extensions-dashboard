@@ -1,0 +1,241 @@
+{
+ "purpose": "BoneTextureExtension provides a \"Bone Texture\" Slicer module plus nine CLI modules that compute GLCM, GLRLM and bone-morphometry texture features (and feature maps) from scalar/label images, in single-image or batch (\"serializer\") mode, exporting results as CSV and NRRD. It targets researchers quantifying trabecular bone texture, e.g. in TMJ subchondral bone.",
+ "summary": "No safety, environment, license or packaging blockers found: the Python module makes no network calls, installs nothing, and writes only to user-chosen output folders; Apache-2.0 LICENSE.txt is present and the C++ sources carry Apache-2.0 headers; CMake installs BoneTexture.py and its resources and the catalog entry matches the build (EXTENSION_DEPENDS \"NA\" = empty build_dependencies, build_subdirectory inner-build). The two automated \"unpinned download\" hints are false positives — both external ITK projects are pinned to full commit SHAs. One major correctness bug: in batch mode the BM branch calls the GLRLM CLI, so bone-morphometry columns receive GLRLM values. Several minor bugs (GLRLM intensity range discarded, duplicate cleanup that never removes observers, output-folder check using `and`). Tests are stubs. Per index policy these correctness issues are non-blocking: 🟢 Recommend merge.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched BoneTexture.py for requests/urllib/socket/subprocess/eval/exec/pickle/pip_install/os.system: only doc-URL comments match. No telemetry, no downloads, no credentials; the module only reads user-selected volumes and writes into the folder chosen in OutputFolderDirectoryPathLineEdit (BoneTexture.py:866-877, 1091-1104). CLI C++ code only reads/writes the files passed by Slicer."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path or environment changes, no monkey-patching; imports at module level are Slicer core modules (SegmentStatistics, VectorToScalarVolume) plus stdlib/Qt (BoneTexture.py:1-31). The superbuild builds ITKBoneMorphometry/ITKTextureFeatures against Slicer's ITK (SuperBuild/External_ITKTextureFeature.cmake:60) rather than installing Python packages."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "BoneTexture/CMakeLists.txt:5-20 installs BoneTexture.py plus Resources/Icons and Resources/UI; every CLI is built with SEMMacroBuildCLI; EXTENSION_DEPENDS \"NA\" (CMakeLists.txt:13) matches empty build_dependencies and EXTENSION_BUILD_SUBDIRECTORY inner-build (line 14) matches build_subdirectory. Both external projects are pinned to commit SHAs, so the automated 'branch, not a commit' hints are false positives."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full Apache License 2.0 text and every C++ source carries the Apache-2.0 header (e.g. ComputeGLCMFeatures/ComputeGLCMFeatures.cxx:1-17). The bundled external ITK modules are from InsightSoftwareConsortium (README.md:5-11); their license files could not be fetched from here."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "ScriptedLoadableModule structure, parameter node wrapper and CLI usage follow Slicer conventions, but batch mode computes BM features with the GLRLM CLI (BoneTexture.py:809-819), the GLRLM intensity range is discarded (1032-1035), a second cleanup() definition overrides the observer-removing one (1109-1110 vs 236-238), and the output-folder guard uses `and` instead of `or` (719)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md is short but links a 23 MB tutorial PDF and the two Insight Journal papers; the module has extensive tooltips and two operating modes. However the only registered test is a stub (BoneTexture.py:1366-1367) and the Cxx Testing directories are empty, and there is no clinical/validation disclaimer for a quantitative biomarker tool."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Batch mode computes BM features with the GLRLM CLI, writing wrong values into the BM columns",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 809,
+   "line_end": 819,
+   "evidence": "                      BMFeaturesNode = self.logic.computeSingleFeature(\n                          inputScan,\n                          parameters,\n                          FeatureType.GLRLM,",
+   "explanation": "In ComputeFeaturesSerializerMode the BM branch passes FeatureType.GLRLM, so slicer.modules.computeglrlmfeatures runs with the BM parameter pack (threshold/neighborhoodRadius) instead of computebmfeatures. The resulting 10 GLRLM values are then written under the 5 BM headers (\"Bone volume density\" ... \"Bone surface density\"), so every batch CSV silently contains wrong bone-morphometry numbers and misaligned columns. Users processing cohorts would get corrupted quantitative results without any error.",
+   "suggestion": "Pass FeatureType.BM in the BM branch and add a batch-mode test that checks the CSV column count/values.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "GLRLM intensity range set on the wrong dict and then discarded",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1032,
+   "line_end": 1035,
+   "evidence": "              if self.ui.GLRLMFeaturesCheckBox.isChecked():\n                  parameters['pixelIntensityMin'] = minIntensityValue\n                  parameters['pixelIntensityMax'] = maxIntensityValue\n                  parameters = self.logic.convertParameterPackToDict(self.logic.getParameterNode().GLRLMFeaturesValue)",
+   "explanation": "The per-image min/max computed at lines 1010-1018 are written into the previous (GLCM) parameter dict and then overwritten by a fresh GLRLM dict, so GLRLM feature maps in batch mode always use the default 0/4000 range instead of the image range. Results differ from single-image mode and can be meaningless for images outside 0-4000.",
+   "suggestion": "Move the two assignments after the convertParameterPackToDict call.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Second cleanup() definition overrides the one that removes observers",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1109,
+   "line_end": 1110,
+   "evidence": "    def cleanup(self):\n        pass",
+   "explanation": "BoneTextureWidget defines cleanup() twice; the later `pass` version (1109-1110) replaces the earlier one that calls self.removeObservers() (236-238). Observers on the MRML scene, the parameter node and CLI nodes are therefore never removed when the widget is destroyed, leaving stale callbacks that can fire on deleted Qt objects (e.g. onNodeRemoved touching self._parameterNode after scene close).",
+   "suggestion": "Delete the duplicate definition so cleanup() calls self.removeObservers().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output-folder guard uses `and`, so an empty folder writes the CSV into the working directory",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 719,
+   "line_end": 728,
+   "evidence": "        if not self.ui.OutputFolderDirectoryPathLineEdit.currentPath and self.ui.outputCSVFileName.text:\n            slicer.util.errorDisplay(\"Please specify an output directory and filename for saving results\")\n            return",
+   "explanation": "With a filename but no output folder the condition is False, so os.path.join('', filename) yields a relative path and the CSV is written into Slicer's current working directory instead of the folder the user chose; the file is also opened with \"w+\" (line 741), overwriting any existing file of that name without confirmation.",
+   "suggestion": "Use `or` and check os.path.exists before overwriting.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Input volume is cast to Float in place, modifying the user's node",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1219,
+   "line_end": 1233,
+   "evidence": "        parameters[\"InputVolume\"] = volume\n        parameters[\"OutputVolume\"] = volume\n        parameters[\"Type\"] = 'Float'",
+   "explanation": "castVolumeToFloat runs CastScalarVolume with the same node as input and output, so the user's loaded volume is silently converted to float in the scene (and would be saved as float if the user later saves the scene). The module did not create this node; a copy would be safer and avoids surprising data-type changes.",
+   "suggestion": "Write the cast result to a new node and use that for the CLI, or document the in-place conversion.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Feature table populated with floats via setText",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 880,
+   "line_end": 890,
+   "evidence": "        if self.computedFeatures[FeatureType.GLCM.name] is not None:\n            for i in range(8):\n                self.ui.displayFeaturesTableWidget.item(i,1).setText(self.computedFeatures[FeatureType.GLCM.name][i])",
+   "explanation": "computedFeatures values are floats (line 862 maps float over the CLI output), but QTableWidgetItem.setText expects a str; in PyQt/PythonQt this raises a TypeError, so the Feature Values table may stay empty or throw when features finish. Also assumes the table already has 10 rows/6 columns.",
+   "suggestion": "Format values, e.g. setText(f\"{value:.6g}\").",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Export path reaches the widget through a global slicer.modules attribute",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1101,
+   "line_end": 1104,
+   "evidence": "        if slicer.modules.BoneTextureWidget.ui.featureSetComboBox.count:\n            for i in range(slicer.modules.BoneTextureWidget.ui.featureSetComboBox.count):\n                outputDifussionWeightedVolumeNode = slicer.modules.BoneTextureWidget.ui.featureSetComboBox.itemData(i)",
+   "explanation": "onExportResults uses slicer.modules.BoneTextureWidget instead of self; if the attribute is absent (module reload, different widget instance) this raises AttributeError and export fails. It also ignores the parameter node's computedTextureFeatureMaps that the rest of the code uses.",
+   "suggestion": "Use self.ui.featureSetComboBox or self._parameterNode.computedTextureFeatureMaps.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "CreateLabelMapFromCSV writes pixels at unvalidated indices from the CSV",
+   "file": "CreateLabelMapFromCSV/CreateLabelMapFromCSV.cxx",
+   "line_start": 83,
+   "line_end": 94,
+   "evidence": "          pixelIndex[0] = std::atoi(field.c_str());\n          getline(s, field,',');\n          pixelIndex[1] = std::atoi(field.c_str());\n          getline(s, field,',');\n          pixelIndex[2] = std::atoi(field.c_str());",
+   "explanation": "Indices parsed with atoi from a user-supplied CSV are passed straight to output->SetPixel without checking them against the buffered region, and the label is taken as field.substr(0, field.size()-1) assuming a trailing comma. A malformed or hand-edited CSV can therefore crash the CLI or write outside the allocated buffer instead of reporting an error.",
+   "suggestion": "Validate indices against output->GetLargestPossibleRegion() and report a clear error for malformed lines.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SaveVectorImageAsCSV uses the first volume's component count for the second volume",
+   "file": "SaveVectorImageAsCSV/SaveVectorImageAsCSV.cxx",
+   "line_start": 234,
+   "line_end": 234,
+   "evidence": "              const unsigned int SecondVectorComponentDimension = reader->GetOutput()->GetNumberOfComponentsPerPixel();",
+   "explanation": "In the no-mask branch the second volume's component count is read from the first reader, so if the two volumes have different numbers of components the loop reads past the end of the second pixel vector (or truncates it), producing wrong CSV columns.",
+   "suggestion": "Use secondReader->GetOutput()->GetNumberOfComponentsPerPixel().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Batch input scan continues after 'no cases found' error",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 548,
+   "line_end": 552,
+   "evidence": "        input_scans = glob.glob(inputDir + '/Scan_*.*')\n        if not input_scans:\n            slicer.util.errorDisplay(\"No cases were found in the selected input directory %s. \"",
+   "explanation": "The error dialog is shown but the function does not return, so it proceeds with an empty list, sets serializer_input_data to [] and reports '0 input scan(s) were found' as if processing succeeded; the later compute step then silently does nothing.",
+   "suggestion": "Return after the errorDisplay.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Feature parsing turns negative or scientific-notation values into NaN",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 794,
+   "line_end": 794,
+   "evidence": "                      GLCMfeatures = [float(value) if value.replace('.','',1).isnumeric() else 'NaN' for value in GLCMFeaturesNode.GetParameterValue(2, 0).split(\",\")]",
+   "explanation": "str.isnumeric() is False for '-1.5' or '1e-05', so legitimate negative or small feature values (e.g. ClusterShade, Correlation) are exported as the string 'NaN' in batch CSVs, silently corrupting results.",
+   "suggestion": "Use a try/except float(value) conversion.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Automated 'unpinned download' hints are false positives: both external projects are pinned to commit SHAs",
+   "file": "SuperBuild/External_ITKBoneMorphometry.cmake",
+   "line_start": 30,
+   "line_end": 34,
+   "evidence": "    ExternalProject_SetIfNotDefined(\n      ${SUPERBUILD_TOPLEVEL_PROJECT}_${proj}_GIT_TAG\n      \"7d4314f12a4682b2d995a628610eb7986d2e55de\"",
+   "explanation": "The GIT_TAG passed to ExternalProject_Add is a variable, but its default is a full 40-character commit hash (ITKBoneMorphometry 7d4314f1..., ITKTextureFeature 7643fb34... at SuperBuild/External_ITKTextureFeature.cmake:30-34), so builds are reproducible and not tracking a branch. The heuristic only saw the variable indirection.",
+   "suggestion": "No change needed; optionally add a comment noting the SHA.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "23 MB tutorial PDF committed to the repository",
+   "file": "README.md",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "A tutorial of how to use this module can be found in [pdf](./Docs/BoneTextureExtensionTutorial_2017.pdf).",
+   "explanation": "The automated scan reports Docs/BoneTextureExtensionTutorial_2017.pdf (23 MB) in the source repository. It is documentation, not code, and is not installed by CMake, so it does not affect loading; it only bloats the checkout and the extension build download.",
+   "suggestion": "Consider hosting the tutorial outside the repository or compressing it.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Registered test is a stub; Cxx test directories are empty",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1366,
+   "line_end": 1367,
+   "evidence": "    def test_BoneTexture1(self):\n        self.delayDisplay(\"Starting the test\")",
+   "explanation": "BoneTexture/CMakeLists.txt:27 registers this unittest as a ctest, but it only shows a message and asserts nothing; BoneTexture/Testing/Python/CMakeLists.txt has its test line commented out and every */Testing/Cxx/CMakeLists.txt is empty. There is therefore no automated check that the CLIs run or that feature values are correct, which is how the BM/GLRLM mix-up went unnoticed.",
+   "suggestion": "Add at least one end-to-end test on sample data that checks the number of features and a known value.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use or validation statement for a quantitative biomarker tool",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 45,
+   "line_end": 62,
+   "evidence": "        self.parent.helpText = \"\"\"\n        This module is based on two texture analysis filters that are used to compute",
+   "explanation": "helpText and acknowledgementText describe the algorithms and funding but give no statement that outputs are research measurements not validated for diagnosis, and no reference values/validation study for the bone-morphometry features. Users may over-trust the numbers in a clinical-adjacent context.",
+   "suggestion": "Add a short disclaimer and a pointer to the Insight Journal validation papers in helpText.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The exact source revision: the catalog entry uses scm_revision \"master\" (a moving branch), so the code I read is the snapshot provided, not a resolved commit 3410506efaa404131f7b02aa70769f537b1f2b3d.",
+  "License and content of the two downloaded external projects (InsightSoftwareConsortium/ITKBoneMorphometry at 7d4314f1..., InsightSoftwareConsortium/ITKTextureFeatures at 7643fb34...) — no network access, so their license files and code were not inspected.",
+  "Docs/BoneTextureExtensionTutorial_2017.pdf (23 MB) could not be read.",
+  "BoneTexture/Resources/UI/BoneTexture.ui beyond lines 1-720 and 730-900 (remaining ~400 lines, including the feature-set/feature comboboxes and progress bars, were not read).",
+  "Whether the extension actually builds and loads against current Slicer (no build/CI results available; ITK 4.9+ components and ITK_NO_*_FACTORY_REGISTER_MANAGER handling were only read, not exercised).",
+  "Runtime behaviour of the CLI executables and the Qt table/observer code paths (cannot execute anything)."
+ ],
+ "questions_for_author": [
+  "In ComputeFeaturesSerializerMode the BM branch passes FeatureType.GLRLM (BoneTexture.py:814) — was that intentional, and can you confirm the batch CSV BM columns are meant to hold bone-morphometry values?",
+  "Why does BoneTextureWidget define cleanup() twice (lines 236 and 1109)? The second one drops self.removeObservers().",
+  "Are the GLRLM histogram min/max in batch mode (lines 1032-1035) intended to use the per-image range like the GLCM branch does?"
+ ]
+}

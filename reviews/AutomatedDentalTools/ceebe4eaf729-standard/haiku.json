@@ -1,0 +1,152 @@
+{
+ "purpose": "AutomatedDentalTools is a bundle of Slicer modules for orthodontic and dental imaging: CBCT and intraoral-scan segmentation, landmark detection, registration, cropping and clinical-note extraction, using ML models. It is for orthodontic and dental researchers and clinicians.",
+ "summary": "I checked the flagged lines, the shared ADTLib torch and CUDA helpers, the CMake manifests and the catalog entry. The flagged pip installs and pins are real and sit in shared-environment code paths, though most are gated by user confirmation. The most serious item is the macOS SurgMovPred path, which downloads an unverified native library into Slicer's install and loads it into the process. The catalog's build_dependencies also omit NNUNet, which the CMake EXTENSION_DEPENDS lists. Neither is a concrete path to user data harm, but both need fixing before this is offered. The CNE and SurgMovPred pins and the abetlen index are environment concerns. Licensing is ambiguous: the README says Apache-2.0 while LICENSE is the 3D Slicer agreement. Overall this needs fixes, not rejection.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected SurgMovPred/SurgMovPred.py ensure_mac_openmp (lines 119-152), CNE/CNE.py install_function (lines 44-81) and the GPU/PyTorch helper ADT/ADTLib/env/install_pytorch.py. On macOS a tarball is fetched over HTTPS from mac.r-project.org with no checksum and its dylib is loaded via ctypes into the Slicer process. No malicious or concealed behaviour was seen and the pip installs are user-confirmed, but the unverified native download is a concern."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Inspected the flagged pip calls. SurgMovPred calls numpy==2.4.0 on every Apply (line 171), AREG pins numpy<2.0.0 (line 1676), and CNE installs llama-cpp-python from a third-party index (line 62). These change Slicer's shared Python environment and can break other extensions. The numpy pin of a bundled package is the item most needing a fix."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "The top-level CMakeLists.txt declares EXTENSION_DEPENDS including NNUNet (lines 13-16), but the catalog build_dependencies list only SlicerDentalModelSeg and SlicerConda. The mismatch was verified by reading both. The per-module CMake manifests appear complete for the files I checked. Archives in AutoCrop3D testfiles are declared as resources and are not my concern here."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE is the 3D Slicer Contribution and Software License Agreement (BSD-style). README.md line 920 says 'licensed under the terms of the Apache Licence Version 2.0' and links to LICENSE. This conflict needs clarifying. Bundled ML model terms (Hugging Face and GitHub release weights) were not verified."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "VFACE/VFACE_utils/functionaq3dc.py lines 62-66 wrap only 'pass' in a try, so the openpyxl install never runs; this is dead code. CLIC/CLIC.py has many debug-level prints and a no-op cancel button (_on_cancel only logs). CNE downloads multi-GB models on Apply with a progress dialog. These are ordinary defects, not safety issues."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The repository has many modules, a README of about 48 KB, and a test suite under ADT/Testing and per-module Testing folders. Tier 3 is stated. Overlap with existing Slicer tools and clinical-use disclaimers were not checked in depth."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "build_dependencies omit NNUNet declared in EXTENSION_DEPENDS",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 16,
+   "evidence": "set(EXTENSION_DEPENDS\n    SlicerDentalModelSeg\n    NNUNet\n    SlicerConda)",
+   "explanation": "The catalog entry lists build_dependencies [SlicerDentalModelSeg, SlicerConda] but the source's EXTENSION_DEPENDS also requires NNUNet. Index builds may not fetch NNUNet, so the extension may fail to load or run its dependency-driven features.",
+   "suggestion": "Add NNUNet to build_dependencies in the catalog entry, or remove it from EXTENSION_DEPENDS if it is not required.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "macOS libomp.dylib downloaded without checksum and loaded into Slicer process",
+   "file": "SurgMovPred/SurgMovPred.py",
+   "line_start": 121,
+   "line_end": 136,
+   "evidence": "url = \"https://mac.r-project.org/openmp/openmp-14.0.6-darwin20-Release.tar.gz\"\n...\nurllib.request.urlretrieve(url, tar_path)",
+   "explanation": "On macOS, a tarball is downloaded over HTTPS with no hash or signature check. The member libomp.dylib is extracted into Slicer's cli-modules folder, and ensure_mac_openmp then loads it with ctypes.CDLL in the Slicer process (line 149). A compromised or altered host would give native code execution inside Slicer on macOS.",
+   "suggestion": "Pin and verify a SHA-256 of the archive before extraction, or bundle or depend on a vetted OpenMP build through the normal Slicer mechanisms.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "SurgMovPred forces numpy==2.4.0 into Slicer's shared environment on every Apply",
+   "file": "SurgMovPred/SurgMovPred.py",
+   "line_start": 171,
+   "line_end": 171,
+   "evidence": "slicer.util.pip_install(\"numpy==2.4.0\")",
+   "explanation": "The exact pin of a package Slicer ships changes the shared interpreter for all modules and extensions, and can break other tools or Slicer components. It runs without a user confirmation step in check_dependencies.",
+   "suggestion": "Do not pin numpy in the shared environment. Use the minimum requirement compatible with the model, and confirm with the user before any install.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "AREG caps numpy below 2.0 in shared environment",
+   "file": "AREG/AREG.py",
+   "line_start": 1676,
+   "line_end": 1676,
+   "evidence": "pip_install(\"numpy<2.0.0\")",
+   "explanation": "A downgrade of numpy, which Slicer bundles, affects other modules in the same process. It is gated behind a torch compatibility check, so the impact is narrower but still real.",
+   "suggestion": "Scope this to a dedicated environment, such as the Conda environment, rather than Slicer's Python.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "llama-cpp-python installed from a third-party extra index",
+   "file": "CNE/CNE.py",
+   "line_start": 61,
+   "line_end": 62,
+   "evidence": "if lib == \"llama-cpp-python\":\n    slicer.util.pip_install(\"llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu\")",
+   "explanation": "The package comes from a non-default index. The install is preceded by a user confirmation (check_dependencies, lines 126-128), so it is not silent. It is still a non-PyPI binary source in Slicer's shared environment. The same pattern is in SurgMovPred/SurgMovPred.py line 65.",
+   "suggestion": "Route this through the Slicer PyTorch/Conda mechanisms or document the index as a trusted source with a pinned version.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead try block for openpyxl at import time",
+   "file": "VFACE/VFACE_utils/functionaq3dc.py",
+   "line_start": 62,
+   "line_end": 66,
+   "evidence": "try:\n    # we need this package for pandas package\n    pass\nexcept Exception:\n    slicer.util.pip_install(\"openpyxl\")",
+   "explanation": "The try body is 'pass', so the pip install can never run. This is a harmless mistake: no package is installed at import, but it reads as if one is, and it sits in module import code.",
+   "suggestion": "Remove the dead block or move the real dependency check into a function called on demand.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Conflicting license statements: README says Apache-2.0, LICENSE is the 3D Slicer agreement",
+   "file": "README.md",
+   "line_start": 918,
+   "line_end": 920,
+   "evidence": "# License\n\nThis software is licensed under the terms of the [Apache Licence Version 2.0](LICENSE).",
+   "explanation": "The README link points to LICENSE, whose first lines (LICENSE 1-8) are the 3D Slicer Contribution and Software License Agreement. Distribution is probably allowed under either, but the terms are unclear to users and reviewers.",
+   "suggestion": "State one license clearly, and say which terms cover the bundled ML models and third-party code.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "sys.path changes at import time in every module (benign, guarded)",
+   "file": "CNE/CNE.py",
+   "line_start": 17,
+   "line_end": 22,
+   "evidence": "if os.path.join(_adt_root, \"ADT\") not in sys.path:\n    sys.path.append(os.path.join(_adt_root, \"ADT\"))",
+   "explanation": "The flagged sys.path appends add the ADT holder directory, which is the extension's own package. They are guarded against duplicates and point only at this extension, so they look like an ordinary packaging workaround rather than concealed behaviour.",
+   "suggestion": "Keep as is, or rely on Slicer's qt-scripted-modules path once packaging is verified.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Did not inspect the source revision 'main' against the catalog's scm_revision; the live repository was not accessible, so the exact commit is unverified.",
+  "Did not inspect ALI, ASO, AREG, VFACE or other large modules in full; I read only the flagged lines and the shared helpers.",
+  "Did not verify model weight licenses or download integrity for Hugging Face and GitHub release artefacts (CNE model download, CLIC model download, nnU-Net weights).",
+  "Did not verify the SlicerConda or SlicerDentalModelSeg dependencies.",
+  "Did not run any build, tests or CI; no CI report was provided.",
+  "Did not inspect the binary and large files (Logos.psd, PNG screenshots, PDF) beyond their listed sizes.",
+  "Did not check clinical-use disclaimers in the README in full."
+ ],
+ "questions_for_author": [
+  "Should NNUNet be listed in build_dependencies to match EXTENSION_DEPENDS?",
+  "Is the numpy==2.4.0 pin in SurgMovPred required, and can it be removed from the shared Slicer environment?",
+  "Can the macOS libomp download in SurgMovPred be verified with a SHA-256 checksum?",
+  "Which license governs the extension: the README's Apache-2.0 or the LICENSE file's 3D Slicer agreement?"
+ ]
+}

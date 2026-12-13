@@ -1,0 +1,139 @@
+{
+ "purpose": "Bone Imaging Toolbox is a set of Slicer modules for HR-pQCT and CT bone imaging: Scanco AIM/ISQ import and export, contouring and segmentation, motion scoring, microarchitecture, plate/rod morphometry, voidspace, timelapsed remodelling, ParOSol FEA, and spine segmentation. It is aimed at bone-imaging researchers and clinical-research groups.",
+ "summary": "I found no malicious or concealed behaviour and no blocking issue in the files I read. The MIT license permits distribution. The main concerns are environment-related: several setup paths install or reinstall packages into Slicer's shared Python (numpy/scipy are reinstalled without pins, and a bone-contouring install path may pull PyTorch from PyPI instead of the PyTorch extension). The update path downloads unpinned `main` code from GitHub, and generic sys.path insertion happens at import. Most of these are user-triggered from the Setup module, so they are fixable rather than blocking. I could not inspect the largest modules in full, so coverage is partial.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected the setup, updater, pip wrapper, Scanco I/O, and several module entry points. No obfuscation or data exfiltration was found. The auto-update path fetches the GitHub `main` zip and replaces the install folder, but only after a user prompt and with a backup. The exec/eval hits are all in tests/ and are benign test helpers. The MotionScore device fingerprint helper exists, but I found no call site."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "slicer_pip_install is used at module setup for many packages in Slicer's Python. Examples are `slicer_pip_install(\"numpy scipy\")` in PlateRodMorphometryHRpQCT.py:293 and `--upgrade --prefer-binary numpy>=2.0,<3.0 scipy>=1.18,<2.0` in BoneMicroarchitecture.py:288. package_status.py lists `torch>=2.2` as a constraint for bone-contouring[unet] (line 53), which can pull PyTorch outside the PyTorch extension. These are user-initiated, but they change the shared environment."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Checked CMakeLists.txt (shared Lib file list, add_subdirectory for each module) and several per-module CMakeLists against the listed files, such as ParOSolFEA, ScancoIO, and TimelapsedHRpQCT. Listed files match what I could see. EXTENSION_DEPENDS is empty, which matches build_dependencies []. Not verified: a full build, and whether installed-layout sys.path logic works."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is MIT (Copyright 2026 Matthias Walle), which permits distribution. Bundled third-party code and downloaded models (Zenodo U-Net weights, MotionScore model catalog) were not checked for their own license terms."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Errors are surfaced to the user through errorDisplay and messageLabel, and file outputs use temporary directories (ScancoIO.py:201, 298). Import-time sys.path mutations are guarded by `if str(...) not in sys.path` (ScancoIO.py:23-27). Long-running work runs in subprocesses in several modules. I did not review the 400KB+ modules in full."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Has a docs/ MkDocs tree with tool pages, installation and troubleshooting guides, tutorials with video links, a CHANGELOG, and roughly 60 test files. Tier 1 is declared. Clinical-use disclaimers and model validation details were not checked. Some repo-level material is large (multi-MB PNG icons and screenshots committed)."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned numpy/scipy reinstall into Slicer's shared Python from PlateRod setup",
+   "file": "HRpQCTTools/PlateRodMorphometryHRpQCT/PlateRodMorphometryHRpQCT.py",
+   "line_start": 292,
+   "line_end": 298,
+   "evidence": "slicer_pip_install(\"numpy scipy\")\n        _remove_local_core_repo_from_sys_path()\n        slicer_pip_install(\n            \"--upgrade --force-reinstall --prefer-binary \"",
+   "explanation": "Running Plate/Rod setup upgrades numpy and scipy in Slicer's shared Python, and `--force-reinstall` is applied to plate-rod-thinning. The `--no-deps` flag limits the forced reinstall, but the first call has no version floor. This can change the NumPy/SciPy that other Slicer extensions depend on, for users who never open the module.",
+   "suggestion": "Pin numpy/scipy to ranges compatible with Slicer's bundled versions, or make the install conditional on those packages being absent or too old, and document the effect.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Bone-contouring install path may pull PyTorch from PyPI rather than the PyTorch extension",
+   "file": "SlicerBoneImagingToolboxLib/package_status.py",
+   "line_start": 46,
+   "line_end": 56,
+   "evidence": "package_name=\"bone-contouring\",\n        extras=(\"unet\",),\n        constraints=(\"numpy>=1.26,<3.0\", \"SimpleITK>=2.3\", \"bone-imaging-derivatives>=0.1.7\",\n                       \"torch>=2.2\",",
+   "explanation": "The `unet` extra installs PyTorch through pip into Slicer Python. The policy asks for PyTorch to come only through the PyTorch extension (PyTorchUtils). Pip can also replace a torch build the user already has, which may leave CPU-only or mismatched wheels in the shared environment.",
+   "suggestion": "Require Slicer's PyTorch extension for the U-Net path, or install with `--no-deps` and document the torch requirement. Remove the torch constraint from the pip path.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Dependency pins for numpy/scipy in BoneMicroarchitecture setup",
+   "file": "HRpQCTTools/BoneMicroarchitecture/BoneMicroarchitecture.py",
+   "line_start": 287,
+   "line_end": 292,
+   "evidence": "def install_or_update_core(self):\n        slicer_pip_install(\"--upgrade --prefer-binary numpy>=2.0,<3.0 scipy>=1.18,<2.0\")",
+   "explanation": "The install requires numpy>=2.0 and scipy>=1.18. Those bounds can conflict with the NumPy build bundled in Slicer, and they change shared packages for every extension on that Python.",
+   "suggestion": "Document the change, and use the lowest bounds the module actually needs.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path mutated at import in many modules with generic path names",
+   "file": "IOTools/ScancoIO/ScancoIO.py",
+   "line_start": 22,
+   "line_end": 28,
+   "evidence": "MODULE_DIR = Path(__file__).resolve().parent\nif str(MODULE_DIR) not in sys.path:\n    sys.path.insert(0, str(MODULE_DIR))\nTOOLBOX_ROOT = MODULE_DIR.parents[1]",
+   "explanation": "Every module inserts its own directory and the toolbox root at the front of sys.path on import. This can shadow other packages whose names match files in the toolbox, such as `registry`, `masks`, `image_io`, or `derivatives`, for the whole Slicer session. It also adds a path that stays after the module is disabled.",
+   "suggestion": "Use the relative-import or package-qualified imports the extension already uses, or limit sys.path changes to the duration of the import.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Auto-update replaces the installed folder with unpinned GitHub main code",
+   "file": "SlicerBoneImagingToolboxLib/updater.py",
+   "line_start": 18,
+   "line_end": 19,
+   "evidence": "GITHUB_BRANCH = \"main\"\nGITHUB_ZIP_URL = f\"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip\"",
+   "explanation": "The manual-download updater pulls the current `main` zip and moves it into place, with no hash or signature check. It is user-confirmed and the old folder is kept as a backup, so harm needs a compromised repository or a MITM on HTTPS. Still, the install runs code from an unpinned branch.",
+   "suggestion": "Pin to a release tag or verify the commit SHA against the GitHub API result before replacing files.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Test-only exec/eval hits are benign",
+   "file": "tests/test_slicer_pip.py",
+   "line_start": 102,
+   "line_end": 102,
+   "evidence": "exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), \"exec\"), namespace)",
+   "explanation": "These exec calls compile AST nodes extracted from the module's own source inside unit tests, to exercise private helpers. They do not run at runtime. The same pattern appears in several test files. I see no harm, and this matches the mechanical hint.",
+   "suggestion": "None required.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Large binary images committed to the repository",
+   "file": "resources/icon.png",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "resources/icon.png  (836102 bytes, binary)",
+   "explanation": "Multi-megabyte PNGs are tracked, which inflates the clone. This is not a defect.",
+   "suggestion": "Optimise or downscale the images.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The GitHub source at commit 35c54ae was not fetched; I reviewed only the copies in the provided file contents and tool reads.",
+  "Most of the large modules were not read in full: TimelapsedHRpQCT.py (448 KB), ParOSolFEA.py (801 KB), BatchProcessor.py, MotionScoreHRpQCT.py (beyond the license/HTTP helper), and SegmentationHRpQCT.py.",
+  "MotionScore's device-fingerprint helper (_default_device_hash, MotionScoreHRpQCT.py:1033) and its HTTP helper (_http_json, line 1040) have no call site I could find; the endpoint they would contact was not identified.",
+  "Model download sources and checksums (bone-contouring weights, MotionScore model_catalog.json from GitHub releases) were not verified.",
+  "Licenses of bundled or downloaded third-party code and weights (Zenodo record, parosol-py, spine-segment, and others) were not checked.",
+  "No build, test run, or Slicer launch was performed. Installed-layout sys.path behaviour (lib/Slicer-*/qt-scripted-modules) was not verified.",
+  "Catalog scm_revision is `main`, a branch reference. The reviewed commit is 35c54ae as given in the prompt."
+ ],
+ "questions_for_author": [
+  "Why does the Plate/Rod setup install numpy and scipy without version bounds, and can that be limited to what Slicer's bundled versions allow?",
+  "Can the bone-contouring U-Net path use Slicer's PyTorch extension instead of pip-installing torch through the `unet` extra?",
+  "Is the MotionScore `_default_device_hash` / `_http_json` licence-check code still in use? If so, which endpoint receives the hashed hostname and MAC, and is it opt-in?",
+  "Should the catalog entry pin a tag or commit instead of `main` for reproducible catalog builds?"
+ ]
+}

@@ -1,0 +1,149 @@
+{
+ "purpose": "ChangeTracker is a Slicer scripted wizard (ChangeTracker.py plus ChangeTrackerWizard/) that guides a user through comparing baseline and follow-up scans: rigid registration, ROI cropping, threshold segmentation, and change metrics. The metrics are C++ CLI modules, and the target users are imaging researchers working on tumour-volume change.",
+ "summary": "I found no malicious or concealed behaviour, no startup side effects, and no package installs. The main blocker is that the repository has no license file and the metric XML license fields are empty, so distribution permission is missing under the index policy. Soundness is also weak: the shrink-region iterator in IntensityDifferenceMetric.cxx is initialised from the growth mask, and the wizard uses Python 2 APIs (urllib.urlretrieve, print statements in Misc) that will not run on current Slicer. The entry is pinned to the branch 'master'. Overall: needs fixes, mainly the license and the Python 3 and soundness issues.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read the wizard, the Helper module, the metric sources and the self-test. Nothing runs at import, and there is no telemetry or pickle use. The only network access is a user-clicked test-data download over plain HTTP with no checksum, plus system() calls in the non-built DemonsSegmentation metric. The three eval/exec hits are internal test plumbing and look harmless."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I read ChangeTracker.py, the wizard package and Misc/.slicerrc.py. The packaged code installs no packages, pins nothing, and changes no global warnings or sys.path. The only global-looking code, Misc/.slicerrc.py, is a developer's personal startup file that CMake does not install."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "I compared ChangeTracker/CMakeLists.txt with the ChangeTrackerWizard files and the wizard __init__.py imports; every imported step is listed. Metrics/CMakeLists.txt builds only IntensityDifference. The catalog entry uses an unpinned branch ('master') and empty build_dependencies, and I could not resolve the revision."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The file listing for the repository has no LICENSE or COPYING file. The metric XMLs have empty <license></license> elements (IntensityDifferenceMetric.xml:14), and the root CMakeLists.txt sets no license. The index requires explicit distribution terms, so this blocks approval until the author adds them."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "I read the IntensityDifference metric, the wizard steps and Helper.py. There is a clear iterator bug in the shrink mask. The Python 2 idioms in the packaged wizard (urllib.urlretrieve) and an undefined name in ChangeTracker.py mean the module is likely broken on current Slicer. Slicer 4-era modules are used throughout."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README says 'work in progress' and the tier is 1. There is one self-test file, a few sample-data URLs, and no tutorial or validation of the metrics. The ChangeTracker.py helpText points to a wiki page. Overlap with Slicer's built-in change-detection and CLI tools is not discussed."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No distribution license for the extension or its bundled ITK-derived metric code",
+   "file": "Metrics/IntensityDifference/IntensityDifferenceMetric.xml",
+   "line_start": 14,
+   "line_end": 14,
+   "evidence": "    <license></license>\n    <contributor>Andrey Fedorov</contributor>",
+   "explanation": "The repository contains no LICENSE file, and the CLI metric descriptors declare an empty license. Without explicit terms, the index cannot confirm that users may receive and redistribute the code, including the SurfaceTracking code that carries an ITK copyright header.",
+   "suggestion": "Add a LICENSE file at the repository root and fill in the <license> fields in the metric XMLs, matching the terms that apply to any ITK-derived code.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Shrink-region iterator is initialised from the growth mask",
+   "file": "Metrics/IntensityDifference/IntensityDifferenceMetric.cxx",
+   "line_start": 256,
+   "line_end": 260,
+   "evidence": "IterType itShrinkMask(growthMask, growthMask->GetBufferedRegion());\n  ...\n  itGrowthMask.GoToBegin();itShrinkMask.GoToBegin();",
+   "explanation": "itShrinkMask is built on growthMask, not shrinkMask. In the loop at line 281, the shrink decision reads growthMask, so shrink labels are assigned from the wrong band. This produces incorrect shrink volumes in the reported Shrinkage and Total values, and it is a plain copy-paste mistake rather than deliberate concealment.",
+   "suggestion": "Change the constructor to IterType itShrinkMask(shrinkMask, shrinkMask->GetBufferedRegion()) and add a regression test with known shrink and growth volumes.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Python 2-only urllib call and print statements in the packaged wizard",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerSelectScansStep.py",
+   "line_start": 58,
+   "line_end": 62,
+   "evidence": "        import os, urllib\n        filePath = os.path.join(slicer.app.temporaryPath, item+'.nrrd')\n        if not urllib.urlretrieve(url, filePath):",
+   "explanation": "urllib.urlretrieve exists only in Python 2. On Slicer 5 (Python 3) the 'Load test data' button raises AttributeError. The truthiness check is also wrong, because urlretrieve returns a tuple that is always truthy, so a failed download is never reported. Users would see a broken button rather than an error message.",
+   "suggestion": "Use urllib.request.urlretrieve (or the Slicer download helper) and check for exceptions instead of the return value. Verify the module on the Slicer version it targets.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Undefined name vtkMRMLScriptedModuleNode in widget constructor",
+   "file": "ChangeTracker/ChangeTracker.py",
+   "line_start": 43,
+   "line_end": 44,
+   "evidence": "      if slicer.mrmlScene.GetTagByClassName( \"vtkMRMLScriptedModuleNode\" ) != 'ScriptedModule':\n        slicer.mrmlScene.RegisterNodeClass(vtkMRMLScriptedModuleNode())",
+   "explanation": "vtkMRMLScriptedModuleNode is not imported in this file (only vtk, qt, ctk and slicer come from __main__). If the tag check fails, the constructor raises NameError and the module does not open. The path is probably rarely taken, but it is a latent crash.",
+   "suggestion": "Use slicer.vtkMRMLScriptedModuleNode() or drop the registration, which is redundant in current Slicer.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test-data download over plain HTTP with no integrity check",
+   "file": "ChangeTracker/ChangeTrackerWizard/ChangeTrackerSelectScansStep.py",
+   "line_start": 55,
+   "line_end": 56,
+   "evidence": "    vols = (('Timepoint1','http://www.slicer.org/slicerWiki/images/5/59/RegLib_C01_1.nrrd'),",
+   "explanation": "The button downloads two volumes over HTTP and loads them without a checksum. This happens only after an explicit user click, so it is not a hidden transmission, but a network-positioned attacker could substitute the file. The file is written to the temporary directory under a predictable name.",
+   "suggestion": "Use HTTPS and verify a checksum, or bundle the test data via the Slicer sample-data mechanism.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Shell command built by string concatenation in a metric that is not built",
+   "file": "Metrics/DemonsSegmentation/DemonsSegmentationMetric.cxx",
+   "line_start": 46,
+   "line_end": 64,
+   "evidence": "    ret = system(cmdLine.str().c_str());\n  ...\n  system(cmdLine.str().c_str());\n  if(ret){",
+   "explanation": "File paths from the Slicer GUI are concatenated into a shell command, so paths containing shell metacharacters can run extra commands. The second system() result is also never assigned to ret, so resampling failures are missed. The metric is commented out in Metrics/CMakeLists.txt (line 4 in the DemonsSegmentation case), so it does not ship in the built extension.",
+   "suggestion": "Use an argument vector without a shell, check every return code, and remove the dead metrics from the repository or document them as unused.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Developer-specific SlicerRC file and hard-coded personal paths are committed",
+   "file": "Misc/.slicerrc.py",
+   "line_start": 3,
+   "line_end": 8,
+   "evidence": "    p = '/home/pieper/hacks/itrack'",
+   "explanation": "This file is a personal developer startup script, with hard-coded paths and Python 2 print syntax. It is not installed by CMake, so it does not affect users. It could mislead a user who copies it into ~/.slicerrc.py. The same applies to the DemonsJacobian metric, which hard-codes /Users/fedorov/... paths.",
+   "suggestion": "Remove Misc/ and the unused metric directories from the repository, or move them to an archive folder.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog pins a moving branch rather than a commit",
+   "file": "ChangeTracker.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "A branch is allowed by policy, but the source reviewed here (commit b8e042921c64efb3104d2afb6426898e77f6a499) may not match the revision the index later builds. I could not resolve the revision from this review.",
+   "suggestion": "Pin scm_revision to a reviewed commit hash.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the source repository or verify the reviewed commit; I reviewed only the file contents supplied in the submission.",
+  "Did not build the extension or run the CLI metrics, the self-test or the wizard against any Slicer version.",
+  "Did not read Testing/Python/ChangeTrackerSelfTest.py beyond lines 95-160, or the rest of the wizard logic in ChangeTrackerAnalyzeROIStep and ChangeTrackerReportROIStep beyond what was included.",
+  "Did not examine the Slicer-side behaviour of brainsfit, resamplescalarvectordwivolume or cropvolume on the target Slicer version.",
+  "The Demons and SurfaceTracking metrics are not in the build path, so their code was reviewed for safety but not as shipped code."
+ ],
+ "questions_for_author": [
+  "Which license applies to ChangeTracker, and will a LICENSE file be added? The ITK-derived metric sources carry the ITK copyright notice.",
+  "Which Slicer version is this targeted at? The code uses Python 2 APIs and Slicer 4 module names (for example slicer.modules.volumerendering and cropvolume).",
+  "Should the unused Metrics directories (SurfaceTracking, DemonsJacobian, DemonsSegmentation) and Misc/ be removed from the repository?"
+ ]
+}

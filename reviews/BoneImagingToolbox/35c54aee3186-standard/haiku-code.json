@@ -1,0 +1,175 @@
+{
+ "purpose": "BoneImagingToolbox is a set of 3D Slicer modules for HR-pQCT and CT bone imaging, covering Scanco AIM/ISQ I/O, motion scoring, contouring and segmentation, microarchitecture, FEA, and timelapsed analysis. It is aimed at bone-imaging researchers working with these scanner formats.",
+ "summary": "The code I read is generally careful: np.load uses allow_pickle=False, I found no eval or pickle on untrusted input, and slicer_pip_install blocks dependency-wide force-reinstalls that could replace SimpleITK. Three issues need resolving before approval. MotionScore builds a machine fingerprint including the MAC address and has an HTTP JSON helper, but I did not confirm the destination or opt-in. The self-updater installs an unpinned main-branch zip with unchecked extraction. The catalog entry supplied is empty. Overall: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I read the MotionScore device-hash function and the _http_json helper in MotionScoreHRpQCT.py, which builds a hash from hostname and MAC and can send JSON to arbitrary URLs. I did not find the call sites or the destination, so opt-in is unverified. The updater also runs code from a moving branch."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "BoneMicroarchitecture.py line 288 upgrades numpy and scipy in Slicer's shared Python. SpineSegmentationCT.py line 228 pip-installs torch into a conda runtime outside the PyTorch extension. ScancoIO.py inserts paths into sys.path at import."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "The supplied catalog entry is `{}`, so scm_url, revision, and build_dependencies could not be checked. BoneImagingToolbox.s4ext is an unfilled template tracking `scmrevision main`. CMakeLists.txt sets EXTENSION_DEPENDS to empty although modules import torch."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE is MIT, read in full. Vendored code (ParOSolFEALib, TimelapsedHRpQCTLib) and downloaded weights have no license files that I could see, so their terms are unverified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "updater.py line 246 calls ZipFile.extractall without member-path validation, and the update replaces the installed folder from main. The folder is backed up first and the user confirms, which mitigates this."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The repository has a large test suite and mkdocs documentation. I did not run the tests or read the docs content, and I did not see a clinical-use disclaimer in the files I read."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "MotionScore hashes hostname and MAC into a device ID; transmission and opt-in unverified",
+   "file": "HRpQCTTools/MotionScoreHRpQCT/MotionScoreHRpQCT.py",
+   "line_start": 1033,
+   "line_end": 1038,
+   "evidence": "mac = f\"{uuid.getnode():012x}\"\nraw = f\"{machine}|{node}|{mac}\".encode(\"utf-8\")\nreturn hashlib.sha256(raw).hexdigest()[:24]",
+   "explanation": "The function derives a 24-character device identifier from machine type, hostname, and MAC address. The companion _http_json helper (lines 1040-1058) can POST JSON to any URL. If this identifier is sent to a license or activation server without explicit user consent, that is an identifier leaving the computer. I did not locate the call sites or the target endpoint, so this cannot be classed as blocking yet.",
+   "suggestion": "Document what is transmitted during licence activation. Require explicit opt-in before sending any device identifier. Use a random per-install ID instead of hostname and MAC.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Self-updater pulls unpinned main-branch zip and extracts without member checks",
+   "file": "SlicerBoneImagingToolboxLib/updater.py",
+   "line_start": 19,
+   "line_end": 246,
+   "evidence": "GITHUB_ZIP_URL = f\"https://github.com/{GITHUB_REPO}/archive/refs/heads/{GITHUB_BRANCH}.zip\"\narchive.extractall(extract_dir)",
+   "explanation": "The update takes the current tip of main and installs it after the user confirms. Unreviewed code can reach users through that path. extractall without path checks is a zip-slip pattern. The confirmation dialog in slicer_update_ui.py and the backup step reduce the impact, but do not remove the unpinned source or the extraction risk.",
+   "suggestion": "Pin updates to a reviewed tag or commit SHA. Validate archive member paths before extraction.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "BoneMicroarchitecture upgrades numpy and scipy in Slicer's shared Python",
+   "file": "HRpQCTTools/BoneMicroarchitecture/BoneMicroarchitecture.py",
+   "line_start": 287,
+   "line_end": 288,
+   "evidence": "slicer_pip_install(\"--upgrade --prefer-binary numpy>=2.0,<3.0 scipy>=1.18,<2.0\")",
+   "explanation": "The install changes numpy and scipy for the whole Slicer Python, which other extensions and Slicer core may depend on. I did not check which versions the target Slicer release bundles, so a downgrade or conflict is possible.",
+   "suggestion": "Use the versions Slicer already bundles where possible, or prompt the user before changing shared packages and document the impact.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Catalog entry is empty and the in-repo .s4ext is an unfilled template tracking main",
+   "file": "BoneImagingToolbox.s4ext",
+   "line_start": 1,
+   "line_end": 6,
+   "evidence": "# Slicer extension description template for ExtensionsIndex submission.\nscmrevision main",
+   "explanation": "The catalog entry given for review was `{}`, so the index cannot check scm_url, a fixed revision, or build dependencies. The .s4ext file tracks main rather than a commit and describes itself as a template. Admission requirement 3 (an accessible source revision and usable settings) cannot be confirmed.",
+   "suggestion": "Submit a complete catalog JSON entry with scm_url and a specific scm_revision. Update or remove the template file so it matches.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "torch installed via pip into a user-selected conda runtime, outside the PyTorch extension",
+   "file": "CTTools/SpineSegmentationCT/SpineSegmentationCT.py",
+   "line_start": 227,
+   "line_end": 230,
+   "evidence": "[str(python_path), \"-m\", \"pip\", \"install\", \"--upgrade\", \"torch\", CORE_REQUIREMENT],",
+   "explanation": "The install targets an external conda Python, not Slicer's, so the effect is limited to that environment. The pattern is still the one AGENTS.md asks reviewers to flag: pip install of torch outside PyTorchUtils.",
+   "suggestion": "Use the PyTorch extension's install logic, or label this path clearly as an optional external runtime.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Import-time sys.path insertion at position 0 in ScancoIO",
+   "file": "IOTools/ScancoIO/ScancoIO.py",
+   "line_start": 23,
+   "line_end": 27,
+   "evidence": "if str(MODULE_DIR) not in sys.path:\n    sys.path.insert(0, str(MODULE_DIR))",
+   "explanation": "Prepending generic directories at import can shadow same-named packages in the Slicer session. Many other modules in the toolbox do the same.",
+   "suggestion": "Use package-relative imports, or restrict the path change to the toolbox's own library directory.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "EXTENSION_DEPENDS is empty although modules import torch",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "set(EXTENSION_DEPENDS \"\")",
+   "explanation": "MotionScore, U-Net contouring, and gpu_runtime import torch. Without a declared PyTorch dependency, modules can load with torch missing. Runtime checks in the Setup module soften this but do not replace a declared dependency.",
+   "suggestion": "Declare the PyTorch extension in build dependencies to match actual requirements.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Model catalog fetched from a moving 'latest' release URL with no checksum seen",
+   "file": "HRpQCTTools/MotionScoreHRpQCT/MotionScoreHRpQCT.py",
+   "line_start": 59,
+   "line_end": 60,
+   "evidence": "\"https://github.com/wallematthias/MotionScoreHRpQCT/releases/latest/download/model_catalog.json\"",
+   "explanation": "Weights are downloaded from a moving release URL. I did not find integrity verification of downloaded weights in the code I read, so a changed release would load unverified.",
+   "suggestion": "Pin model URLs to versioned releases and verify SHA-256 digests before loading.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "No license files seen for vendored third-party code or downloaded weights",
+   "file": "HRpQCTTools/ParOSolFEA/ParOSolFEALib",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "The toolbox is MIT, but vendored directories and weights from Zenodo and GitHub releases may carry their own terms. I did not see license files for them, so redistribution terms are unverified.",
+   "suggestion": "Add a NOTICE or THIRD_PARTY file listing each vendored component and weight set with its license.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "PyPI version check runs automatically when the Setup module opens",
+   "file": "Setup/BoneImagingToolboxSetup/BoneImagingToolboxSetup.py",
+   "line_start": 198,
+   "line_end": 198,
+   "evidence": "qt.QTimer.singleShot(0, self._refresh_packages)",
+   "explanation": "On widget setup the module queries PyPI for package versions. The request carries only package names, so no user data is sent, but it is a network call the user did not start.",
+   "suggestion": "Make the automatic version check optional, or run it only on explicit request.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "MotionScore device-hash call sites and the destination URL for _http_json. Whether the identifier is sent automatically or only after opt-in is unverified.",
+  "Model weight download and integrity code for MotionScore, SegmentationHRpQCT, and SpineSegmentationCT. Only the catalog URL was seen.",
+  "The catalog JSON entry itself. The entry supplied was `{}`, so scm_url, revision, and build_dependencies were not checked.",
+  "The upstream source at the submitted revision. I did not resolve scm_revision or read the repository beyond the files provided.",
+  "Full contents of large modules (ParOSolFEA.py, TimelapsedHRpQCT.py, BatchProcessor.py, MotionScoreHRpQCT.py). Only excerpts were read.",
+  "remote_batch.py SSH/Slurm command construction beyond what was read. It uses shlex quoting, but callers were not traced.",
+  "Whether the numpy, scipy, and SimpleITK pins conflict with the versions bundled in the target Slicer release.",
+  "Vendored and downloaded license texts, and the referenced icon and resource files in CMake.",
+  "Test execution, CI results, and documentation content. No tests were run."
+ ],
+ "questions_for_author": []
+}

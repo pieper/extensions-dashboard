@@ -1,0 +1,138 @@
+{
+ "purpose": "BoneTextureExtension provides Slicer modules (Bone Texture, plus CLI modules) that compute GLCM, GLRLM and bone-morphometry texture features and feature maps from scalar volumes, optionally restricted to a label mask, with a batch 'serializer' mode over a folder of scans. It is intended for quantitative imaging researchers, mainly for bone/joint texture analysis.",
+ "summary": "I found no malicious, concealed or data-exfiltrating behavior. The code makes no network calls, installs no Python packages, and has no eval/pickle/exec. The build pins ITK external modules to specific commit SHAs. The main problems are functional: in serializer mode the BM features are computed with the GLRLM CLI (line 814), and the GLRLM-only serializer path references an undefined variable (line 1033). The catalog pins the branch 'master' rather than a commit. Admission requirements look met from the files inspected, but the source revision and the 23 MB tutorial were not verified.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected the Python module, all CLI sources and the SuperBuild scripts. No network, telemetry, credential, or exec/eval/pickle use was found. File writes go only to user-chosen output folders (ComputeFeaturesSerializerMode, onExportResults). The automatic 'unpinned download' hits are ITK external modules pinned to commit SHAs with overridable defaults, so they are not a concern."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path or global logging changes, no torch, and no Qt/VTK-bundling packages. Imports SegmentStatistics and VectorToScalarVolume are Slicer core modules. The build does not change Slicer's shared Python environment."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "The catalog entry has build_subdirectory 'inner-build', which matches EXTENSION_BUILD_SUBDIRECTORY in CMakeLists.txt. build_dependencies [] is consistent with EXTENSION_DEPENDS 'NA'. scm_revision is the branch 'master', not a commit, so the reviewed revision is unknown. A 23 MB PDF is committed (README.md line 13 links it). Module CMake files list icons and UI files that the file list shows as present."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is Apache License 2.0, which permits distribution. The bundled ITK external projects (ITKBoneMorphometry, ITKTextureFeatures) were not fetched, so their licenses are unverified. The CLI XML files have empty <license> tags, which is minor."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected BoneTexture.py and the CLI .cxx/.xml files. Serializer BM features call the GLRLM CLI (line 814), and the GLRLM-only path in ComputeTextureMapsSerializerMode uses 'parameters' before it is defined (line 1033). Also, castVolumeToFloat writes the cast result back into the user's input node (line 1224). Long serializer loops run with wait_for_completion=True on the GUI thread."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README and a tutorial PDF exist, and the module has help text and tooltips. The Python test class is an empty stub (line 1366-1367), the ModuleTest registration is commented out (BoneTexture/Testing/Python/CMakeLists.txt), and there is no sample data or validation against reference values. Tier 3 is consistent with this."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Serializer mode computes BM features with the GLRLM CLI",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 811,
+   "line_end": 817,
+   "evidence": "BMFeaturesNode = self.logic.computeSingleFeature(\n                          inputScan,\n                          parameters,\n                          FeatureType.GLRLM,",
+   "explanation": "In ComputeFeaturesSerializerMode the BM branch passes FeatureType.GLRLM, so computeglrlmfeatures runs with BM parameters (threshold, neighborhoodRadius). The BM columns in the output CSV then contain wrong or NaN values, with no error reported. This is a silent wrong-results bug in batch output.",
+   "suggestion": "Pass FeatureType.BM in that call. Add a test that checks the serializer BM columns against the single-image BM result.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "GLRLM-only serializer texture-map path uses an undefined 'parameters' variable",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1032,
+   "line_end": 1035,
+   "evidence": "if self.ui.GLRLMFeaturesCheckBox.isChecked():\n                parameters['pixelIntensityMin'] = minIntensityValue\n                parameters['pixelIntensityMax'] = maxIntensityValue\n                parameters = self.logic.convertParameterPackToDict(self.logic.getParameterNode().GLRLMFeaturesValue)",
+   "explanation": "If GLRLM is checked and GLCM is not, 'parameters' is not yet defined when line 1033 runs, so a NameError is raised in the middle of the batch. The intensity values are also written to the wrong dict before it is replaced on line 1035. In the GLCM+GLRLM case the GLRLM min/max are silently ignored.",
+   "suggestion": "Build the GLRLM parameter dict first, then set pixelIntensityMin/Max on it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Input volume is cast to float in place in the user's scene",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 1222,
+   "line_end": 1233,
+   "evidence": "parameters[\"InputVolume\"] = volume\n        parameters[\"OutputVolume\"] = volume",
+   "explanation": "castVolumeToFloat casts the node to Float in place, so the user's loaded scan node in single-image mode is silently changed. This is not a disk overwrite, but the scene data is altered without notice.",
+   "suggestion": "Cast into a new temporary volume node and remove it afterward.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Non-numeric or negative CLI outputs are silently replaced with NaN",
+   "file": "BoneTexture/BoneTexture.py",
+   "line_start": 794,
+   "line_end": 794,
+   "evidence": "GLCMfeatures = [float(value) if value.replace('.','',1).isnumeric() else 'NaN' for value in GLCMFeaturesNode.GetParameterValue(2, 0).split(\",\")]",
+   "explanation": "isnumeric() is False for negative numbers and exponent notation, so valid values become 'NaN' in the CSV without any warning. The same pattern is used on lines 807 and 819.",
+   "suggestion": "Parse with float() inside try/except, and report failures rather than writing NaN silently.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog pins the branch 'master' instead of a commit",
+   "file": "BoneTextureExtension.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "The index builds whatever 'master' points to at build time, so the reviewed source (commit 3410506e...) is not the one the index will build. Results can change without a catalog update.",
+   "suggestion": "Pin scm_revision to the reviewed commit SHA (3410506efaa404131f7b02aa70769f537b1f2b3d) or a release tag.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large PDF tutorial committed to the repository",
+   "file": "Docs/BoneTextureExtensionTutorial_2017.pdf",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "A 23 MB binary in git increases clone size. It was not inspected, so its content and license are unverified.",
+   "suggestion": "Host the tutorial externally, or at least state its license.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No functional tests",
+   "file": "BoneTexture/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The unit test is commented out and test_BoneTexture1 (BoneTexture.py line 1366-1367) is an empty stub. Bugs like the serializer issues above would not be caught.",
+   "suggestion": "Add a test with small sample data that checks single and serializer outputs against known values.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The pinned ITK external sources (ITKBoneMorphometry at 7d4314f..., ITKTextureFeatures at 7643fb3...) and their licenses were not fetched.",
+  "The commit 3410506efaa404131f7b02aa70769f537b1f2b3d and the 'master' branch were not resolved, so I could not verify the reviewed revision.",
+  "The tutorial PDF (23 MB) was not read.",
+  "The UI file (BoneTexture/Resources/UI/*.ui) and the icon were not read, so widget-name bindings were not checked.",
+  "The GLCM/GLRLM/CLI index positions used in GetParameterValue(2,0) were not verified against the generated CLI parameter order.",
+  "The ComputeGLCMFeatureMaps, ComputeGLRLMFeatureMaps and CreateLabelMapFromCSV sources and XML were not read.",
+  "Nothing was built or run."
+ ],
+ "questions_for_author": [
+  "Is the BM serializer call with FeatureType.GLRLM (line 814) intentional? It appears to be a copy-paste error.",
+  "Should the input scan be cast to float in a temporary node instead of in place (line 1224)?",
+  "Which commit or release is the intended catalog revision in place of 'master'?"
+ ]
+}
