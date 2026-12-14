@@ -1,0 +1,161 @@
+{
+ "purpose": "DeCA (Dense Correspondence Analysis) is a SlicerMorph extension for geometric morphometrics: it builds an atlas from a set of surface meshes plus landmarks, computes dense point correspondences (DeCA/DeCAL tabs), optionally analyses asymmetry, and visualises per-point shape/asymmetry magnitudes as heat maps. It targets biologists and morphometrics researchers working with 3D surface scans.",
+ "summary": "Well-documented, published research extension (BSD-2-Clause, tutorials, evaluation docs) with no network access, no telemetry, no eval/pickle, and no data leaving the machine. The one admission-relevant problem is an unannounced `slicer.util.pip_install('scipy')` fallback behind the opt-in \"fast correspondence\" checkbox, which installs into Slicer's shared Python environment and can pull/upgrade numpy; the checkbox tooltip says nothing about installing anything. Everything else is ordinary code quality: dead code with a hard-coded developer path, a None-unpacking crash path, an unguarded `os.makedirs`, a latent NameError in `runAlign`, and no real automated test despite a registered ctest. Fix the pip install (or make it an explicit, informed prompt) and the entry is fine.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for network/subprocess/eval/pickle/torch: the only hits are documentation URLs and one pip_install (rated under environment). DeCA.py only reads user-chosen model/landmark folders and writes into a timestamped folder it creates under the user-chosen output directory; node removals target nodes the module created."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "DeCA/DeCA.py:1926 calls slicer.util.pip_install('scipy') inside the fast-correspondence path, with no user confirmation and no mention in the checkbox tooltip (line 353); scipy is a package Slicer bundles, so pip may also upgrade numpy in Slicer's shared environment. Otherwise imports are all Slicer-bundled (numpy, vtk, qt, ctk) and nothing is installed at import or startup."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt:13 declares EXTENSION_DEPENDS \"SlicerMorph\" while the catalog entry has \"build_dependencies\": [], and DeCA/CMakeLists.txt:25 registers a python unittest for a script that contains no test class (only `import unittest` at line 2); DeCA/Testing/ is never added via add_subdirectory. The module file and icon referenced by CMake both exist."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Root LICENSE is BSD-2-Clause (\"Copyright (c) 2025, SlicerMorph Project\") permitting redistribution; no third-party code, model weights or datasets are bundled or downloaded, and the committed docs/data CSVs are the authors' own evaluation output."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions, heavy work is batched with pauseRender/StartState in try/finally, and progress is reported; but there are several latent bugs (generateNewAtlas returning None into a tuple unpack, undefined outputSLMDirectory in runAlign, currentSLMNode used before its None check, unguarded os.makedirs in onSubsetApplyButton) and dead code with a hard-coded /Users/sararolfe path."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README links three SlicerMorph tutorials and two peer-reviewed papers, and docs/KD-fast-correspondence-eval.md documents the opt-in fast method with data and figures; however there is no automated test and no bundled sample data, so the registered ctest provides no coverage."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unannounced pip install of scipy into Slicer's shared Python environment",
+   "file": "DeCA/DeCA.py",
+   "line_start": 1920,
+   "line_end": 1930,
+   "evidence": "slicer.util.pip_install('scipy')",
+   "explanation": "When the user ticks \"Compute fast correspondences\" and runs DeCAL, `_closestPointsToMesh` tries `from scipy.spatial import cKDTree`; on ImportError it silently runs `slicer.util.pip_install('scipy')`. The checkbox tooltip (line 353) only describes the algorithmic difference and never says a package will be installed, so the user gets no informed confirmation. scipy is a package Slicer bundles, so pip resolution can also replace/upgrade Slicer's numpy in the shared environment, which affects every other extension and persists after the module is closed. The fallback is otherwise graceful (warning + exact method), so the fix is small: drop the pip_install and tell the user to install scipy themselves, or ask explicitly before installing.",
+   "suggestion": "Remove the pip_install call; on ImportError log a message such as \"fast correspondence requires scipy; install it via the Python console (slicer.util.pip_install) or uncheck the option\" and fall back to the exact method. If installation is kept, gate it behind an explicit modal confirmation that names the package and the download.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead CPD code writes to a hard-coded developer path",
+   "file": "DeCA/DeCA.py",
+   "line_start": 1842,
+   "line_end": 1873,
+   "evidence": "plyWriterSubject.SetFileName(\"/Users/sararolfe/Dropbox/SlicerWorkspace/SMwSML/Data/UBC/DECAOutCPD/\" + str(i) + \".ply\")",
+   "explanation": "`denseCorrespondenceCPD` has no caller and calls `self.runCPDRegistration`, which does not exist in the class, so it can only raise AttributeError. If it were ever wired up it would try to write into a personal Dropbox path that does not exist on a user's machine (silent write failure) instead of the user-chosen output folder. Leftover development code; harmless today but misleading.",
+   "suggestion": "Delete `denseCorrespondenceCPD` (and the unused `writeErrorOption` parameter of `denseCorrespondence`), or route its output through the caller-supplied output directory.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "generateNewAtlas returns None on alignment failure, caller unpacks it",
+   "file": "DeCA/DeCA.py",
+   "line_start": 657,
+   "line_end": 661,
+   "evidence": "except ValueError as errorText:\n      log.appendPlainText(str(errorText))\n      return",
+   "explanation": "`generateNewAtlas` returns nothing when `runAlign` raises ValueError (e.g. mismatched landmark counts or unmatched mesh/landmark filenames). Both callers do `self.atlasModel, self.atlasLMs = self.generateNewAtlas(...)` (lines 634 and 733), so the user sees a TypeError traceback instead of the descriptive message that was just logged, and the run aborts with an unhandled exception rather than a clean stop.",
+   "suggestion": "Raise the ValueError from generateNewAtlas (or return a sentinel) and have the callers catch it and return after logging, as they already do for runAlign.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "runAlign references undefined outputSLMDirectory",
+   "file": "DeCA/DeCA.py",
+   "line_start": 1597,
+   "line_end": 1598,
+   "evidence": "def runAlign(self, baseMeshNode, baseLMNode, meshDirectory, lmDirectory, ouputMeshDirectory, outputLMDirectory, removeScaleOption, slmDirectory=False, outputSLMDirector=False, transformDirectory=None, progressCallback=None):\n    semilandmarkOption = bool(slmDirectory and outputSLMDirectory)",
+   "explanation": "The parameter is named `outputSLMDirector` (typo) but the body reads `outputSLMDirectory`, which is never defined, so any call to runAlign raises NameError. All current callers pass positionally and never reach the semi-landmark branch, so the bug is latent, but the function is unusable as written and would break as soon as the semi-landmark path is used.",
+   "suggestion": "Rename the parameter to `outputSLMDirectory` (and fix the `ouputMeshDirectory` typo while there).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "currentSLMNode used before its None check in runMirroring",
+   "file": "DeCA/DeCA.py",
+   "line_start": 1409,
+   "line_end": 1415,
+   "evidence": "currentSLMNode = self.getLandmarkFileByID(slmDirectory, subjectID)\n            mirrorSLMNode =slicer.mrmlScene.AddNewNodeByClass(\"vtkMRMLMarkupsFiducialNode\",subjectID)\n            for i in range(currentSLMNode.GetNumberOfControlPoints()):",
+   "explanation": "`getLandmarkFileByID` returns None when no matching file exists, and the None check (`if currentSLMNode :`) comes only after the loop that dereferences it. In the semi-landmark branch a missing file therefore raises AttributeError instead of being skipped. The branch is currently unreachable because of the runAlign NameError above, so this is latent.",
+   "suggestion": "Move the `if currentSLMNode:` guard above the loop and skip the subject when it is None.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unguarded os.makedirs in subsetting crashes on a second run",
+   "file": "DeCA/DeCA.py",
+   "line_start": 850,
+   "line_end": 856,
+   "evidence": "lmDirectorySubset = os.path.join(topDir, \"DeCALSubset\")\n    os.makedirs(lmDirectorySubset)",
+   "explanation": "`onSubsetApplyButton` creates `<parent of landmark dir>/DeCALSubset` without exist_ok and without try/except, so running subsetting twice on the same output folder raises FileExistsError in the GUI thread with no user-facing message. It also writes outside the folder the user picked for DeCAL output (into its parent), which is surprising.",
+   "suggestion": "Use `os.makedirs(lmDirectorySubset, exist_ok=True)` inside a try/except that reports the error in the log widget, and prefer a subfolder of the chosen output directory.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Registered ctest has no test class; Testing/ subdirectory never added",
+   "file": "DeCA/CMakeLists.txt",
+   "line_start": 21,
+   "line_end": 26,
+   "evidence": "if(BUILD_TESTING)\n\n    # Register the unittest subclass in the main script as a ctest.\n    # Note that the test will also be available at runtime.\n    slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)\n  endif()",
+   "explanation": "DeCA.py contains only `import unittest` (line 2) and no `class ...Test` or `__main__` block, so the registered ctest collects nothing and gives false assurance of test coverage. DeCA/Testing/CMakeLists.txt exists but is never added from DeCA/CMakeLists.txt, and DeCA/Testing/Python/CMakeLists.txt has its only test line commented out.",
+   "suggestion": "Either add a minimal ScriptedLoadableModuleTest (e.g. instantiate the module and run a tiny synthetic mesh/landmark case) or drop the ctest registration and the empty Testing/ tree.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "EXTENSION_DEPENDS SlicerMorph not reflected in catalog build_dependencies",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "set(EXTENSION_DEPENDS \"SlicerMorph\") # Specified as a space separated string, a list or 'NA' if any",
+   "explanation": "The extension declares a runtime dependency on SlicerMorph (used by runMergeLandmarks via `import MergeMarkups`, which degrades gracefully to a log message), but the catalog entry has \"build_dependencies\": []. This does not break the build (the import is optional and guarded), but the two declarations disagree; the index convention is to list runtime extension dependencies in build_dependencies.",
+   "suggestion": "Add \"SlicerMorph\" to build_dependencies in the catalog entry, or drop EXTENSION_DEPENDS if the dependency is genuinely optional.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No bundled sample data or automated test for a fairly complex pipeline",
+   "file": "README.md",
+   "line_start": 13,
+   "line_end": 16,
+   "evidence": "* [Introduction to DeCA ](https://github.com/SlicerMorph/Tutorials/blob/main/DeCA_1/README.md)",
+   "explanation": "Documentation is good (three tutorials, two papers, plus docs/KD-fast-correspondence-eval.md with data and figures), but there is no sample dataset in the repository and no automated test, so a reviewer or user cannot exercise the pipeline without their own meshes and landmark sets. Non-blocking.",
+   "suggestion": "Consider a small synthetic or public sample dataset and one end-to-end test that runs the atlas + DeCAL path on it.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the exact source revision 52cdb49d8683f69fa1f88cc034e44c48628dc3be against the upstream repository (no network access); the catalog entry pins scm_revision \"main\", so the reviewed code is the snapshot provided.",
+  "Did not run the module in Slicer, so runtime behaviour of the VTK/Procrustes pipeline and the actual scipy availability in a stock Slicer install are unverified.",
+  "Did not inspect the binary files (DeCA.png, DeCA_Modules.png, docs/figures/*.png) beyond their presence and size.",
+  "Did not audit the two GitHub Actions workflows for supply-chain risk beyond reading them; they use anthropics/claude-code-action@v1 with a repository secret and are not part of the shipped extension."
+ ],
+ "questions_for_author": [
+  "Is the `slicer.util.pip_install('scipy')` fallback intended to run without asking the user? Could the fast-correspondence option instead require scipy to be present and tell the user how to install it?",
+  "Is `denseCorrespondenceCPD` still planned, or can the dead code with the hard-coded /Users/sararolfe path be removed?",
+  "Should the catalog entry list SlicerMorph in build_dependencies, given EXTENSION_DEPENDS in CMakeLists.txt?"
+ ]
+}

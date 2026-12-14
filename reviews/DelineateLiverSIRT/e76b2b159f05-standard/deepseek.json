@@ -1,0 +1,165 @@
+{
+ "purpose": "DELINEATE is a clinical decision-support extension for nuclear medicine: it bundles three Slicer modules (SegModule for AI liver/tumour segmentation, RegModule for segmentation-based MRI-to-CT registration, DosiModule for voxel-level LDM/VDK dosimetry and DVH/RTdose export) aimed at clinicians and medical physicists planning liver SIRT/radioembolisation with SPECT/CT or PET/CT.",
+ "summary": "Extension is honest in intent — no hidden network activity, no obfuscation, Apache-2.0 license present, CMake/EXTENSION_DEPENDS consistent with the catalog entry (SlicerRT, PETDICOMExtension, PyTorch), and PyTorch is installed through PyTorchUtils as the policy requires. But several real problems: a committed requirements.txt pins/downgrades packages Slicer bundles (numpy 1.21.5, scipy 1.7.3, SimpleITK 2.1.1.2, opencv-python, certifi, charset-normalizer) and pulls MONAI from a git commit, and preprocessing.py overwrites LD_LIBRARY_PATH at import with hard-coded /home/felix paths. SegModule runs inference on the GUI thread (explicitly acknowledged in comments) and loads user checkpoint files with weights_only=False. Review incomplete on two points: the catalog's scm_revision \"master\" vs. the commit given, and network/data-transmission behaviour of training-only code (wandb/sentry in requirements).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I searched the whole repository for network/deserialisation patterns (urllib/requests/socket/download/pickle/eval/exec/base64) and found no data transmission, no telemetry in module code and no obfuscation; exports write to user-chosen folders (DosiModule/dosi_utils/export.py:444, SegModule/SegModule.py:506-548) and temp dirs are cleaned up. The one safety-relevant item is SegModule/logic_thesis/test.py:518 loading the user's .pt checkpoint with weights_only=False before retrying with weights_only=True."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "SegModule/logic_thesis/requirements.txt pins packages Slicer ships (numpy==1.21.5, scipy==1.7.3, simpleitk==2.1.1.2, certifi, charset-normalizer) and lists opencv-python plus a MONAI git URL, and preprocessing/preprocessing.py:10 overwrites LD_LIBRARY_PATH with hard-coded /home/felix paths at import; runtime installers do ask for confirmation first and torch goes through PyTorchUtils (dependencies_seg.py:215)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt:13 EXTENSION_DEPENDS matches the catalog build_dependencies and all module scripts are installed (DosiModule/CMakeLists.txt:6-14, RegModule/CMakeLists.txt:28-35, SegModule/CMakeLists.txt:6-39); however SegModule/logic_thesis/train.py, optimisation.py, bayes/ and the loss/optimizer/result_analysis packages are neither installed nor listed while test.py imports logic_thesis.run.run -> optimizer_and_scheduler/loss, which is a fragile dependency on sys.path entries added by other modules. The catalog entry also uses scm_revision \"master\" whereas the review request names a fixed commit, so what will be built is a moving tip."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "Root LICENSE is the full Apache License 2.0 (LICENSE:1-6) and README.md:174 states the extension is Apache-2.0; bundled third-party network files carry Apache-2.0 headers (SegModule/logic_thesis/test.py:1-10, run/run.py) and the AI model weights are not committed but offered via a GitLab demo package."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Modules follow ScriptedLoadableModule structure with logic/widget separation, but SegModule/SegModule.py:748-776 runs the whole PyTorch inference on the GUI thread (\"Slicer est gelé pendant ce temps\"), dependencies are re-checked by a 500 ms timer on every widget creation (SegModule/SegModule.py:309, DosiModule/DosiModule.py:281), and heavy imports are swallowed by a bare except (SegModule/SegModule.py:116-117) so failures only surface later as confusing errors."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents the three workflows, dependencies, and a 320 MB demo package with a tutorial and expected outputs, each module ships Testing/Python suites registered via slicer_add_python_unittest, and methods are tied to a published paper; clinical decision-support framing is stated but no explicit 'not for clinical use' disclaimer was found in README.md."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Committed requirements.txt pins/downgrades packages Slicer bundles and pulls MONAI from a git commit",
+   "file": "SegModule/logic_thesis/requirements.txt",
+   "line_start": 9,
+   "line_end": 54,
+   "evidence": "certifi==2021.10.8\ncharset-normalizer==2.0.4\ngitpython==3.1.27\nopencv-python==4.5.5.64\nnumpy==1.21.5",
+   "explanation": "This file is the pinned environment of the original thesis code (107 packages, including a `git+https://github.com/Project-MONAI/MONAI.git@07de215c` line at :49). It is not referenced by any module code (only by SegModule/logic_thesis/README.md:33), but it sits in the installed source tree next to a documented workflow and pins numpy==1.21.5, scipy==1.7.3, simpleitk==2.1.1.2, certifi, charset-normalizer and opencv-python (which bundles its own Qt). Anyone following that README inside a Slicer environment would downgrade Slicer's bundled numpy/scipy/SimpleITK and break other extensions. The runtime installer in dependencies_seg.py:34-43 does not use this file and installs only nibabel/medpy/pandas/batchgenerators/matplotlib/pyyaml/timm/monai, so the concrete harm today is limited to users who run the documented pip command.",
+   "suggestion": "Delete SegModule/logic_thesis/requirements.txt (or convert it to an unpinned, training-only environment file outside the installed tree) and remove the `pip install -r requirements.txt` instruction from SegModule/logic_thesis/README.md, or clearly label it as not for use inside Slicer.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "LD_LIBRARY_PATH overwritten with hard-coded developer paths at module import",
+   "file": "SegModule/logic_thesis/preprocessing/preprocessing.py",
+   "line_start": 10,
+   "line_end": 11,
+   "evidence": "os.environ['LD_LIBRARY_PATH'] = \"/home/felix/VTK-8.2.0/_install/lib:/home/felix/InsightToolkit-4.13.3/_install/lib\"\nclitk_tools = \"/home/felix/clitk_private/_install/bin\"",
+   "explanation": "Importing this file replaces the whole LD_LIBRARY_PATH with paths that exist only on the original developer's machine, which would break library resolution for Slicer and any extension spawned afterwards in the same process. In practice the file is not imported by the Slicer modules (SegModule.py uses preprocessing_sitk instead), so the practical impact is low, but it is left-over thesis code inside the installed package and would take effect for anyone who imports logic_thesis.preprocessing.preprocessing or runs its subprocess-based helpers.",
+   "suggestion": "Remove the hard-coded os.environ assignment and clitk_tools path, or move this script out of the installed package tree.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "PyTorch CUDA reinstall/uninstall logic in the Seg dependency manager",
+   "file": "SegModule/logic_thesis/dependencies_seg.py",
+   "line_start": 202,
+   "line_end": 215,
+   "evidence": "if _has_nvidia_gpu() and not _torch_has_cuda():\n            _log.info(\"GPU detected but PyTorch is CPU-only — reinstalling with CUDA support...\")\n            if progress_callback:\n                progress_callback(\"Reinstalling PyTorch with CUDA support...\", 50)\n            torchLogic.uninstallTorch()",
+   "explanation": "Torch is correctly installed via PyTorchUtils (no pip_install(\"torch\"), consistent with EXTENSION_DEPENDS PyTorch), but when a GPU is present and the installed torch is CPU-only, the code uninstalls the user's torch and reinstalls without any additional confirmation (installTorch(askConfirmation=False) at :215). The user has confirmed a generic dependency install beforehand, yet this replaces an existing working torch installation, potentially re-downloading several GB and disturbing other extensions' environment.",
+   "suggestion": "Ask the user explicitly before uninstalling/reinstalling torch, and let PyTorchUtils decide (it already selects CUDA when a GPU is available).",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Segmentation inference runs on the GUI thread, freezing Slicer",
+   "file": "SegModule/SegModule.py",
+   "line_start": 748,
+   "line_end": 776,
+   "evidence": "# Phase 2: inférence directe dans le thread principal.\n            # Slicer est gelé pendant ce temps — c'est voulu et attendu.\n            _log.info(\"Starting inference (direct, no thread)...\")\n            import torch",
+   "explanation": "The three-phase pipeline described in the comment at lines 703-711 promises a worker thread, but the implementation calls `inference(...)` directly on the main thread. For a 3D sliding-window nnFormer/SwinUNETR inference on a clinical CT/MRI this means minutes of a fully frozen application with no way to cancel and Windows 'not responding' behaviour, despite the module displaying a progress bar. The docstring/comment contradicts the code, so users and maintainers will expect responsiveness that does not exist.",
+   "suggestion": "Run `inference(...)` in a `qt.QThread`/`slicer.util.createProgressDialog` worker and marshal only the result back to the main thread (as the comment already describes), or at minimum state in the UI that Slicer is blocked during inference.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "User-supplied checkpoint deserialised with weights_only=False",
+   "file": "SegModule/logic_thesis/test.py",
+   "line_start": 516,
+   "line_end": 525,
+   "evidence": "model_dict = torch.load(args.checkpoint, map_location=device, weights_only=False)\nexcept Exception as load_err:\n    _log(f\"[inference] Step 10b — weights_only=False failed ({load_err}), \"\n         \"retrying with weights_only=True\",",
+   "explanation": "",
+   "suggestion": "",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Training-only code imported by inference path is not installed by CMake",
+   "file": "SegModule/CMakeLists.txt",
+   "line_start": 32,
+   "line_end": 38,
+   "evidence": "logic_thesis/preprocessing/preprocessing_sitk.py\n    logic_thesis/run/run.py\n    logic_thesis/utils/__init__.py\n    logic_thesis/utils/utils.py\n    logic_thesis/utils/image_gesture.py",
+   "explanation": "logic_thesis/test.py imports logic_thesis.run.run (:69), which imports evaluation.evaluator, loaders_and_transforms, networks.get_model, utils.custom_sliding_window_inference and utils.utils (run/run.py:32-36), and run/run.py:174/267 import optimizer_and_scheduler.optimizer and loss.loss. The CMake install list covers none of loss/, optimizer_and_scheduler/, result_analysis/, bayes/, idr_torch_variables/, preprocessing/create_json.py or logic_thesis/train.py. It works only because SegModule.py:14-16 puts logic_thesis/ on sys.path so those files are reachable on disk; any packaging that installs only the declared SCRIPTS (or a wheel/zip distribution) breaks inference with ImportError. Conversely, committing code that is never installed means the tested set of files differs from the shipped set.",
+   "suggestion": "Either add every imported sub-package (loss/, optimizer_and_scheduler/, and their __init__.py) to MODULE_PYTHON_SCRIPTS, or remove the unused training/evaluation imports from the inference path.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dependency check fired by a 500 ms timer on every widget instantiation, errors silently swallowed",
+   "file": "DosiModule/DosiModule.py",
+   "line_start": 281,
+   "line_end": 281,
+   "evidence": "qt.QTimer.singleShot(500, self._auto_install_deps)",
+   "explanation": "DosiModule (and SegModule.py:309) schedule a dependency check/install prompt half a second after the widget is constructed, i.e. every time the module panel is opened. The check re-runs find_spec on all packages and, if anything is missing, pops a modal confirmation dialog; the exception handler then hides the progress bar and re-enables the button, so a failed install is reported only in the log. Combined with the bare `except: pass` around the logic_thesis imports in SegModule.py:116-117, users can end up with a module that loads but cannot run, without a clear diagnostic.",
+   "suggestion": "Run the check once per session (the QSettings flag already exists), and replace the bare except at SegModule.py:116 with logging of the failing import so the UI can report which dependency is missing.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Clinical decision-support tool without an explicit not-for-clinical-use statement",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 7,
+   "evidence": "DELINEATE is a clinical decision-support extension for nuclear medicine, designed to support liver tumour treatment workflows using SPECT/CT or PET/CT imaging. It provides three tightly integrated modules covering AI-based segmentation, image registration, and patient-specific dosimetry — all accessible from a single 3D Slicer interface.",
+   "explanation": "The extension performs AI segmentation and dose calculation that could influence patient treatment, but the README gives no regulatory status, no statement that it is not a medical device / not for clinical use, and no validation metrics for the shipped model (only a pointer to a published paper). Users in a clinical setting have no basis to judge the appropriate level of supervision. This is a documentation/maturity point, not a code defect.",
+   "suggestion": "Add a short 'Research use only / not a medical device' disclaimer and reference the validation study and its limitations for the model weights distributed in the demo package.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry pins a moving branch while review names a fixed commit",
+   "file": "DelineateLiverSIRT.json",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "\"scm_url\": \"https://gitlab.in2p3.fr/iftim/public-projects/SlicerDelineateLiverSIRT.git\",\n  \"tier\": 1",
+   "explanation": "The catalog entry uses `\"scm_revision\": \"master\"`, so the code built by the index is whatever the branch tip is at build time, while this review covers the state described in the submission (commit e76b2b159f05714dd2a8ce4ffc37897f4fd9678d). Future changes to that branch are not covered by this review; I could not verify from the repository contents that the named commit is the current tip.",
+   "suggestion": "Optionally use a tag or commit for reproducibility; branch tracking is allowed by policy but reviewers should note what was actually inspected.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the GitLab repository or the commit e76b2b159f05714dd2a8ce4ffc37897f4fd9678d (no network access); all findings are from the file contents provided/read in this snapshot.",
+  "Did not read the remaining module sources in depth: DosiModule/dosi_utils/dosimetry.py, roi_masking.py, segmentation.py, RegModule/rec_utils/Recalage.py, export_RegModule.py, export_rtstruct.py, metrics_integration.py, and most network/loader files; a hidden issue there cannot be excluded.",
+  "Did not verify that all files listed in SegModule/CMakeLists.txt (e.g. Resources/UI/SegModule.ui, Resources/Icons/Screenshot_SegModule.png) exist, since binary/resource listings were only partially visible.",
+  "Training-only code (train.py, optimisation.py, bayes/bayes_search.py) uses wandb and requirements.txt lists sentry-sdk; I did not verify whether any of that runs during normal inference, so possible outbound telemetry from those scripts is unassessed.",
+  "Did not check the .gitlab-ci.yml, .gitmodules or Developers.md/User_Manuel.md in detail, nor the demo package contents (model weights licensing/provenance).",
+  "Did not verify runtime behaviour of the dependency installers (pip subprocess calls) on any platform."
+ ],
+ "questions_for_author": [
+  "Is SegModule/logic_thesis/requirements.txt used by any code path in the extension? If not, can it and the README instruction to run `pip install -r requirements.txt` be removed or clearly marked as not for Slicer?",
+  "Can the checkpoint loading in SegModule/logic_thesis/test.py use weights_only=True first (with an explicit user prompt before falling back to weights_only=False)?",
+  "Can inference be moved off the GUI thread as the module's own comments describe, so Slicer stays responsive and the run can be cancelled?",
+  "Why does the dependency manager uninstall and reinstall torch without an explicit confirmation when a GPU is detected?",
+  "Does the catalog entry need to stay on `master`, and which commit was actually reviewed/tested?"
+ ]
+}

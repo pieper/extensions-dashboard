@@ -1,0 +1,151 @@
+{
+ "purpose": "DELINEATE is a Slicer extension for nuclear-medicine liver SIRT workflows. It provides AI liver and tumour segmentation (SegModule), segmentation-based CT/MRI registration (RegModule), and patient-specific dosimetry (DosiModule) with DICOM RTStruct and RTdose export. It is intended for researchers and clinical-physics users working with SPECT/CT and PET/CT.",
+ "summary": "I found no concealed or malicious behaviour, no telemetry, and no data transmission. The main problems are environmental and packaging-related. SegModule/logic_thesis/README.md tells users to run `pip install -r requirements.txt`, and that frozen file pins numpy 1.21.5, scipy 1.7.3, opencv-python (a Qt-bundling wheel) and a MONAI git URL, which would damage a Slicer environment. A hardcoded developer path sets LD_LIBRARY_PATH at import. Checkpoints are loaded with torch.load, including a weights_only=False path. The Apache-2.0 license is present. Overall this needs fixes before it is offered to users. I could not run anything, so the packaging assessment rests on file reading only.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I read the three dependency installers, the torch.load call sites and the module entry points. I found no telemetry or exfiltration and no download-and-execute path beyond user-confirmed pip/PyTorchUtils installs. Model checkpoints are loaded with pickle-capable torch.load, and the code deliberately falls back to weights_only=False."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "The installers in dependencies_seg.py and dependencies_dosi.py install unpinned packages into Slicer's Python after user confirmation, which is acceptable. However, the README instructs a full `pip install -r requirements.txt` with exact pins of numpy, scipy, opencv-python and a git-URL MONAI, and preprocessing.py overwrites LD_LIBRARY_PATH when it is imported. Both can break Slicer or other extensions."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "EXTENSION_DEPENDS (SlicerRT, PETDICOMExtension, PyTorch) matches build_dependencies in the catalog entry. The CMake lists I read name files that appear in the tree. scm_revision is the branch 'master' rather than a pinned commit. I did not verify that every transitively imported file is installed by CMake."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE (lines 1-2 and 190-196) is Apache License 2.0 with a copyright line for Lilian Lorgeou. The README and code headers cite nnUNet and UNETR, which are also permissively licensed. I did not check the licences of the model weights, which are not in the repository."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inference runs on the main thread, which the code comments say is intentional. Temporary directories are cleaned up in _finalize. Some code is leftover developer scaffolding, such as the /home/felix paths in preprocessing.py and the 'from test import inference' import, which relies on a generic module name placed on sys.path."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "There are per-module CI tests in .gitlab-ci.yml, a User_Manuel.md, a Developers.md and an install protocol PDF. There is no clinical-use disclaimer that I could find, and the model provenance and validation for the segmentation network are described only in the research README."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "README instructs users to install a frozen requirements file that downgrades Slicer-bundled packages and installs Qt-bundling OpenCV",
+   "file": "SegModule/logic_thesis/requirements.txt",
+   "line_start": 53,
+   "line_end": 54,
+   "evidence": "numpy==1.21.5\nopencv-python==4.5.5.64",
+   "explanation": "The file is a full pip-freeze with exact pins for numpy, scipy, SimpleITK, requests, certifi, gitpython, pydicom, and others. Running `pip install -r requirements.txt` in Slicer's Python, as the README instructs, would downgrade packages Slicer ships. opencv-python bundles its own Qt, and the git URL for MONAI requires network access. Other extensions and Slicer itself can break for any user who follows the instruction.",
+   "suggestion": "Remove or replace the frozen file with a minimal, unpinned list that uses opencv-python-headless and no pins of Slicer-bundled packages. Update SegModule/logic_thesis/README.md so it does not recommend a full pip install into Slicer.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Automatic check: the requirements file pins or caps packages Slicer ships (certifi, charset-normalizer, gitpython)",
+   "file": "SegModule/logic_thesis/requirements.txt",
+   "line_start": 9,
+   "line_end": 23,
+   "evidence": "certifi==2021.10.8\ncharset-normalizer==2.0.4\ngitpython==3.1.27",
+   "explanation": "These are the mechanical flags. The lines are part of the same stale freeze file described above. The installer in dependencies_seg.py does not read this file, so the pins are not applied automatically. Their risk is through the documented manual install. This looks like a careless pip-freeze dump rather than deliberate behaviour.",
+   "suggestion": "Delete the freeze file or prune it to the few packages not already bundled.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Import-time os.environ change with a developer-specific path (automatic check)",
+   "file": "SegModule/logic_thesis/preprocessing/preprocessing.py",
+   "line_start": 10,
+   "line_end": 11,
+   "evidence": "os.environ['LD_LIBRARY_PATH'] = \"/home/felix/VTK-8.2.0/_install/lib:/home/felix/InsightToolkit-4.13.3/_install/lib\"\nclitk_tools = \"/home/felix/clitk_private/_install/bin\"",
+   "explanation": "Importing this module overwrites LD_LIBRARY_PATH for the whole Slicer process with paths that exist only on the author's machine. This can break native library loading for Slicer and other extensions. I checked the import graph: SegModule.py imports preprocessing_sitk, not preprocessing.py, so the effect is limited to code that imports this file, and I did not trace every such path. The line looks like a leftover from a development script, not concealed behaviour.",
+   "suggestion": "Delete the environment assignment and the clitk path. Move any needed library configuration into the user's environment or a documented setup step.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Checkpoints loaded with pickle-capable torch.load, with an explicit weights_only=False first attempt",
+   "file": "SegModule/logic_thesis/test.py",
+   "line_start": 516,
+   "line_end": 525,
+   "evidence": "model_dict = torch.load(args.checkpoint, map_location=device, weights_only=False)\n...\nmodel_dict = torch.load(args.checkpoint, map_location=device, weights_only=True)",
+   "explanation": "The user chooses a model file through browseModelPath in SegModule.py, and that file is passed to torch.load. With weights_only=False, unpickling can run arbitrary code, so a checkpoint obtained from an untrusted source could execute code on the user's machine. The same unsafe pattern appears in logic_thesis/networks/get_model.py (torch.load(args.pretrained_weight)) and logic_thesis/networks/vtunet/vtunet.py (torch.load(pretrained_path, map_location=device)). This is a standard PyTorch pattern and the files are user-selected, so I do not rate it as blocking.",
+   "suggestion": "Use weights_only=True by default. If a full pickle is required, warn the user and require explicit confirmation. Document that only trusted checkpoints should be loaded.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Dependency installer runs unpinned pip installs into Slicer's environment",
+   "file": "SegModule/logic_thesis/dependencies_seg.py",
+   "line_start": 99,
+   "line_end": 104,
+   "evidence": "cmd = [python_exe, \"-m\", \"pip\", \"install\", package, \"--quiet\"]\n...\nresult = subprocess.run(cmd, capture_output=True, text=True, timeout=300)",
+   "explanation": "Installs run only after the user confirms (confirmYesNoDisplay in SegModule.py). Torch is handled through PyTorchUtils, which is the correct path. Still, pip installs are unpinned and go into the shared Slicer environment, so they can downgrade or upgrade shared packages. The same pattern is in dependencies_dosi.py and dependencies_rec.py.",
+   "suggestion": "Install into a dedicated environment or pin the versions that are verified to work with Slicer's bundled packages.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Modules modify sys.path at import with generic names, and SegModule imports a module named 'test'",
+   "file": "SegModule/SegModule.py",
+   "line_start": 14,
+   "line_end": 16,
+   "evidence": "logic_thesis_dir = os.path.join(current_dir, \"logic_thesis\")\nif logic_thesis_dir not in sys.path:\n    sys.path.insert(0, logic_thesis_dir)",
+   "explanation": "Inserting directories at the front of sys.path makes top-level names such as 'test', 'utils' and 'config' resolve to this extension's files for the rest of the Slicer process. The name 'test' can shadow the standard-library package. The same pattern is in DosiModule/DosiModule.py:38-39 and RegModule/RegModule.py:39-40. Line 767 (`from test import inference`) depends on this shadowing.",
+   "suggestion": "Use package-qualified imports (for example `from DELINEATE.logic_thesis.test import inference`) and avoid inserting generic names into sys.path.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Package pins in requirements-ci and the frozen file are inconsistent with the runtime dependency list",
+   "file": "SegModule/requirements-ci.txt",
+   "line_start": 1,
+   "line_end": 7,
+   "evidence": "numpy>=1.24\nSimpleITK>=2.3\npydicom>=2.4",
+   "explanation": "The CI file requires numpy>=1.24 and SimpleITK>=2.3, while the frozen logic_thesis/requirements.txt pins numpy==1.21.5 and simpleitk==2.1.1.2. Neither the CI nor the installer validates the combination. This makes it unclear which environment was tested.",
+   "suggestion": "Maintain a single, tested dependency specification and state the Slicer version it targets.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "scm_revision is a moving branch rather than a pinned commit",
+   "file": "DelineateLiverSIRT.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"master\",",
+   "explanation": "The index will build whatever is on master at build time. The reviewed commit (e76b2b1) is not what the catalog builds. This is allowed by policy but means the approved source can change without review.",
+   "suggestion": "Pin scm_revision to the reviewed commit, or accept that the entry tracks master.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "I did not run the extension, its CI, or any installer. The findings come from reading the files only.",
+  "I did not verify that every Python file imported at runtime is listed in the CMake MODULE_PYTHON_SCRIPTS lists, or that the files exist.",
+  "I did not read the full SegModule.py inference flow, Recalage.py, Segmentation.py, export modules, or the dosimetry code in detail. These were listed as not included.",
+  "I did not check the licences of the bundled network code under logic_thesis/networks or of any pretrained weights, which are not in the repository.",
+  "I did not fetch the remote git source at e76b2b1 or verify that the revision exists.",
+  "I did not check the clinical-use disclaimer or the validation data for the segmentation network beyond the README."
+ ],
+ "questions_for_author": [
+  "Should SegModule/logic_thesis/requirements.txt be removed, or is it meant for a standalone research environment? If the latter, please say so in the README and keep it out of Slicer.",
+  "Why does preprocessing.py set LD_LIBRARY_PATH to /home/felix paths at import? Is this module needed in the shipped extension?",
+  "Is a fallback to weights_only=False needed for the shipped checkpoints? If so, which checkpoints require it?",
+  "Can you pin scm_revision to the reviewed commit and confirm which Slicer version the extension targets?"
+ ]
+}

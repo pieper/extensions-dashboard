@@ -1,0 +1,189 @@
+{
+ "purpose": "EVARSim is a 3D Slicer scripted module for simulating endovascular stent (EVAR) placement: it builds tube/cylinder geometry along a markup centerline curve or along polylines extracted from a VTK model, with per-tube radius, length, position, resolution and smoothing controls. It targets clinicians and researchers doing pre-procedural planning/simulation, and is submitted at tier 1.",
+ "summary": "No safety or environment problems: the module only manipulates MRML nodes, has no network, subprocess, eval/pickle, file writes or pip installs, and imports numpy lazily. Apache-2.0 LICENSE is present and permits distribution; the catalog entry is consistent (EXTENSION_DEPENDS \"NA\" vs empty build_dependencies, build_subdirectory \".\"). The committed __pycache__/*.pyc is a careless artifact, not installed by CMake. Soundness is the weak point: the shipped unittest calls process() with the wrong signature and will fail, the Apply path hardcodes smoothing and ignores the slider, and tubes 2..N are positioned along the already-truncated first-tube segment instead of the full centerline. Recommend fixes before merge.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched EVARSim.py for socket/urllib/requests/subprocess/eval/exec/pickle/base64/download and found none; the module only reads MRML nodes and sets polydata on model nodes (EVARSim.py:1491). The only destructive operations are RemoveNode on nodes named EVARSim_Tube_* / EVARSim_BranchLabel_* that the module itself creates (EVARSim.py:592, 1180)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip_install, no sys.path or environment changes, no logging configuration; numpy is imported inside functions (EVARSim.py:641, 707, 745). The startupCompleted hook only calls a no-op registerSampleData (EVARSim.py:45, 52-56)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "EVARSim/CMakeLists.txt installs EVARSim.py plus the UI and icon that exist, and EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies. Two blemishes: committed bytecode EVARSim/__pycache__/EVARSim.cpython-39.pyc (__pycache__ not in .gitignore) and CL_model.vtk is neither installed by CMake nor registered as sample data."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the full Apache License 2.0 text (LICENSE:1-3, 66-71) which permits redistribution; no bundled third-party code or downloaded weights. README's 'See License.txt' (README.md:157) is a filename mismatch only."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The registered unittest calls process() with the wrong argument list and will raise TypeError (EVARSim.py:1567 vs 1403-1412); process() hardcodes smoothingFactor = 0.3 so the GUI smoothing slider has no effect on Apply (EVARSim.py:1470); and additional tubes are placed along the already-truncated segment (EVARSim.py:1483). Errors are swallowed with print() in several handlers (EVARSim.py:437-438)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents the workflow and algorithm, but it is inconsistent with the code (category 'Examples' vs Modeling, radius 0.1-10.0 vs UI 0.1-50, resolution 4-32 vs 6-64) and the promised sample data is not shipped in the installed extension. No clinical-use/validation statement beyond 'medical research and educational purposes'."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Registered unittest calls process() with the wrong signature and will fail",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 1567,
+   "line_end": 1567,
+   "evidence": "        logic.process(centerlineCurve, outputModel, radius, length, resolution)",
+   "explanation": "process() is declared as process(self, centerlineCurve, inputModel, outputModel, radius, length, position, numberOfTubes, resolution, showResult=True) (EVARSim.py:1403-1412). The test passes only five positional arguments, so outputModel lands in the inputModel slot and position/numberOfTubes/resolution are missing: the call raises TypeError. EVARSim/CMakeLists.txt:27 registers this test with slicer_add_python_unittest, so the extension's ctest fails on every build and the test provides no coverage of the module.",
+   "suggestion": "Call logic.process(centerlineCurve, None, outputModel, radius, length, 0.0, 1, resolution) and assert on the resulting geometry.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Apply button ignores the smoothing slider (hardcoded 0.3)",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 1469,
+   "line_end": 1472,
+   "evidence": "        # Apply smoothing to the centerline\n        smoothingFactor = 0.3  # Default smoothing factor for the process method\n        if smoothingFactor > 0:\n            curvePoints = self._smoothCenterline(curvePoints, smoothingFactor)",
+   "explanation": "onApplyButton (EVARSim.py:598-611) never passes the smoothingFactorSliderWidget value to process(), and process() overwrites it with a constant 0.3. A user who sets smoothing to 0.0 (to keep the stent exactly on the centerline) or to 1.0 still gets 0.3 when pressing Apply, while the live preview path _updateSelectedTube does honour the slider (EVARSim.py:384-386) - so preview and final result disagree.",
+   "suggestion": "Add a smoothingFactor parameter to process() and pass self.ui.smoothingFactorSliderWidget.value from onApplyButton.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Tubes 2..N are positioned along the already-truncated first-tube segment",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 1481,
+   "line_end": 1483,
+   "evidence": "        # If multiple tubes requested, create additional separate models\n        if numberOfTubes > 1:\n            self._createAdditionalTubes(reducedPoints, radius, length, numberOfTubes, resolution)",
+   "explanation": "reducedPoints is the output of _positionTubeAlongCenterline(curvePoints, length, position) (EVARSim.py:1475-1478), i.e. only the segment covered by tube 1, already cut to `length`. _createAdditionalTubes then re-positions tubes at 0.2..0.8 of that short segment (EVARSim.py:1130), so all additional stents pile up inside the first stent instead of being distributed along the vessel centerline as the README promises ('Distribute tubes evenly along the centerline'). The multi-stent feature therefore does not do what it claims.",
+   "suggestion": "Pass the full smoothed centerline (curvePoints) to _createAdditionalTubes and let it compute positions along the whole length.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Errors during preview are swallowed with print() instead of shown to the user",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 437,
+   "line_end": 438,
+   "evidence": "        except Exception as e:\n            print(f\"Error updating selected tube: {e}\")",
+   "explanation": "The real-time update path (_updateSelectedTube) and the branch analysis/label helpers (EVARSim.py:521-524, 583-584, 595-596, 1227-1229, 1288-1291, 1332-1335, 1398-1401) catch every exception and only print to stdout. When a slider change fails, the user sees a stale or missing stent with no error message; only the Apply path uses tryWithErrorDisplay (EVARSim.py:600).",
+   "suggestion": "Report failures through slicer.util.errorDisplay or the Python console with a visible message, at least for the interactive update path.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Scene nodes are deleted by name, and a dead helper calls _clearExistingTubes with an argument it does not accept",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 1176,
+   "line_end": 1180,
+   "evidence": "        for i in range(2, 11):  # Start from 2 since tube 1 is the main output\n            tubeName = f\"EVARSim_Tube_{i}\"\n            existingNode = slicer.mrmlScene.GetFirstNodeByName(tubeName)\n            if existingNode:\n                slicer.mrmlScene.RemoveNode(existingNode)",
+   "explanation": "_clearExistingTubes removes any scene node whose name matches EVARSim_Tube_2..10, including a node the user created or renamed themselves, without confirmation. Additionally _createSeparateTubes (dead code, EVARSim.py:1076) calls self._clearExistingTubes(numberOfTubes) although the method takes no arguments, so it would raise TypeError if ever invoked.",
+   "suggestion": "Track the tube nodes the module created (e.g. in a member list or by attribute) and remove only those; fix or delete the unused _createSeparateTubes/_createMultipleTubes helpers.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Full geometry regeneration runs on the GUI thread for every slider step",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 260,
+   "line_end": 265,
+   "evidence": "    def _onParameterChanged(self) -> None:\n        \"\"\"Called when any parameter slider changes - provides real-time preview.\"\"\"\n        # Only update if we have valid inputs\n        if (self.ui.centerlineCurve.currentNode() or self.ui.inputModelSelector.currentNode()) and self.ui.outputSelector.currentNode():",
+   "explanation": "Every valueChanged(double) of six sliders triggers _updateSelectedTube, which re-extracts/smooths the centerline, rebuilds the tube and re-runs vtkTubeFilter/vtkCleanPolyData/vtkPolyDataNormals synchronously in the GUI thread (EVARSim.py:339-393). With a dense centerline (the bundled CL_model.vtk has thousands of points) dragging a slider can freeze the UI; there is no progress reporting or throttling.",
+   "suggestion": "Throttle updates (e.g. QTimer debounce) or move the geometry generation to a background thread with progress, and use a coarse preview during dragging.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Apply resets the user's slice and 3D views",
+   "file": "EVARSim/EVARSim.py",
+   "line_start": 1505,
+   "line_end": 1513,
+   "evidence": "        if showResult:\n            # Center the view on the created model\n            layoutManager = slicer.app.layoutManager()\n            threeDWidget = layoutManager.threeDWidget(0)\n            threeDView = threeDWidget.threeDView()",
+   "explanation": "process() calls threeDView.resetFocalPoint() and slicer.util.resetSliceViews(), which discards the camera/slice positions the user set up. It is a usability annoyance rather than a defect, but it happens on every Apply and every slider-driven regeneration.",
+   "suggestion": "Only reset views on explicit user request, or use slicer.util.lookupTopVolumeNode/ResetCameraClippingRange on the new model instead.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Compiled Python bytecode committed to the repository",
+   "file": "gitignore",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": ".DS_Store\n.git",
+   "explanation": "EVARSim/__pycache__/EVARSim.cpython-39.pyc (36 KB) is committed and __pycache__ is not ignored. It is not installed by CMake (MODULE_PYTHON_SCRIPTS lists only EVARSim.py, EVARSim/CMakeLists.txt:5-7), so it does not affect loading, but it is a stale binary artifact that cannot be diffed against the source and could be picked up by a local Python 3.9 run if timestamps match. This looks like an ordinary 'git add .' mistake, not deliberate concealment.",
+   "suggestion": "Delete the file and add __pycache__/ and *.pyc to .gitignore.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Bundled sample centerline is neither installed nor registered as sample data",
+   "file": "EVARSim/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 12,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png\n  Resources/UI/${MODULE_NAME}.ui\n  )",
+   "explanation": "EVARSim/CL_model.vtk (290 KB) is committed and README.md:122 advertises it as included example data, but it is not in MODULE_PYTHON_RESOURCES and registerSampleData() is an empty pass (EVARSim.py:52-56). Users who install the extension from the catalog therefore never receive the sample data, and the module has no one-click example.",
+   "suggestion": "Install CL_model.vtk as a module resource and register it with slicer.util.loadVolume/loadModel in registerSampleData, or drop the file and the README claim.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README contradicts the implemented UI and module metadata",
+   "file": "README.md",
+   "line_start": 30,
+   "line_end": 30,
+   "evidence": "4. **Access Module**: Find \"EVARSim\" in the module dropdown under the \"Examples\" category",
+   "explanation": "The module registers itself under 'Modeling' (EVARSim.py:33), not 'Examples'. README also states radius 0.1-10.0 and resolution 4-32 (README.md:44,47) while the UI allows 0.1-50 and 6-64 (EVARSim/Resources/UI/EVARSim.ui:66-71, 309-314), and refers to 'License.txt' (README.md:157) while the file is LICENSE. Installation instructions describe manual module-path setup rather than the extension manager. These are documentation defects that make first use harder.",
+   "suggestion": "Align README ranges, category and license filename with the code, and document installation via the Extensions Manager.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No validation or accuracy statement for a clinical-simulation tool",
+   "file": "README.md",
+   "line_start": 155,
+   "line_end": 157,
+   "evidence": "## License\n\nSee License.txt. This extension is developed for medical research and educational purposes. Please ensure compliance with your institution's software usage policies.",
+   "explanation": "The module is aimed at EVAR procedure simulation but the README gives no statement that the generated stent geometry is not validated for clinical decision-making, no accuracy/limitations section, and no reference for the centerline-extraction heuristic (a crude bounding-box slicing approach in _extractCenterlineFromModel, EVARSim.py:636-736). Tier 1 is appropriate, but a short 'research use only, not for clinical decisions' note would help users.",
+   "suggestion": "Add an explicit research-use-only disclaimer and a limitations section describing the centerline heuristic and the 4-point spline reduction.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The exact commit 0568d174ab552f3ff41e42d380e2cfaf80a35e8e could not be resolved or diffed against the catalog's scm_revision \"main\"; I reviewed the file contents provided for that snapshot only.",
+  "EVARSim/CL_model.vtk and EVARSim/__pycache__/EVARSim.cpython-39.pyc are binary and could not be read as text; I could not verify that the committed bytecode matches EVARSim.py, nor inspect the VTK file's contents beyond its size.",
+  "EVARSim/Resources/Icons/1.jpeg and EVARSim.png were not inspected (binary images).",
+  "No build, ctest run, or Slicer load was performed, so the reported test failure and UI behaviour are derived from reading the code, not from execution.",
+  "Whether the extension currently builds on the Slicer build farm (CI status) was not available."
+ ],
+ "questions_for_author": [
+  "Was the committed EVARSim/__pycache__/EVARSim.cpython-39.pyc added by accident, and can it be removed with __pycache__/ added to .gitignore?",
+  "Should the smoothing slider affect the Apply button, and should multiple tubes be distributed along the full centerline rather than within the first tube's segment?",
+  "Is CL_model.vtk intended to be shipped as sample data (installed and registered in the Sample Data module), or is it only a development file?",
+  "Do you have a validation or accuracy statement for the simulated stent geometry, and can the README note that the module is for research/educational use only?"
+ ]
+}

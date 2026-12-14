@@ -1,0 +1,188 @@
+{
+ "purpose": "A 3D Slicer module that lets a user connect to a DICOMweb server (including Google Cloud Healthcare and Kheops), browse studies/series, and download selected series into the local Slicer DICOM database and scene. It is aimed at researchers and clinicians who retrieve imaging from DICOMweb archives instead of PACS/DICOM file transfer.",
+ "summary": "The extension does what it advertises: it talks only to the DICOMweb server the user types in, keeps a local response cache, and downloads into the Slicer DICOM database. No telemetry, no bundled binaries, no obfuscation; the flagged `eval` is dead template code with a hardcoded string. Two things should be fixed: `pip_install('dicomweb-client')` runs when the module is opened without asking in the not-installed path, and the \"Remove from disk\" context action deletes a series from the user's local DICOM database with no confirmation, even for series the module did not download. Several ordinary bugs (NameError in an error handler, ineffective `currentText` assignment, broken test) are minor.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No data leaves the machine except to the DICOMweb server the user explicitly enters; the flagged eval at line 1023 is unreachable template code with a hardcoded string. However, the 'Remove from disk' context action (lines 458-463) deletes a series from the user's local DICOM database without any confirmation, including series that were not downloaded by this module."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "setup() calls slicer.util.pip_install(f'dicomweb-client>={minimumDicomwebClientVersion}') (line 119) into Slicer's shared Python environment; in the ModuleNotFoundError path (lines 112-119) this happens with no confirmation dialog, and dicomweb-client's own requirements could upgrade/downgrade Slicer-bundled packages (not verifiable offline). No import-time side effects, no torch, no Qt/VTK bundling."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "DICOMwebBrowser/CMakeLists.txt installs DICOMwebBrowser.py and all six PNG icons referenced by resourcePath(); the three .svg files in Resources/Icons are unused and need not be installed. EXTENSION_DEPENDS is absent and the catalog build_dependencies is empty, which is consistent since dicomweb-client is installed at runtime, not built."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "License.txt is the standard 3D Slicer BSD-style contribution/download agreement permitting use, modification and distribution, and README.md links to it. The only third-party code (dicomweb-client, MIT) is downloaded at runtime and not bundled, so no additional terms are shipped."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions and heavy imports are inside functions, but there are ordinary bugs: traceback is used at line 777 while only imported locally at line 660, self.serverUrlLineEdit.currentText = ... (lines 185, 447) does not set the combo text, setCheckState(True) (line 201) yields PartiallyChecked, and the bundled test depends on an external server and can hit an unbound loadButton."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md gives install/usage steps and a screenshot, and the module is maintained by an experienced Slicer developer (tier 5), but there is no tutorial or sample data and the only test (lines 1303-1361) is broken and requires a live DICOMweb server, so users have no reproducible way to verify it."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "“Remove from disk” deletes a series from the local DICOM database without confirmation",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 458,
+   "line_end": 463,
+   "evidence": "    def onRemoveSeriesFromLocalDatabaseContextMenuTriggered(self):\n      for uid in self.seriesInstanceUIDWidgets:\n        if uid.isSelected():\n          seriesInstanceUID = uid.text()\n          slicer.dicomDatabase.removeSeries(seriesInstanceUID)",
+   "explanation": "The series table shows the “stored” icon whenever slicer.dicomDatabase.studyForSeries(seriesInstanceUID) is truthy (line 981), which includes series the user imported from a CD, PACS or another extension — not only series this module downloaded. Right-clicking such a row and choosing “Remove from disk” immediately calls removeSeries with no confirmation, so a user can delete their own local DICOM data (and its files) by a single mis-click. The remote-server deletion right below it does ask for confirmation (line 476), which shows the intended pattern.",
+   "suggestion": "Ask for confirmation before removing, e.g. slicer.util.confirmYesNoDisplay(\"Remove {n} series from the local DICOM database? Files will be deleted.\"), and/or restrict the action to series this module downloaded.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "dicomweb-client is pip-installed into Slicer's shared environment without asking in the not-installed path",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 112,
+   "line_end": 121,
+   "evidence": "      except ModuleNotFoundError:\n        needInstall = True\n\n      if needInstall:\n        # pythonweb-client 0.50 was broken (https://github.com/MGHComputationalPathology/dicomweb-client/issues/41)\n        progressDialog = slicer.util.createProgressDialog(labelText='Upgrading dicomweb-client. This may take a minute...', maximum=0)\n        slicer.app.processEvents()\n        slicer.util.pip_install(f'dicomweb-client>={minimumDicomwebClientVersion}')",
+   "explanation": "When the package is missing, opening the module silently runs pip install into Slicer's shared Python environment; only the version-upgrade branch (line 107) asks the user first. dicomweb-client declares its own requirements (requests, pydicom, numpy and similar), so pip may upgrade or downgrade packages Slicer bundles, affecting other modules and users who never open this module. I could not verify dicomweb-client's exact requirement set offline.",
+   "suggestion": "Show a confirmOkCancelDisplay before installing in the ModuleNotFoundError path too, and consider installing with --no-deps or checking that Slicer-bundled packages are not replaced.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Flagged eval is unreachable template code with a hardcoded string",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 1020,
+   "line_end": 1024,
+   "evidence": "    def onReloadAndTest(self, moduleName=\"DICOMwebBrowser\"):\n      self.onReload()\n      evalString = 'globals()[\"%s\"].%sTest()' % (moduleName, moduleName)\n      tester = eval(evalString)\n      tester.runTest()",
+   "explanation": "onReloadAndTest is never connected to any widget (no reload/test button exists in setup()), and the evaluated string is built from the default argument, not from user input or server data. This is leftover boilerplate from the Slicer module template, not a concealed payload; it looks like a harmless mistake rather than deliberate behavior. It could still be replaced by a direct call to DICOMwebBrowserTest().runTest().",
+   "suggestion": "Delete the dead onReloadAndTest method or replace eval with a direct instantiation of DICOMwebBrowserTest.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "gcloud discovery launches an interactive shell and uses the printed access token only against the user-chosen server",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 1136,
+   "line_end": 1141,
+   "evidence": "          process = slicer.util.launchConsoleProcess([shell, \"-i\", \"-c\", \"which gcloud\"])\n          process.wait()\n          for cmd_output in process.stdout.read().split('\\n'):\n            gcloudPath = cmd_output.strip()\n            if gcloudPath.endswith('gcloud') and os.path.exists(gcloudPath):",
+   "explanation": "Finding gcloud by running the user's login shell sources their rc files, which executes user configuration as a side effect of pressing “Select DICOM Store”; the token from `gcloud auth print-access-token` (line 1171) is sent only as a bearer header to the googleapis.com URL the user entered (line 566). No shell=True and no string interpolation into a shell, so no command injection; this is a documented, if heavy-handed, approach.",
+   "suggestion": "Prefer shutil.which plus a non-interactive shell, or let the user point at the gcloud binary.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Error handler raises NameError because traceback is only imported in another function",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 775,
+   "line_end": 777,
+   "evidence": "    except Exception as error:\n      qt.QApplication.restoreOverrideCursor()\n      slicer.util.errorDisplay(\"Data loading failed.\", parent=self.browserWidget, detailedText=traceback.format_exc())",
+   "explanation": "traceback is imported only locally inside studySelected (line 660), so it is not a module global. Any failure during download or loading (network error, missing DICOM plugin, etc.) makes the handler itself raise NameError, so the user gets no error dialog and the real cause is lost.",
+   "suggestion": "Add `import traceback` at module level (or inside addSelectedToDownloadQueue).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Saved server URL is never restored into the combo box",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 185,
+   "line_end": 185,
+   "evidence": "    self.serverUrlLineEdit.currentText = qt.QSettings().value('DICOMwebBrowser/ServerURL', '')",
+   "explanation": "currentText is a read-only Qt property; assigning to it does not set the editable text, so the previously used server URL (and the URL produced by the GCP store selector at line 447) is not shown to the user, who must retype it each session.",
+   "suggestion": "Use self.serverUrlLineEdit.setCurrentText(...) or addItems([...]) instead.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cache checkbox is set to PartiallyChecked instead of Checked",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 201,
+   "line_end": 202,
+   "evidence": "    self.useCacheCeckBox.setCheckState(True)\n    self.useCacheCeckBox.setTristate(False)",
+   "explanation": "setCheckState expects a Qt.CheckState; True converts to 1 (PartiallyChecked), while useCacheFlag is initialized to True. The UI therefore shows an ambiguous state that does not match the actual caching behavior until the user toggles it.",
+   "suggestion": "Use self.useCacheCeckBox.setChecked(True).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Bundled test depends on a live external server and can raise UnboundLocalError",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 1347,
+   "line_end": 1354,
+   "evidence": "              pushButtons = browserWindow.findChildren('QPushButton')\n              for pushButton in pushButtons:\n                toolTip = pushButton.toolTip\n                if toolTip[16:20] == 'Load':\n                  loadButton = pushButton",
+   "explanation": "The test connects to whatever URL is stored in QSettings (line 1309) and asserts a volume node was loaded, so it fails or hangs on any machine without a reachable DICOMweb server; it also looks for a 'patientsTable' that this UI does not have and uses loadButton without initializing it, so it can raise UnboundLocalError instead of reporting a meaningful failure. WITH_GENERIC_TESTS is enabled in CMake, so this test is what CI would run.",
+   "suggestion": "Point the test at a stable public test server or a local mock, initialize loadButton = None, and drop the stale patientsTable logic.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Post-download cleanup empties the whole download folder",
+   "file": "DICOMwebBrowser/DICOMwebBrowser.py",
+   "line_start": 884,
+   "line_end": 886,
+   "evidence": "            for f in os.listdir(downloadFolderPath):\n              os.remove(os.path.join(downloadFolderPath, f))\n            os.rmdir(downloadFolderPath)",
+   "explanation": "The folder is <storagePath>/<md5(seriesUID)>/ created by the module itself (line 749), so this normally only removes files the module just wrote. If a user points the Storage Folder setting at a directory that already contains a subfolder with that exact hash name, its contents would be deleted; the risk is very low but a per-file delete of only the downloaded names would be safer.",
+   "suggestion": "Delete only the files written in this run instead of everything in the directory.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No tutorial, sample data or working automated test",
+   "file": "README.md",
+   "line_start": 9,
+   "line_end": 19,
+   "evidence": "- Install DICOMwebBrowser extension in 3D Slicer\n- Open DICOMwebBrowser module\n- Set server URL, for example https://server.dcmjs.org/dcm4chee-arc/aets/DCM4CHEE/rs\n- Click Connect",
+   "explanation": "The README covers installation and basic usage and names a public test server, which is good, but there is no walkthrough, no sample dataset and no functioning test, so a new user has no reproducible way to confirm the module works against their own server or to check a regression.",
+   "suggestion": "Add a short tutorial with the public dcmjs server and a test that runs against it or a mock.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Unused SVG icons are not installed and cmake_minimum_required is very old",
+   "file": "DICOMwebBrowser/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 16,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/downloadAndIndex.png\n  Resources/Icons/downloadAndLoad.png\n  Resources/Icons/DICOMwebBrowser.png\n  Resources/Icons/stored.png\n  Resources/Icons/download.png\n  Resources/Icons/cancel.png\n  )",
+   "explanation": "All PNG icons referenced by resourcePath() in the module are installed, so the module loads; the three .svg files in Resources/Icons are unused and simply not installed, which is harmless. CMakeLists.txt line 1 still says cmake_minimum_required(VERSION 2.8.9), which is outdated but common in Slicer extensions and does not break the build.",
+   "suggestion": "Optionally remove the unused SVGs and raise the CMake minimum version.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the catalog scm_revision 'main' or the stated commit 01ee03ddf05c7ee08331636923e8180f8f16e5a4 (no network access); the review covers the file contents provided for that commit.",
+  "Could not inspect dicomweb-client's declared requirements, so whether pip_install can upgrade or downgrade Slicer-bundled packages (requests, pydicom, numpy) is unverified.",
+  "Could not run the module, its test, or the extension build; no Slicer installation available.",
+  "Did not inspect the binary files (DICOMwebBrowser.png, Docs/Screenshot01.png, Docs/DICOMwebBrowser.xcf, icon PNGs) beyond their sizes.",
+  "Could not check CI results, catalog schema validation, or the extension's git history/maintenance activity."
+ ],
+ "questions_for_author": [
+  "Should 'Remove from disk' ask for confirmation before calling slicer.dicomDatabase.removeSeries, given that the series may have been imported from another source?",
+  "Can the dicomweb-client install be gated behind a confirmation dialog in the ModuleNotFoundError path, and does it risk replacing Slicer-bundled requests/pydicom/numpy?",
+  "Is the onReloadAndTest/eval method still needed, or can it be removed as leftover template code?"
+ ]
+}
