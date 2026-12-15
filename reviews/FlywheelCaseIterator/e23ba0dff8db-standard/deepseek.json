@@ -1,0 +1,187 @@
+{
+ "purpose": "FlywheelCaseIterator lets a user iterate through NIfTI cases stored on a Flywheel instance (selected via a CSV export), load them into 3D Slicer, create/edit segmentations, and upload the resulting masks back to Flywheel. It is aimed at researchers and annotators who already use Flywheel for image data management.",
+ "summary": "A legitimate Flywheel-adapted fork of SlicerCaseIterator with BSD-3 licensing and a complete CMake install list, but with two blocking problems: it pip-installs a third-party package at module import (i.e. at Slicer startup, for every user, without asking), and it calls eval() on a value read back from an MRML parameter node that is persisted in scene files. It also silently deletes all scalar-volume and segmentation nodes when a case closes, and clears the whole scene on \"Connect Flywheel\". Both automatic-check hits look careless rather than concealed. Ordinary bugs (unbound load_success, deprecated imp, GUI-thread downloads) and stale docs remain.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "CsvFWTableIterator.py:954 evaluates a string read from a scene parameter node with eval(), and closeCase()/on_connect_api_pushed() delete all volume/segmentation nodes or clear the whole scene without confirmation (lines 378, 923-937). Credentials are read from ~/.config/flywheel/user.json and written in plaintext to fw_connect.json (lines 312-317, 352). No hidden exfiltration or obfuscation was found."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "FlywheelCaseIterator.py:41-46 runs slicer.util.pip_install(\"fw-pyqt-management\") and check_requirements(REQUIRED_MODULES) at module import, so the package is installed into Slicer's shared Python environment at startup for every user, without confirmation, and unpinned (required_modules.json pins 0.0.4 with upgrade=false, contradicting the unpinned pip_install)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt lists every Python file and resource that exists, and EXTENSION_DEPENDS matches the catalog build_dependencies. However `import flywheel` (CsvFWTableIterator.py:34) is a runtime dependency that is neither declared nor installed by the module, and a unittest is registered for a script that contains no test class."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is 3-clause BSD (Copyright 2017 Joost van Griethuysen) and each source file carries the same BSD-3 header, which permits redistribution of the extension and of the SlicerCaseIterator-derived code. The license of the pip-installed fw-pyqt-management package could not be inspected."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "There are real defects: load_success is unbound on the segmentation and failed-labelmap paths (CsvFWTableIterator.py:1169), `import imp` is used for reload (IteratorFactory.py:86), Flywheel downloads and uploads run synchronously on the GUI thread, and closeCase() wipes unrelated scene nodes. Error reporting to the user is mostly present via slicer.util.errorDisplay and logging."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md and docs/installation_and_usage.md give a clear workflow, screenshots and a step-by-step tutorial, and the module is a focused Flywheel-specific fork of a known extension. There are no automated tests, the docs still describe a Google Drive download for packages and a fw_case_management folder that no longer exists, and there is no clinical-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Third-party package pip-installed at module import (Slicer startup) without asking",
+   "file": "FlywheelCaseIterator/FlywheelCaseIterator.py",
+   "line_start": 41,
+   "line_end": 46,
+   "evidence": "if not importlib.util.find_spec(\"fw_pyqt_management\"):\n    slicer.util.pip_install(\"fw-pyqt-management\")\n\nfrom fw_pyqt_management.utils import check_developer_mode, check_requirements\n\ncheck_requirements(REQUIRED_MODULES)",
+   "explanation": "This code runs at module import, i.e. when Slicer loads the extension at startup, not when the user opens the module. Every user of the extension gets a package installed into Slicer's shared Python environment with no confirmation, and the install is unpinned (the pin in Resources/required_modules.json is only applied afterwards by check_requirements, and only if that helper honours it). This is exactly the 'package installation at module import or Slicer startup' case the policy asks to have changed; it also means a compromised or renamed PyPI package would be pulled in silently.",
+   "suggestion": "Move the dependency check into the widget's setup()/on_connect_api_pushed() behind an explicit user prompt (slicer.util.confirmOkCancelDisplay) or ship the code inside the extension; pin the version and verify it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "eval() on a string read back from an MRML parameter node",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 954,
+   "line_end": 954,
+   "evidence": "caseData = eval(self.parameterNode.GetParameter(\"CaseData\"))",
+   "explanation": "The value is written by setCaseData() as a Python dict repr (line 981-995) and stored in a vtkMRMLScriptedModuleNode, which is saved inside .mrb/.mrml scene files. Opening a scene file shared by a colleague and then navigating a case would execute arbitrary Python embedded in that parameter. The same file already uses the safe ast.literal_eval at line 910, so this looks like an oversight rather than a deliberate payload, but it is still an unsafe-deserialization path.",
+   "suggestion": "Use ast.literal_eval here as well (or store the IDs as separate parameter strings / JSON).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "closeCase() deletes every scalar volume and segmentation node in the scene",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 923,
+   "line_end": 937,
+   "evidence": "finally:\n    # clean up any dangling volume nodes\n    deque(\n        map(\n            slicer.mrmlScene.RemoveNode,\n            slicer.util.getNodesByClass(\"vtkMRMLScalarVolumeNode\"),",
+   "explanation": "The finally block removes all vtkMRMLScalarVolumeNode and vtkMRMLSegmentationNode objects in the scene, not just the ones this module loaded. Any volume or segmentation the user had open from another module (or loaded manually) is destroyed without warning whenever a case is closed, including on the error path. This is data loss of user-created work, not just of module outputs.",
+   "suggestion": "Remove only the node IDs recorded in CaseData (the code already does that at lines 913-918); drop the blanket cleanup or restrict it to nodes tagged by this module.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Connecting to Flywheel clears the entire MRML scene without confirmation",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 377,
+   "line_end": 378,
+   "evidence": "# Clear out any other instance's data from Slicer before proceeding.\nslicer.mrmlScene.Clear(0)",
+   "explanation": "Pressing 'Connect Flywheel' discards the whole current scene (all loaded volumes, segmentations, tables, markups) with no prompt and no save. A user who has unsaved work in Slicer and connects to Flywheel loses it immediately.",
+   "suggestion": "Ask for confirmation (slicer.util.confirmOkCancelDisplay) or only remove nodes created by this extension.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "API key read from CLI config and persisted in plaintext",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 312,
+   "line_end": 317,
+   "evidence": "user_json_path = Path.home() / \".config\" / \"flywheel\" / \"user.json\"\napi_key = None\nif user_json_path.exists():\n    with user_json_path.open() as f:\n        user_json = json.load(f)\n        api_key = user_json.get(\"key\")",
+   "explanation": "The module silently reads the Flywheel CLI credential file and, at line 352, writes the key into ~/.config/flywheel/fw_connect.json via the Config helper. This is documented in docs/installation_and_usage.md ('the API-key will be saved for future use'), so it is disclosed, but the key is stored in plaintext and the CLI file is consumed without telling the user. No key is sent anywhere except the Flywheel instance the user configured.",
+   "suggestion": "Tell the user in the UI that the key is read from the CLI config and stored in fw_connect.json, and restrict file permissions on the written config.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "load_success may be unbound when loading a segmentation mask",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 1122,
+   "line_end": 1169,
+   "evidence": "if isSegmentation:\n    self.logger.debug(\"Loading segmentation\")\n    ma_node = slicer.util.loadSegmentation(ma_path)",
+   "explanation": "load_success is only assigned inside the else branch (lines 1148/1152). When the mask is a .seg.nrrd file, or when loadLabelVolume returns None, line 1169 `if not load_success:` raises UnboundLocalError, so loading a segmentation mask always fails and the exception propagates out of loadCase().",
+   "suggestion": "Initialise load_success = ma_node is not None before the branch, or check ma_node directly.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Deprecated `imp` module used for reload",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/IteratorFactory.py",
+   "line_start": 86,
+   "line_end": 89,
+   "evidence": "import imp\n\nf, filename, description = imp.find_module(packageName)\npackage = imp.load_module(packageName, f, filename, description)",
+   "explanation": "imp was removed in Python 3.12, so on newer Slicer builds the module's Reload button will raise ImportError. It is only triggered by onReload, so impact is limited to reloading.",
+   "suggestion": "Use importlib.reload on the submodules.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Network downloads and uploads run synchronously on the GUI thread",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 856,
+   "line_end": 857,
+   "evidence": "try:\n    qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)\n    if self.currentIdx is not None:\n        self.closeCase()",
+   "explanation": "loadCase() downloads NIfTI files from Flywheel and save_mask_to_container() uploads them (line 1484) while only a wait cursor is shown; the GUI is frozen for the duration of each transfer and there is no progress reporting or cancellation. For large images this makes Slicer look hung.",
+   "suggestion": "Run the transfers in a CLI module or a worker thread with progress, or at least call slicer.app.processEvents() between cases.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Undeclared runtime dependency on the flywheel SDK",
+   "file": "FlywheelCaseIterator/FlywheelCaseIteratorLib/CsvFWTableIterator.py",
+   "line_start": 34,
+   "line_end": 34,
+   "evidence": "import flywheel",
+   "explanation": "The module imports the flywheel SDK at import time, but nothing in CMakeLists.txt, the catalog entry or required_modules.json declares or installs it. If the SDK is not already present in Slicer's Python environment, the module fails to load with ModuleNotFoundError.",
+   "suggestion": "Declare the dependency (e.g. in required_modules.json with a pinned version) and install it on demand with user confirmation, or document it as a prerequisite.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Registered unittest script contains no tests",
+   "file": "FlywheelCaseIterator/CMakeLists.txt",
+   "line_start": 32,
+   "line_end": 32,
+   "evidence": "slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "FlywheelCaseIterator.py defines no unittest.TestCase subclass, so the registered ctest does nothing and gives a false impression of test coverage; Testing/Python/CMakeLists.txt has its test line commented out.",
+   "suggestion": "Add a real test class or remove the registration.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Documentation is stale relative to the code",
+   "file": "docs/installation_and_usage.md",
+   "line_start": 53,
+   "line_end": 57,
+   "evidence": "1. Download the latest version of the extension package from the\n[Releases](https://drive.google.com/drive/folders/13MZ5DUShqhP9nc0hGGihKcKEBLiOBqTk?usp=sharing)\npage. Choose the one that matches your operating system and architecture:\n\n    - `31734-linux-amd64-FlywheelCaseIterator-gitbe568e4-2023-05-01.tar.gz`",
+   "explanation": "The install guide still points users at a personal Google Drive folder for extension packages and README.md (lines 133-138) describes a fw_case_management folder that no longer exists (the code now depends on the pip package fw_pyqt_management). Users following the docs will look for files that are not there.",
+   "suggestion": "Update the docs to the Extension Manager workflow and the current module layout.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The fw-pyqt-management package (installed via pip at import) was not inspected: its contents, license and check_requirements() behaviour are unknown, so I could not verify what it installs or whether it pins/downgrades Slicer-bundled packages.",
+  "The flywheel SDK and its transitive dependencies were not inspected.",
+  "The exact source revision e23ba0dff8db72a3283e38000c4d1130442aa31f could not be resolved from this environment; the catalog entry uses scm_revision 'main', so the reviewed code is the snapshot provided, not a verified commit.",
+  "No build or runtime test was performed; findings about load_success and imp are from reading the code."
+ ],
+ "questions_for_author": [
+  "Why is fw-pyqt-management installed at module import rather than on demand with user confirmation, and what does check_requirements() do to Slicer's bundled packages?",
+  "Is the eval() at CsvFWTableIterator.py:954 intentional, given ast.literal_eval is already used at line 910?",
+  "Should closeCase() really remove every scalar volume and segmentation node in the scene, and should 'Connect Flywheel' clear the whole scene without a prompt?"
+ ]
+}

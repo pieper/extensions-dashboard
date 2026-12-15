@@ -1,0 +1,215 @@
+{
+ "purpose": "DatabaseInteractor is a Slicer scripted module that logs into a remote DCBIA/ClusterPost web server, browses and downloads morphological data collections and attachments into local folders, uploads patient files back, and can poll the server for queued CLI jobs and run them locally. It is for orthodontic and craniofacial research groups that use that server.",
+ "summary": "The module is functional in scope, but I found several issues that need fixing before admission. The catalog entry supplied is empty `{}`, and no LICENSE file appears in the file listing, so distribution terms and the source revision cannot be verified. TLS certificate verification is disabled on every request, which sends login credentials over unverified connections. Live-looking credentials are hard-coded in test code. Once connected, the module runs jobs dictated by the remote server on the user's machine, and server-supplied file names are used unsanitised in local paths. I did not verify the upstream repository or revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I read all Python files in the module (DatabaseInteractor.py, DatabaseInteractorLib.py, ClusterpostLib.py). Concerns are TLS verification disabled, hard-coded credentials in tests, and server-driven local execution with unsanitised server-supplied file names. No obfuscation or telemetry was found, and the server is the module's advertised purpose."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "DatabaseInteractorLib.py line 2 mutates sys.path with a generic 'requests/' path at import. The module does not install packages, and requests and vtk are imported from Slicer's own environment. The exit() method rewires other modules' ApplyPushButton connections."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "The catalog entry is `{}`, so scm_url, scm_revision and build_dependencies could not be checked. The module CMake lists three Python scripts and three icons, which I could not verify exist (only three files are listed under Resources/Icons). The root CMakeLists uses EXTENSION_DEPENDS \"NA\"."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The file listing shows no LICENSE or COPYING file in the repository root or the module folder, and the root CMakeLists.txt has no license field. Distribution permission cannot be established from the provided material."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several defects: xrange (Python 2) is used at line 957, which fails on Python 3. Line 1307 calls slicer.util.loadTrandform, which does not exist. Blocking network calls and blocking subprocess.communicate run on the GUI thread. Line 58 uses eval on a constructed string. onDownloadButton can use an undefined documentId."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The helpText describes the server only. acknowledgementText says \"To be completed.\" The test module is commented out in Testing/Python/CMakeLists.txt, and the in-module tests need a live localhost server. No user documentation or sample data is included."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file or license terms found in the extension source",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 30,
+   "evidence": "project(DatabaseInteractor)\n\nset(DatabaseInteractor_VERSION_MAJOR 1)",
+   "explanation": "The file listing shows no LICENSE file, and the CMake metadata has no license field. Without explicit terms, redistribution of the extension through the index cannot be confirmed as permitted. This must be resolved before admission.",
+   "suggestion": "Add a LICENSE file in the source repository root with an OSI or equivalent license, and state it in the extension metadata.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "Catalog entry supplied for review is empty",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "{}",
+   "explanation": "The catalog entry has none of the required fields ($schema, category, scm_url), so the index cannot fetch or build the extension. The source revision I reviewed (1b2757a8...) could not be tied to a catalog entry.",
+   "suggestion": "Provide a valid catalog entry with scm_url, scm_revision, category and build settings that match the source repository.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "TLS certificate verification disabled for all server traffic, including login",
+   "file": "DatabaseInteractor/DatabaseInteractorLib.py",
+   "line_start": 277,
+   "line_end": 279,
+   "evidence": "response = requests.post(url=self.server + 'auth/login', data=json.dumps(payload),\n                                       headers={'alg': 'HS256', 'typ': 'JWT'}, verify=False)",
+   "explanation": "verify=False is used on every request, so the email and password and the bearer token are sent without server authentication. A network attacker could impersonate the server, capture credentials, and feed the module malicious jobs or files. The same applies to ClusterpostLib.getUser (line 30), which passes verify=False explicitly.",
+   "suggestion": "Remove verify=False and use the default certificate verification, or expose a clearly labelled option that defaults to verification enabled.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Hard-coded credentials for named accounts in test code",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1402,
+   "line_end": 1404,
+   "evidence": "server = 'http://localhost:8180/'\n        user = 'clement.mirabel@gmail.com'\n        password = 'Password1234'",
+   "explanation": "The test module contains a plaintext username and password. A second set of credentials, for algiedi85@gmail.com, also appears in the test code (line 1567-1568). These credentials are committed to a public repository and may grant access to a real account. Anyone could reuse them.",
+   "suggestion": "Remove the credentials from the source and read them from environment variables or a local, untracked config. Rotate the exposed passwords.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Server-supplied job names and attachment names used in local file paths without sanitisation",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1195,
+   "line_end": 1196,
+   "evidence": "for attachment in job[\"_attachments\"]:\n                self.ClusterpostLib.getAttachment(job[\"_id\"], attachment, os.path.join(jobpath, attachment))",
+   "explanation": "The attachment names and output names come from the remote server's job JSON. os.path.join with a name containing '../' or an absolute path escapes jobpath, so the module writes files at arbitrary locations the Slicer process can access (line 1217 has the same issue with output[\"name\"]). A compromised or malicious server could overwrite user files.",
+   "suggestion": "Use os.path.basename on all server-supplied names and verify the resolved path stays inside jobpath before writing.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Module executes server-dictated local CLI jobs automatically on a timer after Connect",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1160,
+   "line_end": 1162,
+   "evidence": "jobs = self.ClusterpostLib.getJobs(jobstatus='QUEUE')\n        if jobs:\n            self.runJob(jobs[0])",
+   "explanation": "After the user presses Connect in the 'Auto compute tasks' panel, the module polls the server, takes the first QUEUE job, and runs the named Slicer CLI module with server-supplied parameters through subprocess.Popen (line 1228). The user is not asked to confirm each job, and the run happens on the GUI thread. Users may not realise that their machine will run server-chosen work.",
+   "suggestion": "Require per-job confirmation, show the command before execution, restrict executables to an explicit allowlist, and document this behaviour in the help text.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Authentication token stored in plaintext in the shared temporary folder",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 55,
+   "line_end": 56,
+   "evidence": "self.tokenFilePath = os.path.join(slicer.app.temporaryPath, 'user.slicer_token')\n        self.serverFilePath = os.path.join(slicer.app.temporaryPath, 'user.slicer_server')",
+   "explanation": "The bearer token is written as plain text to a fixed, predictable path in the temporary directory (line 510-512). Other local users or processes can read it while the token is valid. The file is only emptied on disconnect, not removed.",
+   "suggestion": "Store the token in the user's Slicer settings or the OS keyring, use owner-only file permissions, and delete the file on disconnect.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Python 2 xrange used in Python 3 code, so the job-creation path fails",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 957,
+   "line_end": 958,
+   "evidence": "for groupIndex in xrange(0, node.GetNumberOfParameterGroups()):\n                  for parameterIndex in xrange(0, node.GetNumberOfParametersInGroup(groupIndex)):",
+   "explanation": "xrange does not exist in Python 3, which Slicer uses. The 'Create a task' flow (createJobFromModule) raises NameError whenever a CLI node is present.",
+   "suggestion": "Replace xrange with range.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Misspelled Slicer API call for transforms",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1306,
+   "line_end": 1307,
+   "evidence": "if extension in transformExtensions:\n                slicer.util.loadTrandform(filepath)",
+   "explanation": "slicer.util has no loadTrandform, so downloading a transform file raises AttributeError and the file is not loaded.",
+   "suggestion": "Use slicer.util.loadTransform.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "eval used to build a module path string",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 58,
+   "line_end": 58,
+   "evidence": "scriptedModulesPath = eval('slicer.modules.%s.path' % self.moduleName.lower())",
+   "explanation": "The string is built from a constant, so there is no injection today. Still, eval is unnecessary and a poor pattern. It can be replaced with getattr(slicer.modules, ...).path.",
+   "suggestion": "Replace with getattr(slicer.modules, self.moduleName.lower()).path.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Generic sys.path mutation at import time",
+   "file": "DatabaseInteractor/DatabaseInteractorLib.py",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)),'requests/'))",
+   "explanation": "The module adds a 'requests/' directory to the global sys.path at import. No such bundled directory is listed, so the line appears to be a leftover, but if the directory is ever added it would shadow the Slicer-provided requests package for all extensions.",
+   "suggestion": "Remove the line. Slicer already provides requests.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Blocking network and subprocess work on the GUI thread without progress",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1228,
+   "line_end": 1230,
+   "evidence": "p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n                out, err = p.communicate()",
+   "explanation": "Long CLI runs and many requests block the Qt event loop, freezing Slicer. Errors from requests calls (e.g., r.json() on a non-JSON response) can also raise unhandled exceptions in the GUI callbacks.",
+   "suggestion": "Move job execution and downloads to a worker thread with progress reporting, and handle non-JSON responses.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Documentation and tests are thin",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 24,
+   "line_end": 26,
+   "evidence": "self.parent.acknowledgementText = \"\"\"\n      To be completed.",
+   "explanation": "The acknowledgements are unfinished. The only test module (Testing/Python/CMakeLists.txt) is commented out, and the in-module tests require a live server with hard-coded accounts, so there are no offline tests.",
+   "suggestion": "Complete the acknowledgements and documentation, add offline unit tests with mocked HTTP, and remove the hard-coded credentials.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The upstream repository at the stated commit was not fetched; I reviewed only the files supplied in the prompt.",
+  "Resources/Icons contents, including ArrowLeft.png and ArrowRight.png referenced by CMake, were not verified.",
+  "The catalog entry (scm_url, scm_revision, build_dependencies) was not provided and could not be checked.",
+  "Server-side behaviour and the security of the remote host at the AWS address were not inspected.",
+  "No tests or CI results were available; nothing was executed."
+ ],
+ "questions_for_author": [
+  "Why is verify=False used everywhere, and can certificate verification be enabled for the production server?",
+  "Which license applies to the source repository, and can a LICENSE file be added?",
+  "Can the hard-coded test credentials be removed and rotated?",
+  "Should the Auto compute feature require explicit per-job confirmation before running local executables?"
+ ]
+}

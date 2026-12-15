@@ -1,0 +1,239 @@
+{
+ "purpose": "A Slicer module that logs a user into a CouchDB/Clusterpost server (the DCBIA-OrthoLab pilot-study website) to browse, download and upload patient collections, and that can also turn the user's Slicer instance into a compute node executing queued CLI jobs from that server. It is aimed at researchers collaborating on that specific pilot study.",
+ "summary": "The extension is a client for one specific research server and is Apache-2.0 licensed with a usable catalog entry. The serious problem is the \"Auto compute tasks\" feature: it polls the server for queued jobs and executes them locally, building filesystem paths directly from server-supplied strings (`job[\"_id\"]`, attachment names, output names) with no sanitisation, so a hostile or compromised job can delete or overwrite arbitrary files on the volunteer's machine. All HTTPS requests also disable certificate verification while sending the user's email/password and bearer token. Several Python-2 leftovers (`xrange`, `loadTrandform`) break advertised features. Needs fixes before distribution.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "runJob() (DatabaseInteractor.py:1170-1221) derives rmtree/open/getAttachment target paths from server-controlled job fields with no path sanitisation, and every request uses verify=False while sending credentials and bearer tokens (DatabaseInteractorLib.py:278-279, ClusterpostLib.py:14). Test code also commits real account passwords."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No packages are installed and nothing runs at Slicer startup; the only side effect is a sys.path.append of a non-existent local 'requests/' directory at import of DatabaseInteractorLib.py:2, which is harmless but sloppy."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists installs all three imported Python files and the three icon resources, and EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies. However DatabaseInteractor/CMakeLists.txt:30 registers the module's unittest as a ctest, and that test requires a live server at http://localhost:8180 and downloads data over HTTP, so it will fail on the build machine."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "License.txt is the full Apache License 2.0 with 'Copyright 2016 University of North Carolina , Chapel Hill.' (line 190); it permits redistribution of the extension. No bundled third-party code, weights or datasets are committed."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Python-2 leftovers break advertised features (xrange at DatabaseInteractor.py:957-958, slicer.util.loadTrandform at 1307), the collection download writes str chunks to a binary file (624/632-634), the polling QTimer is never stopped on module close, and subprocess.Popen runs on the GUI thread with no progress reporting."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md explains the panels and the required account, but helpText is 'To be completed.', there is no tutorial or sample data, no clinical-use disclaimer, and the module is only usable against one specific pilot-study server."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Server-controlled job fields are used as filesystem paths: arbitrary file deletion and overwrite on the client",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1170,
+   "line_end": 1173,
+   "evidence": "        jobpath = os.path.join(slicer.app.temporaryPath, job[\"_id\"])\n        if os.path.exists(jobpath):\n            shutil.rmtree(jobpath)\n        os.makedirs(jobpath)",
+   "explanation": "When the user clicks Connect in the 'Auto compute tasks' panel, overflow() (line 1160-1162) fetches any job with status QUEUE from the server and runJob() executes it. job[\"_id\"] comes straight from the server JSON and is joined onto the temp path; an _id such as '../../..' makes shutil.rmtree delete a directory outside the temp folder. The same pattern recurs at line 1196 (getAttachment writes the downloaded body to os.path.join(jobpath, attachment), and ClusterpostLib.getAttachment opens that filename with 'wb' at ClusterpostLib.py:92) and at line 1217 (open(os.path.join(jobpath, output[\"name\"]), 'w+') truncates an arbitrary file). Any user with an account on the same server can therefore queue a job that deletes or overwrites files on the machine of whoever volunteers as a compute node, with no confirmation prompt. The command itself is also assembled entirely from server data (lines 1184-1192) and run with subprocess.Popen at line 1228.",
+   "suggestion": "Reject job ids, attachment names and output names that are not plain basenames (e.g. require os.path.basename(x) == x and no '..'), resolve every path and assert it stays under jobpath before any rmtree/open, and ask the user to confirm each job before executing it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "TLS certificate verification disabled for all requests, including login and bearer-token calls",
+   "file": "DatabaseInteractor/DatabaseInteractorLib.py",
+   "line_start": 278,
+   "line_end": 279,
+   "evidence": "            response = requests.post(url=self.server + 'auth/login', data=json.dumps(payload),\n                                     headers={'alg': 'HS256', 'typ': 'JWT'}, verify=False)",
+   "explanation": "Every call in DatabaseInteractorLib.py passes verify=False (lines 19, 30, 41, ..., 299), and ClusterpostLib.py defaults self.verify = False (line 14) and hardcodes verify=False in getUser (line 30). The user's email and password (line 274) and the JWT bearer token are therefore sent over connections whose certificate is never checked, so anyone able to intercept traffic (public Wi-Fi, hostile network) can read the credentials and the token and impersonate the user against the database. The module's own help text points users at an EC2 server on port 8180, encouraging exactly this usage.",
+   "suggestion": "Default to verify=True and let the user opt out explicitly (with a visible warning) only for a self-signed server; never disable verification for the login request.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Real account passwords committed in the test code",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1402,
+   "line_end": 1404,
+   "evidence": "        server = 'http://localhost:8180/'\n        user = 'clement.mirabel@gmail.com'\n        password = 'Password1234'",
+   "explanation": "The test class hardcodes a login and password (also 'algiedi85@gmail.com' / '123Algiedi!' at lines 1567-1568). These are published in a public repository and appear to be real credentials for the project's server; anyone can reuse them. They also make the tests depend on a live server.",
+   "suggestion": "Remove the credentials from the source and read them from environment variables or a local, untracked config; rotate the exposed passwords.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Bearer token persisted in plaintext in the temp folder and silently reused on module open",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 457,
+   "line_end": 465,
+   "evidence": "        if os.path.exists(self.tokenFilePath):\n            file = open(self.tokenFilePath, 'r')\n            first_line = file.readline()\n            self.DatabaseInteractorLib.getServer(self.serverFilePath)\n            if first_line != \"\":",
+   "explanation": "On login the JWT is written to slicer.app.temporaryPath/user.slicer_token (lines 510-512) with default file permissions, and the server URL to user.slicer_server. Whenever the module widget is opened, an existing token is loaded and used to reconnect and list collections without asking the user. On a shared workstation another local user can read the token file and reuse the session; the file is only emptied on explicit Disconnect (lines 555-556).",
+   "suggestion": "Store the token with owner-only permissions (or not at all), and require an explicit confirmation before reusing a stored token.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "eval() of a hardcoded module name is harmless",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 57,
+   "line_end": 58,
+   "evidence": "        self.moduleName = 'DatabaseInteractor'\n        scriptedModulesPath = eval('slicer.modules.%s.path' % self.moduleName.lower())",
+   "explanation": "The automatic check flagged this, but self.moduleName is a literal constant set one line above, so no user or network input reaches eval(). It is a style problem, not an injection path.",
+   "suggestion": "Replace with getattr(slicer.modules, self.moduleName.lower()).path.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test downloads sample data over plain HTTP",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1520,
+   "line_end": 1522,
+   "evidence": "        downloads = (\n            ('http://slicer.kitware.com/midas3/download?items=5767', 'FA.nrrd'),\n        )",
+   "explanation": "The test fetches FA.nrrd over unencrypted HTTP and then loads it into the scene (test_getAttachment, line 1489). The URL is the conventional Slicer sample-data host, so this looks like copied boilerplate rather than anything malicious, but the file is fetched without integrity checking and could be tampered with in transit.",
+   "suggestion": "Use https:// for the download, or ship the test data with the test.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path modified at import with a directory that does not exist",
+   "file": "DatabaseInteractor/DatabaseInteractorLib.py",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "import os,sys\nsys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)),'requests/'))\nimport requests",
+   "explanation": "Importing DatabaseInteractorLib appends a non-existent 'requests/' subfolder of the extension to the global sys.path. No package is installed and the module is only imported when the widget is created, so the impact is small, but a leftover sys.path entry pointing into an extension folder is a bad habit and could shadow modules if that folder ever appears.",
+   "suggestion": "Delete the sys.path.append line; Slicer already bundles requests.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Registered ctest requires a live server on localhost:8180 and will fail on the build machine",
+   "file": "DatabaseInteractor/CMakeLists.txt",
+   "line_start": 26,
+   "line_end": 30,
+   "evidence": "if(BUILD_TESTING)\n\n  # Register the unittest subclass in the main script as a ctest.\n  # Note that the test will also be available at runtime.\n  slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "The registered test immediately tries to log in to 'http://localhost:8180/' (DatabaseInteractor.py:1402) and later to a Clusterpost server on the same port (line 1541). On the extension build machine nothing listens there, so the test raises a connection error and the extension's test step reports failure for every build. The test also references slicer.modules.DatabaseInteractorWidget (line 1358), an attribute that does not exist, so it cannot pass even with a server present.",
+   "suggestion": "Skip the tests when the server is unreachable (or gate them behind an environment variable), and fix the widget lookup to slicer.modules.databaseinteractorwidget.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Python 2 xrange breaks the 'Create a task' feature",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 957,
+   "line_end": 958,
+   "evidence": "            for groupIndex in xrange(0, node.GetNumberOfParameterGroups()):\n                for parameterIndex in xrange(0, node.GetNumberOfParametersInGroup(groupIndex)):",
+   "explanation": "In current Slicer (Python 3) xrange is undefined, so createJobFromModule() raises NameError as soon as the user presses Apply on a CLI module in the task creator. The advertised 'Create a job based on a Slicer CLI to be run remotely' feature therefore cannot work.",
+   "suggestion": "Use range().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Typo slicer.util.loadTrandform makes transform files fail to load",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1306,
+   "line_end": 1307,
+   "evidence": "        if extension in transformExtensions:\n            slicer.util.loadTrandform(filepath)",
+   "explanation": "Downloaded attachments with a transform extension (.tfm, .mat, .nii, ...) hit an AttributeError instead of loading, so the download-and-load path fails for those files. The same function also calls slicer.util.loadFiducialList (line 1302), which no longer exists in recent Slicer.",
+   "suggestion": "Use slicer.util.loadTransform and slicer.util.loadMarkupsFiducialList.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Collection download writes text chunks into a binary file",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 624,
+   "line_end": 634,
+   "evidence": "                data = self.DatabaseInteractorLib.getAttachment(documentId, attachments, None).text\n                # Save the document\n                file = open(os.path.join(collectionPath, patientId, date[:10], '.DBIDescriptor'), 'w+')\n                json.dump(items, file, indent=3, sort_keys=True)\n                file.close()",
+   "explanation": "data is the decoded response text (str), and it is then written chunk-by-chunk into a file opened 'wb+' (lines 632-634), which raises TypeError in Python 3. 'Download entire collection' therefore cannot complete, and the .DBIDescriptor is rewritten once per attachment inside the loop.",
+   "suggestion": "Use response.content (bytes) or open the file in text mode, and write the descriptor once per patient/date.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Polling timer is never stopped when the module is closed",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 485,
+   "line_end": 495,
+   "evidence": "    def exit(self):\n        \"\"\" \n            Function used to reset the CLI widget when exiting the module \n        \"\"\"\n        print(\"-----------EXIT------------\")",
+   "explanation": "The widget overrides exit() rather than cleanup() and never calls self.timer.stop(). If Slicer does not invoke exit(), the QTimer created in setup() (lines 63-65) keeps firing after the module is closed, continuing to poll the server and launch jobs against a possibly destroyed widget.",
+   "suggestion": "Override cleanup(), stop the timer there, and restore the CLI Apply button connections.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Job execution blocks the GUI thread with no progress reporting",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 1228,
+   "line_end": 1229,
+   "evidence": "                p = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n                out, err = p.communicate()",
+   "explanation": "runJob() is called from the QTimer slot on the main thread and blocks in communicate() until the CLI finishes, freezing Slicer for the duration of the job, with no progress bar or cancel option. Long-running CLI jobs will make the application appear hung.",
+   "suggestion": "Run the job in a worker thread (e.g. slicer.util.launchConsoleProcess or a QThread) and report progress.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "documentId may be undefined in onDownloadButton",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 562,
+   "line_end": 567,
+   "evidence": "        for items in self.morphologicalData:\n            if \"_attachments\" in items:\n                for attachments in items[\"_attachments\"].keys():\n                    if attachments == self.downloadAttachmentSelector.currentText:\n                        documentId = items[\"_id\"]",
+   "explanation": "If the selected attachment name is not found in any document (e.g. the combo box still shows 'None'), documentId is never assigned and line 567 raises NameError instead of reporting the problem to the user. Errors throughout the module are printed to the console rather than shown in the UI.",
+   "suggestion": "Initialise documentId = None, check it before use, and surface failures with slicer.util.errorDisplay.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Documentation is incomplete and the module is tied to one pilot server",
+   "file": "DatabaseInteractor/DatabaseInteractor.py",
+   "line_start": 21,
+   "line_end": 26,
+   "evidence": "        self.parent.helpText = \"\"\"\n    For users using the amazon web service Website developed by Clement Mirabel and Juan Prieto for Lucia Cevidanes project, the server address should be 'https://ec2-52-42-49-63.us-west-2.compute.amazonaws.com:8180/'. If you have any issue connecting, contact juanprieto@gmail.com or clement.mirabel@gmail.com.\n    \"\"\"\n        self.parent.acknowledgementText = \"\"\"\n    To be completed.",
+   "explanation": "The in-application help is a single sentence pointing at a specific EC2 instance and the acknowledgement text is a placeholder. README.md describes the panels but there is no tutorial, no sample data, and no statement about clinical use or about the fact that the 'Auto compute tasks' panel executes jobs from the server on the user's machine. A new user cannot tell what the module will do to their data or their computer.",
+   "suggestion": "Complete the help text, document the auto-compute feature and its risks explicitly, and add a short tutorial.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The exact commit 1b2757a8feaf5c7aff3534acdf9910ecc46874fc could not be resolved against the GitHub repository (no network access), so I reviewed the file contents supplied in the prompt.",
+  "The server-side API (Clusterpost/DCBIA endpoints) was not inspected; I could not verify what job fields the server actually returns or whether it sanitises them.",
+  "The binary PNG files were not inspected.",
+  "Whether Slicer calls ScriptedLoadableModuleWidget.exit() in the targeted Slicer version was not verified from Slicer source."
+ ],
+ "questions_for_author": [
+  "Does the server validate job _id, attachment names and output names, or can any account holder queue a job with arbitrary values? The client currently trusts them as path components.",
+  "Why is certificate verification disabled for every request, including the login that sends the user's password?",
+  "Are the credentials in the test class (clement.mirabel@gmail.com / Password1234, algiedi85@gmail.com / 123Algiedi!) real accounts? If so, they should be rotated and removed from the repository."
+ ]
+}

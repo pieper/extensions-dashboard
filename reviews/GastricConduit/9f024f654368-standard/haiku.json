@@ -1,0 +1,151 @@
+{
+ "purpose": "GastricConduit is a Slicer scripted module that runs a Dataset003 fold-5 nnU-Net model (via the NNUNet extension) to segment the post-esophagectomy gastric conduit on chest CT, then reports the mask volume in cm³. It is aimed at researchers and clinical teams evaluating this segmentation.",
+ "summary": "The module is small, readable, and includes the CMake file list, an MIT license, a research-use disclaimer, and tests for the pure-Python helpers. I found no malicious or concealed behavior and no network exposure beyond the weight download. The main problems are in runtime behavior. Apply downloads an unpinned 'latest release' zip with no checksum, and nnU-Net checkpoints are pickle-based. Choosing an existing segmentation node silently replaces all of its segments with the new result. The module's own test is a placeholder. I rate the entry as needs fixes, not blocking, because the weights come from the author's own release.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected download.py, widget.py, and GastricConduit.py. Weights are fetched at Apply time from the 'latest' GitHub release, with no hash or signature check, then extracted and loaded as a PyTorch checkpoint (pickle-based). The source is the author's own repository, so this is a supply-chain and deserialization risk rather than evidence of malice."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Nothing is installed at import or startup. On Apply, the module calls the NNUNet extension's setupPythonRequirements() (widget.py line 562). That is user-initiated, but I could not inspect SlicerNNUNet to confirm what it installs or whether it asks first. No torch is installed directly, and no Qt or VTK is bundled."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "I compared the CMake MODULE_PYTHON_SCRIPTS list (GastricConduit/CMakeLists.txt lines 3-26) with the files in GastricConduitLib/ and Testing/, and every file is listed. EXTENSION_DEPENDS 'NNUNet' matches build_dependencies. The catalog revision is the branch 'main', which is a reproducibility weakness but not a defect."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "The code is MIT (LICENSE.txt). The model weights are downloaded from a GitHub release with no license or data-provenance statement in the repository, so redistribution terms for the trained model are unclear."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "widget.py _load_results uses existing.Copy(node) on a user-selected segmentation node, which replaces that node's existing segments without confirmation. Other problems: the scene-close observer is never removed, inference runs on the GUI thread with waitForSegmentationFinished, and several failures are swallowed by bare except blocks."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README gives install steps, the expected weight layout, and a research-use disclaimer. The only Slicer test (GastricConduitTest.runTest) just shows a message and tests nothing. The unit tests need pytest outside Slicer. There is no sample data or validation report for the model."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Applying to an existing segmentation silently overwrites all of its segments",
+   "file": "GastricConduit/GastricConduitLib/widget.py",
+   "line_start": 436,
+   "line_end": 441,
+   "evidence": "if existing is not None:\n    name = existing.GetName()\n    existing.Copy(node)",
+   "explanation": "When the user picks an existing segmentation in the selector, the module copies the new inference result over it. Any manual segments or edits in that node are lost, with no confirmation. The data is in the scene rather than on disk, so this is data loss and not a file-level safety issue.",
+   "suggestion": "Add a new segment to the existing node, or ask for confirmation before Copy. Alternatively, create a new segmentation whenever the user has edits in the selected one.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Unpinned 'latest release' weight download, extracted and loaded without checksum",
+   "file": "GastricConduit/GastricConduitLib/widget.py",
+   "line_start": 368,
+   "line_end": 372,
+   "evidence": "expected = latest_release_asset_url() or DEFAULT_RELEASE_ASSET",
+   "explanation": "The download URL is the first asset of whatever the GitHub 'latest' release is at the time of Apply. download.py extracts the zip with zf.extractall(dest) and never checks a hash. nnU-Net then loads checkpoint_final.pth, which is a pickle-based PyTorch file, so a replaced or compromised release would execute code in the user's Slicer. The module does prompt the user before replacing weights that are outdated. The risk is limited to the author's own repository, but the dependency is not pinned.",
+   "suggestion": "Pin a specific release tag and asset URL with a SHA-256 check before extraction. Load checkpoints with weights_only where nnU-Net supports it, or document the trust assumption to users.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Network call to GitHub API made on Apply without a disclosure",
+   "file": "GastricConduit/GastricConduitLib/download.py",
+   "line_start": 56,
+   "line_end": 59,
+   "evidence": "with urllib.request.urlopen(req, timeout=timeout_s) as resp:",
+   "explanation": "On every Apply, latest_release_asset_url() contacts api.github.com with a custom User-Agent. This sends no image data, but it is an undisclosed outbound request. It is also not checked against the URL that is later downloaded.",
+   "suggestion": "Mention the network access in the README and the panel, or use a pinned URL and drop the API call.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Scene-close observer is never removed and there is no cleanup hook",
+   "file": "GastricConduit/GastricConduitLib/widget.py",
+   "line_start": 177,
+   "line_end": 179,
+   "evidence": "self.sceneCloseObserver = slicer.mrmlScene.AddObserver(",
+   "explanation": "The observer is added in _build_ui, and nothing removes it when the panel is destroyed or reloaded. Repeated module reloads will accumulate observers that call into stale widgets.",
+   "suggestion": "Remove the observer in a cleanup() method on the module widget, and call that method on reload.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Slicer test is a placeholder and does not assert anything",
+   "file": "GastricConduit/GastricConduit.py",
+   "line_start": 54,
+   "line_end": 58,
+   "evidence": "slicer.util.delayDisplay(\"GastricConduit module loaded. CLI tests: pytest GastricConduit/Testing -q\")",
+   "explanation": "The in-Slicer test only shows a message. The real tests need pytest outside Slicer. Slicer's CTest run therefore gives no evidence that the module works, and the widget and inference path are untested.",
+   "suggestion": "Add a Slicer test that loads a small synthetic volume and checks the volume and segment-handling logic in the running application.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Model weights have no stated license or data-provenance terms",
+   "file": "README.md",
+   "line_start": 33,
+   "line_end": 34,
+   "evidence": "First Apply downloads the weights (`Dataset003_GastricConduit_fold5.zip`) from this repo's GitHub Releases",
+   "explanation": "The MIT license covers the code, but the weights are a separate artifact trained on clinical CT. The repository does not say what license the weights carry or what data they were trained on, so users and redistributors cannot tell whether they may use or share them.",
+   "suggestion": "Add a license statement and a short provenance note (training data source, consent or de-identification) for the released weights.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "Python packages are installed through NNUNet's install logic on each Apply",
+   "file": "GastricConduit/GastricConduitLib/widget.py",
+   "line_start": 558,
+   "line_end": 562,
+   "evidence": "return bool(logic.setupPythonRequirements())",
+   "explanation": "Installing Python requirements happens only after the user clicks Apply, not at import. I could not check SlicerNNUNet's setupPythonRequirements for its package list, pins, or confirmation prompts, so the effect on the shared environment is unverified.",
+   "suggestion": "Confirm in the NNUNet extension documentation that the install does not change Slicer-bundled packages. The module should not add its own installs.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry points at branch 'main' rather than a fixed revision",
+   "file": "CMakeLists.txt",
+   "line_start": 8,
+   "line_end": 10,
+   "evidence": "set(EXTENSION_DESCRIPTION \"Automatic gastric conduit segmentation on post-esophagectomy chest CT, with on-panel volume.\")",
+   "explanation": "The catalog entry uses scm_revision 'main', so the code a user installs can change without any index update. This is a reproducibility point, not a blocking defect.",
+   "suggestion": "Pin scm_revision to a reviewed commit or release tag once the extension is accepted.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The live GitHub repository at scm_url and whether commit 9f024f6 matches the reviewed files. I worked only from the file contents supplied in the prompt.",
+  "The NNUNet / SlicerNNUNet extension code, including its install logic, the Parameter and SegmentationLogic classes, and whether nnU-Net loads checkpoints with weights_only=False.",
+  "The GitHub release assets (Dataset003_GastricConduit_fold5.zip) and their contents, including whether the checkpoint is pickle-based and whether any hash is published.",
+  "Whether the module runs in Slicer. No build or Slicer run was done, and no CI report was provided.",
+  "The model's accuracy and validation data. The repository has no evaluation report.",
+  "The Screenshots/1.png binary and the Resources/Icons file contents."
+ ],
+ "questions_for_author": [
+  "Should selecting an existing segmentation node really replace all of its segments (widget.py line 438), or should the new result be added as a separate segment?",
+  "Can the weight zip be pinned to a fixed release tag and SHA-256, instead of the 'latest' release asset?",
+  "What license applies to the released model weights, and what data was it trained on?",
+  "Does the nnU-Net checkpoint load use weights_only=False? If so, what is the trust model for downloaded weights?"
+ ]
+}

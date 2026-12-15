@@ -1,0 +1,188 @@
+{
+ "purpose": "DSCMRIAnalysis is a C++ command-line module (plus a static PkSolver library) that computes perfusion maps (rCBV/AUC, rCBF, MTT, K1/K2 leakage, bolus arrival time, R-squared) from 4D DSC-MRI multi-volume images, for researchers and clinicians doing brain-tumour perfusion analysis in 3D Slicer.",
+ "summary": "Pure C++ CLI extension: no network, no telemetry, no Python/pip, no file deletion, so safety and environment look clean. However the repository has no license file and no license headers on the CLI sources (only a dangling reference to a copyright file that is not in the repo), so distribution permission is unclear. Soundness has real defects: unvalidated ConstantBAT indexes cause out-of-bounds reads, the prescribed-AIF interpolation dereferences past the end of its vectors, and the documented R-squared masking is dead code. Packaging is mostly fine but uses cmake_minimum_required(2.8.7) and a duplicated source entry. Do not merge yet: license terms must be added.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected all 14 files: no network calls, no sockets, no telemetry, no eval/exec/pickle, no downloads, no deletion of user files; outputs are written only to user-chosen paths (CLI/DSCMRIAnalysis.cxx:395-481). Memory-safety defects found are ordinary bugs and are filed under soundness."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No Python at all: CMakeLists.txt only builds a static library and a Slicer CLI; no pip, no site-packages, no sys.path or environment changes, no monkey-patching, nothing runs at Slicer startup."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs the CLI via SEMMacroBuildCLI and PkSolver is statically linked, and no EXTENSION_DEPENDS is needed since build_dependencies is empty; but cmake_minimum_required(VERSION 2.8.7) is deprecated (hard error with CMake 4) and CLI/CMakeLists.txt lists itkSignalIntensityToConcentrationImageFilter.h twice while omitting the .hxx files."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "No LICENSE/COPYING file exists in the repository, CLI/DSCMRIAnalysis.xml has an empty <license/> element, and the CLI sources carry no copyright header; PkSolver/PkSolver.h:5-6 only points to 'Doc/copyright/copyright.txt or http://www.slicer.org/copyright/copyright.txt', which is not present in the repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read all CLI filters and PkSolver: the ConstantBAT parameter is used as an array index without bounds checks (PkSolver.cxx:305-312, 739-743), the prescribed-AIF interpolation tests the end iterator after dereferencing it (itkConcentrationToQuantitativeImageFilter.hxx:240, 761), and the R-squared masking described in the XML is never applied (rSquaredThreshold computed and unused, line 504)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md is a short description linking to old slicer.org/slicerWiki documentation (now dead), with no tests, no sample data and no clinical-use disclaimer despite the README claiming to 'Guide diagnosis, prognosis and therapy planning'; the CLI XML is otherwise complete and usable."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license terms anywhere in the repository",
+   "file": "CLI/DSCMRIAnalysis.xml",
+   "line_start": 9,
+   "line_end": 9,
+   "evidence": "<license/>",
+   "explanation": "The repository contains no LICENSE/COPYING file (file listing shows only CMakeLists.txt, README.md, a PNG logo and the CLI/PkSolver sources), the CLI XML declares an empty license element, and the CLI sources have no copyright header. The only pointer is to a copyright file that is not shipped. Without terms permitting redistribution, the extension cannot be offered to users through the catalog.",
+   "suggestion": "Add a LICENSE file (e.g. the Slicer BSD-style license) at the repository root, fill in the <license> element, and add SPDX/copyright headers to the CLI sources.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "PkSolver sources reference a copyright file that is not in the repository",
+   "file": "PkSolver/PkSolver.h",
+   "line_start": 3,
+   "line_end": 6,
+   "evidence": "Portions (c) Copyright 2009 Brigham and Women's Hospital (BWH) All Rights Reserved.\n\nSee Doc/copyright/copyright.txt\nor http://www.slicer.org/copyright/copyright.txt for details.",
+   "explanation": "PkSolver.h/.cxx state 'Portions (c) Copyright 2009 Brigham and Women's Hospital (BWH) All Rights Reserved' and defer the actual terms to Doc/copyright/copyright.txt or a slicer.org URL. Neither the referenced file nor any equivalent terms are present in the repository, so the redistribution terms for this BWH-derived code are not verifiable from the submission.",
+   "suggestion": "Include the referenced copyright/license text in the repository (or replace the header with the chosen license) so the terms are self-contained.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "ConstantBAT index used without bounds checks, causing out-of-bounds reads",
+   "file": "PkSolver/PkSolver.cxx",
+   "line_start": 304,
+   "line_end": 312,
+   "evidence": "float auc = 0.0f;\n  if(BATIndex>=signalSize) return auc;\n  ...\n  float targetTime = timeAxis[BATIndex]+aucTimeInterval; \n  ...\n  float tempTime = timeAxis[BATIndex+1];",
+   "explanation": "The user-settable ConstantBAT (XML default 1, no minimum/maximum) is used directly as BATIndex. area_under_curve/mean_transit_time/cerebral_blood_flow only guard BATIndex>=signalSize and then read timeAxis[BATIndex+1] and concentration[lastIndex+1]; with a negative or too-large value, or a BATIndex equal to the last frame, these read past the end of the per-voxel buffers. compute_s0_individual_curve likewise loops 'for (int i=0; i<ArrivalTime; i++)' over SignalY/SignalGradient with ArrivalTime = constantBAT, so a large ConstantBAT reads beyond the allocated signalSize arrays. This can crash Slicer or produce garbage maps for a plausible user input.",
+   "suggestion": "Clamp/validate ConstantBAT against the number of frames (both in the XML with minimum/maximum and in code), and guard BATIndex+1 / lastIndex+1 accesses.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Prescribed-AIF interpolation dereferences the end iterator",
+   "file": "CLI/itkConcentrationToQuantitativeImageFilter.hxx",
+   "line_start": 240,
+   "line_end": 255,
+   "evidence": "while (*ptitnext < *tit && ptitnext != m_PrescribedAIFTiming.end())\n          {\n          ++ptit;\n          ++ptitnext;\n          ...\n        if (ptitnext == m_PrescribedAIFTiming.end())\n          {\n          // we'll need to extrapolate (Case (3) from above)\n          ptitnext = ptit;\n          --ptit;",
+   "explanation": "In the interpolation loops the condition dereferences *ptitnext (resp. *t1itnext) before comparing it with the end iterator, and the 'extrapolate' branch then does --ptit / --pait, which is undefined when the iterator is already at begin(). With a prescribed AIF CSV whose timing does not cover the image timing (a normal case, since the CSV is user-supplied), this reads out of bounds and can crash or produce nonsense AIF values that silently corrupt every output map.",
+   "suggestion": "Check 'ptitnext != end()' before dereferencing, and guard the decrement against begin(); the same fix is needed in ResampleAIF (lines 761-776).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "R-squared masking described in the XML is never applied",
+   "file": "CLI/itkConcentrationToQuantitativeImageFilter.hxx",
+   "line_start": 502,
+   "line_end": 504,
+   "evidence": "rSquared = 1.0 - (SSerr / SStot);\n       \n        double rSquaredThreshold = 0.15;",
+   "explanation": "The XML documents that without the R-squared output the parameter volumes 'only contain the voxels where good fits were obtained', but rSquaredThreshold is computed and never used, and the m_MaskByRSquared branch writes the same values as the else branch. Users therefore get unmasked parameter maps while the documentation says otherwise, which matters for a quantitative clinical-research tool.",
+   "suggestion": "Apply the threshold (zero out voxels below it) or remove the misleading documentation and the dead variable.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Uninitialized 'status' and unchecked pk_solver return value",
+   "file": "CLI/itkConcentrationToQuantitativeImageFilter.hxx",
+   "line_start": 380,
+   "line_end": 395,
+   "evidence": "int status;\n            // Compute the bolus arrival time\n            if (m_BATCalculationMode == \"UseConstantBAT\")\n            ...\n          if (!status)\n            {\n            success = false;",
+   "explanation": "If BATCalculationMode is neither 'UseConstantBAT' nor 'PeakGradient' (e.g. an empty string from a scripted call), 'status' is read uninitialized at 'if (!status)'. Also the return value of pk_solver is ignored, so a failed optimization still yields K1/K2 values that are written to the output maps.",
+   "suggestion": "Initialize status = 0 and propagate pk_solver's boolean result into 'success'.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Division by zero when the AIF mask is empty or SStot is zero",
+   "file": "CLI/itkConcentrationToQuantitativeImageFilter.hxx",
+   "line_start": 823,
+   "line_end": 826,
+   "evidence": "for(long i = 0; i < numberOfSamples; i++)\n    {\n    averageAIF[i] /= (double)numberVoxels;\n    }",
+   "explanation": "CalculateAverageAIF divides by numberVoxels without checking that any voxel was selected, and rSquared divides by SStot which is zero for a constant time course. An empty AIF mask (easy to produce) yields NaN/inf AIF values that propagate into every output volume instead of an error message.",
+   "suggestion": "Raise an itkExceptionMacro when numberVoxels == 0 and guard the SStot division.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Global mutable state in PkSolver shared across threads",
+   "file": "PkSolver/PkSolver.cxx",
+   "line_start": 28,
+   "line_end": 31,
+   "evidence": "static itk::TimeProbesCollectorBase probe;\n\nint m_ConstantBAT;\nstd::string m_BATCalculationMode;",
+   "explanation": "m_ConstantBAT and m_BATCalculationMode are file-scope non-static globals in namespace itk, written by every pk_solver call from the threaded filter, and convert_signal_to_concentration reads them. With multiple threads this is a data race and also leaks state between calls; the values are only used to pick the S0 computation mode, so the effect is wrong S0 values rather than a crash.",
+   "suggestion": "Pass the BAT mode/constant explicitly to convert_signal_to_concentration instead of using globals.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Deprecated cmake_minimum_required and duplicated source entry",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "cmake_minimum_required(VERSION 2.8.7)",
+   "explanation": "Both CMakeLists.txt files require CMake 2.8.7, which current CMake (>=4.0) rejects with a hard error, so the extension may fail to configure on modern build machines. CLI/CMakeLists.txt also lists itkSignalIntensityToConcentrationImageFilter.h twice and omits the .hxx files from MODULE_SRCS (they are still pulled in via the headers, so this is cosmetic).",
+   "suggestion": "Raise the minimum CMake version to something supported (e.g. 3.16) and fix the duplicated/omitted source entries.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Documentation links are dead and there is no clinical-use disclaimer",
+   "file": "README.md",
+   "line_start": 6,
+   "line_end": 12,
+   "evidence": "See documentation at\n[DSC MRI Analyais Wiki](http://slicer.org/slicerWiki/index.php/Documentation/Nightly/Modules/DSC_MRI_Analysis)",
+   "explanation": "README.md and the CLI XML point to slicer.org/slicerWiki pages that no longer exist, there are no tests or sample data in the repository, and although the README says the tool can 'Guide diagnosis, prognosis and therapy planning' there is no disclaimer that the output is for research use. Users have no way to validate the module against a known dataset.",
+   "suggestion": "Update the documentation links, add a short usage section with sample data, and add a research-use-only disclaimer.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Dead code and debug output left in the sources",
+   "file": "PkSolver/PkSolver.cxx",
+   "line_start": 647,
+   "line_end": 650,
+   "evidence": "void compute_gradient_old (int signalSize, const float* SignalY, float* SignalGradient)\n{\n  typedef itk::Image<float, 1>   ImageType;",
+   "explanation": "compute_gradient_old, compute_s0_using_sumsignal_properties, pk_report/pk_clear and the CommandIterationUpdateLevenbergMarquardt observer (which prints to std::cout on gradient events) are unused or debug-only, and 'std::cout << \"Model type: \"' prints on every run. Not harmful, but noise in a shipped module.",
+   "suggestion": "Remove unused functions and debug printing, or route messages through ITK's logger.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the catalog entry's scm_revision: the entry pins 'master' (a moving branch) while the review was given commit 4383cff41448d36d29614fedb8dbcd9f4653433f; no network access to confirm the branch tip or that the commit exists.",
+  "Could not build the extension or run its tests, so compile-time issues (e.g. ITK 5 API compatibility of itk::MultiThreader, DynamicMultiThreadingOff, MakeOutput signature) are unverified.",
+  "Could not check whether the referenced slicer.org copyright page or the wiki documentation still exists (no network).",
+  "Did not inspect the binary DSC_logo_Resized.png beyond noting it is a 28 KB image used as the extension icon.",
+  "No CI/build dashboard results were available to confirm the extension builds on current Slicer versions."
+ ],
+ "questions_for_author": [
+  "Which license applies to this extension, and can a LICENSE file be added at the repository root (including the BWH copyright terms referenced in PkSolver.h)?",
+  "Should ConstantBAT be validated against the number of frames, and should the R-squared threshold of 0.15 actually be applied as the XML documentation describes?",
+  "Is the extension still maintained against current Slicer/ITK versions, given cmake_minimum_required(VERSION 2.8.7) and the dead wiki documentation links?"
+ ]
+}

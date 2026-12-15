@@ -1,0 +1,124 @@
+{
+ "purpose": "ExtraMarkups adds two custom markups node types to 3D Slicer: a \"Label\" node that draws an arrow with an editable text label, and a \"Shape\" node that draws primitive and VTK parametric shapes (sphere, ring, disk, tube, cone, cylinder, arc, ellipsoid, toroid, etc.) from control points placed in slice/3D views, with measurements and JSON scene persistence. It targets Slicer users who want annotated, measurable geometric overlays in scenes.",
+ "summary": "C++-only Slicer extension (two loadable modules, Label and Shape) with no Python, no network access, no downloads, no file I/O beyond Slicer's own JSON markups storage nodes, and no obfuscated or reviewer-directed content. Licensing is clear (CeCILL-B, BSD-style, plus BSD-3 headers in sources). Build files are conventional Slicer module CMake; the only oddity is that both VTKWidgets kits are built with SlicerMacroBuildModuleLogic (a copy-paste slip that still produces the expected library/export header). Soundness issues are ordinary bugs: a Shape node's shape type is forced to Sphere on every node-added event, and several Tube helpers dereference SplineWorld without a null check. No blocking safety, environment or licensing problems found.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for network, process, file and deserialization APIs: only Slicer's own JSON markups storage nodes are used (Label/MRML/vtkMRMLMarkupsLabelJsonStorageNode.cxx, Shape/MRML/vtkMRMLMarkupsShapeJsonStorageNode.cxx); no QProcess/system/popen, no sockets, no downloads, no eval/pickle, no file deletion. The only external URLs are documentation/icon links in CMakeLists.txt and README.md."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "The extension is pure C++ (no Python, no pip, no requirements), so it cannot alter Slicer's shared Python environment; CMakeLists.txt declares no dependencies (EXTENSION_DEPENDS \"NA\") and links only Slicer/VTK libraries. No global side effects at import/startup beyond registering the two markups node types in the module logic."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "Root CMakeLists.txt adds both Label and Shape subdirectories, and every source listed in the per-kit CMakeLists.txt exists; the .ui files referenced by Label/Widgets and Shape/Widgets CMakeLists exist. Two copy-paste slips: both VTKWidgets kits call SlicerMacroBuildModuleLogic instead of SlicerMacroBuildModuleVTKWidgets, and two .ui files (qMRMLMarkupsLabelOptionsWidget.ui, qMRMLMarkupsShapeOptionsWidget.ui) are committed but never built. Catalog entry (scm_url, scm_revision main, build_dependencies []) is consistent with EXTENSION_DEPENDS \"NA\"."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full CeCILL-B v1.0 text, which explicitly grants the right to distribute source and object code (Article 5.3.1) and is BSD-style permissive; README.md states the work as a whole is CeCILL-B. Individual sources carry BSD-3 (Oslo University Hospital) or Slicer BSD headers, which are compatible. No bundled third-party binaries, models or datasets."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure follows Slicer conventions (loadable modules, MRML nodes, JSON storage nodes, VTK widget representations, observers removed in ~vtkMRMLMarkupsShapeNode). However vtkSlicerShapeLogic::OnMRMLSceneNodeAdded unconditionally forces SetShapeName(Sphere) on every added Shape node, and several Tube helpers dereference SplineWorld without a null check; vtkMRMLMeasurementShape::ComputeArc also divides by the angle."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md and the per-module READMEs document each shape with screenshots, and the modules register options widgets into the Markups module so users can drive them from the standard UI. There are no automated tests, no sample data, and the Shape README links tutorial videos hosted on an external Yandex Disk; the module categories() return \"Testing.TestCases\" and the modules are hidden, which is unusual for a tier-3 utility."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Shape node type is unconditionally reset to Sphere whenever a Shape node is added to a scene",
+   "file": "Shape/Logic/vtkSlicerShapeLogic.cxx",
+   "line_start": 105,
+   "line_end": 131,
+   "evidence": "  if (!node->IsA(\"vtkMRMLMarkupsShapeNode\"))\n  {\n    return;\n  }\n  vtkMRMLMarkupsShapeNode * shapeNode = vtkMRMLMarkupsShapeNode::SafeDownCast(node);",
+   "explanation": "OnMRMLSceneNodeAdded runs for every Shape node added to the scene and ends with `shapeNode->SetShapeName(vtkMRMLMarkupsShapeNode::Sphere);` (line 130). SetShapeName also calls ForceSphereMeasurements(), which calls RemoveAllMeasurements() and rebuilds the measurement list. For a normal file load the JSON storage node reads shapeName afterwards and overwrites it, but any path that adds an already-configured node to a scene (scene snapshot restore/undo, copy-paste of a node, import into another scene) silently converts the user's Cone/Tube/Ellipsoid into a Sphere and discards its measurements. The reset is unconditional and not guarded by a 'default value' check like the Label logic uses for its label text.",
+   "suggestion": "Only apply the default when the node still has its constructor value (e.g. `if (shapeNode->GetShapeName() == vtkMRMLMarkupsShapeNode::ShapeName_Last) { shapeNode->SetShapeName(vtkMRMLMarkupsShapeNode::Sphere); }`), mirroring the pattern used in vtkSlicerLabelLogic::OnMRMLSceneNodeAdded for the label text.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Tube helpers dereference SplineWorld without a null check",
+   "file": "Shape/MRML/vtkMRMLMarkupsShapeNode.cxx",
+   "line_start": 1055,
+   "line_end": 1060,
+   "evidence": "  double splineMiddlePoint[3] = { 0.0 };\n  vtkIdType id = this->SplineWorld->FindPoint(middlePoint);\n  // Closest point on spline to calculated middle point.\n  // NB : if the spline is a ball of wool, result is not predictable.\n  this->SplineWorld->GetPoint(id, splineMiddlePoint);",
+   "explanation": "SplineWorld is a raw pointer initialised to nullptr in the header and only assigned by the 3D representation (SetSplineWorld). GetNthControlPointSplineIntersection, SnapNthControlPointToTubeSurface (line 1094), ResliceToTubeCrossSection (line 1317) and GetTrimmedSplineWorld (line 1366) all use it without checking. Clicking the widget's Reslice button on a Tube shape (qMRMLMarkupsShapeWidget::onResliceButtonClicked -> ResliceToControlPoints -> SnapNthControlPointToTubeSurface) in a session where no 3D view has rendered the shape yet, or with the 3D view closed, dereferences a null pointer and crashes Slicer. Additionally, FindPoint can return -1 for an empty spline and the returned id is passed straight to GetPoint.",
+   "suggestion": "Add `if (!this->SplineWorld || this->SplineWorld->GetNumberOfPoints() == 0) { vtkErrorMacro(...); return false; }` guards at the start of each Tube helper, and validate the id returned by FindPoint before calling GetPoint.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Arc area measurement divides by the angle instead of multiplying",
+   "file": "Shape/MRML/vtkMRMLMeasurementShape.cxx",
+   "line_start": 456,
+   "line_end": 459,
+   "evidence": "  if (this->GetName() == std::string(\"area\"))\n  {\n    measurement = (vtkMath::Pi() * radius * radius) / angle;\n  }",
+   "explanation": "The sector area of an arc is pi*r^2*(angle/360), not pi*r^2/angle, so the reported 'area' value is wrong for every arc. When the two circumferential control points coincide the angle is 0 and the division yields inf, which is then displayed as the measurement value.",
+   "suggestion": "Use `measurement = vtkMath::Pi() * radius * radius * angle / 360.0;` and guard against angle == 0.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "VTKWidgets kits are built with SlicerMacroBuildModuleLogic",
+   "file": "Label/VTKWidgets/CMakeLists.txt",
+   "line_start": 28,
+   "line_end": 35,
+   "evidence": "#-----------------------------------------------------------------------------\nSlicerMacroBuildModuleLogic(\n  NAME ${KIT}\n  EXPORT_DIRECTIVE ${${KIT}_EXPORT_DIRECTIVE}\n  INCLUDE_DIRECTORIES ${${KIT}_INCLUDE_DIRECTORIES}\n  SRCS ${${KIT}_SRCS}",
+   "explanation": "Both Label/VTKWidgets/CMakeLists.txt and Shape/VTKWidgets/CMakeLists.txt use SlicerMacroBuildModuleLogic for the VTKWidgets kit instead of SlicerMacroBuildModuleVTKWidgets. The two macros are close enough that the export header name still matches the includes, so this probably builds, but it is a copy-paste error that will diverge from Slicer's expectations if the macros change. The same files also list ${vtkSlicerMarkupsModuleVTKWidgets_INCLUDE_DIRS} twice.",
+   "suggestion": "Replace SlicerMacroBuildModuleLogic with SlicerMacroBuildModuleVTKWidgets in both VTKWidgets CMakeLists.txt files and drop the duplicated include directory line.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Two .ui files are committed but never built",
+   "file": "Label/Widgets/CMakeLists.txt",
+   "line_start": 22,
+   "line_end": 24,
+   "evidence": "set(${KIT}_UI_SRCS\n  Resources/UI/qMRMLMarkupsLabelWidget.ui\n  )",
+   "explanation": "Label/Widgets/Resources/UI also contains qMRMLMarkupsLabelOptionsWidget.ui and Shape/Widgets/Resources/UI contains qMRMLMarkupsShapeOptionsWidget.ui, neither of which is referenced by any CMakeLists.txt. They are dead files rather than a build failure.",
+   "suggestion": "Remove the unused .ui files or wire them up if they are intended to be used.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No tests, no sample data, and tutorial videos hosted off-site",
+   "file": "Shape/README.md",
+   "line_start": 31,
+   "line_end": 31,
+   "evidence": "These helper [videos](https://disk.yandex.com/d/1lRilHh997rksw) illustrate different ways of placing control points to the best estimate of an arterial wall.",
+   "explanation": "The extension ships no automated tests and no sample scene, so the JSON round-trip and the measurement code (which contains the arc-area bug above) are unverified. The only tutorial material for the Tube workflow is a link to a third-party file-sharing service that may disappear. The modules also report categories() as \"Testing.TestCases\" and are hidden, which makes them harder to discover for a tier-3 utility.",
+   "suggestion": "Add a small sample .mrk.json scene and a basic test, and consider hosting the tutorial videos in the repository or on a stable location.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Shape/VTKWidgets/vtkSlicerShapeRepresentation2D.cxx and vtkSlicerShapeRepresentation3D.cxx (64 KB and 54 KB) were only searched for network/file/loop patterns, not read line by line; the geometry-generation code there was not audited for correctness.",
+  "The remaining lines of Shape/Widgets/qMRMLMarkupsShapeWidget.cxx (lines 652-end) and Shape/MRML/vtkMRMLMarkupsShapeNode.cxx (lines 330-400 and 1130-1200) were not read.",
+  "The .ui files (qMRMLMarkupsLabelWidget.ui, qMRMLMarkupsShapeWidget.ui) were listed but not read, so widget-level signal/slot wiring in the XML was not verified.",
+  "Binary files (PNG icons and screenshots) were not inspected.",
+  "The exact commit f5c833befbd67d8e58f0103c1efffa594c66dc93 could not be resolved or diffed against a previous reviewed baseline; the catalog entry pins scm_revision to the moving branch 'main'.",
+  "No build or runtime test was possible, so whether the VTKWidgets kits built with SlicerMacroBuildModuleLogic actually compile and link is unverified."
+ ],
+ "questions_for_author": [
+  "Why does vtkSlicerShapeLogic::OnMRMLSceneNodeAdded unconditionally call SetShapeName(Sphere)? Does it not reset the shape type when a Shape node is restored from a scene snapshot or copied between scenes?",
+  "Is SplineWorld guaranteed to be non-null when the Reslice button or SnapNthControlPointToTubeSurface is used without an open 3D view?",
+  "Is the Arc 'area' measurement intended to be a sector area? The current formula divides by the angle."
+ ]
+}

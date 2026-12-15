@@ -1,0 +1,149 @@
+{
+ "purpose": "DSCMRIAnalysis is a Slicer CLI module that converts DSC-MRI signal-intensity time series to concentrations and fits a Tofts two-parameter model per voxel to produce K2, K1, rCBV (AUC), rCBF, MTT, BAT and related maps. It is intended for researchers analysing brain perfusion and glioma imaging.",
+ "summary": "The C++ code is local-only: no network access, subprocesses, pickle/eval, or Python environment changes were found. The main problem is licensing: there is no LICENSE file, and the CLI XML has an empty `<license/>`, so no clear distribution grant is visible. Soundness has several concrete issues: an off-by-one in the leakage integral, an uninitialised return path in `GetNumberOfParameters`, and unchecked user-supplied BAT indices that can read past the signal. Packaging is plausible but minor issues remain. Overall: needs fixes, mainly for licensing.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected all 14 text source files (CLI/*.cxx/h/hxx, PkSolver/*, CMake files, XML). No network calls, subprocess use, deserialization, environment changes, or file deletion were found. File writes go only to user-specified output paths in CLI/DSCMRIAnalysis.cxx."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No Python packages are installed, no startup or import side effects, and no sys.path or global logging changes. PkSolver/PkSolver.cxx defines namespace-scope globals (`int m_ConstantBAT; std::string m_BATCalculationMode;`), which is a process-global state concern but not an environment change."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt, CLI/CMakeLists.txt and PkSolver/CMakeLists.txt build with SEMMacroBuildCLI and add_subdirectory, so the headers resolve. CLI/CMakeLists.txt lists `itkSignalIntensityToConcentrationImageFilter.h` twice and omits its .hxx, which is harmless but sloppy. The catalog pins `scm_revision` to the branch `master`, not a commit. Build dependencies are empty, which is consistent with the sources, but the ITK/SEMMacro requirements are not declared."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "Inspected the file list (no LICENSE/COPYING file present), CLI/DSCMRIAnalysis.xml line 9 (`<license/>`), and a repository-wide search for license terms. The only notices are Slicer/BWH copyright headers in PkSolver/PkSolver.h and PkSolver.cxx that point to an external document and grant no explicit terms. Per policy, missing distribution terms block approval."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inspected PkSolver/PkSolver.h, PkSolver.cxx, CLI/itkConcentrationToQuantitativeImageFilter.hxx and CLI/DSCMRIAnalysis.cxx. Found an off-by-one in the leakage integral, a missing return in GetNumberOfParameters, uninitialised `result` in compute_s0_individual_curve, and unchecked constantBAT indexing. None of these is a security issue, but they can give wrong results or crashes."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md and the XML describe the purpose and link to an external wiki. There are no tests, no sample data, no clinical-use disclaimer, and no model validation references beyond the README list. The module overlaps with other perfusion tools and is tier 3 with status 'Beta'."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file or license terms for the extension",
+   "file": "CLI/DSCMRIAnalysis.xml",
+   "line_start": 9,
+   "line_end": 9,
+   "evidence": "<license/>",
+   "explanation": "The repository has no LICENSE file and the module descriptor declares an empty license. The only notices are Slicer/BWH copyright headers in PkSolver/PkSolver.h and PkSolver.cxx that refer to an external copyright file. Users and redistributors therefore have no explicit grant to use, modify or redistribute the code.",
+   "suggestion": "Add a LICENSE file to the repository root with an explicit open-source license, and fill in the license field in CLI/DSCMRIAnalysis.xml and the copyright headers.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Off-by-one in leakage integral (SetIntCb)",
+   "file": "PkSolver/PkSolver.h",
+   "line_start": 94,
+   "line_end": 96,
+   "evidence": "for (int j = 1; j < i; j++ ) \n            IntCb[i]+= (cx[j]-cx[j-1])*(cb[j]+cb[j-1])/2;",
+   "explanation": "The cumulative trapezoid integral starts at j=1 and stops before i, so IntCb[i] omits the last interval and the first interval is never included. This biases the leakage term used for K1 and K2 and the fitted curves in every voxel. The intent is unclear because the code is in use.",
+   "suggestion": "Verify against a reference implementation and correct the loop bounds to integrate from 0 to i inclusive, with unit tests on a synthetic curve.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "GetNumberOfParameters has no return for other model types",
+   "file": "PkSolver/PkSolver.h",
+   "line_start": 145,
+   "line_end": 151,
+   "evidence": "unsigned int GetNumberOfParameters(void) const\n    {\n      if(m_ModelType == TOFTS_2_PARAMETER)\n        {\n        return 2;\n        }\n    }",
+   "explanation": "If m_ModelType is anything other than TOFTS_2_PARAMETER, the function falls off the end without a return, which is undefined behaviour in C++. The CLI only sets the Tofts model today, so the effect is latent.",
+   "suggestion": "Add a default return or an explicit error for unsupported model types.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Uninitialised result and unchecked constantBAT index",
+   "file": "PkSolver/PkSolver.cxx",
+   "line_start": 737,
+   "line_end": 778,
+   "evidence": "bool result;\n\n    if (BATCalculationMode == \"UseConstantBAT\")\n    {\n    // Use constant BAT\n      \n    ArrivalTime = constantBAT;",
+   "explanation": "`result` is uninitialised and only set for two mode strings, so any other value reads an indeterminate bool. In constant-BAT mode, ArrivalTime comes straight from the user-supplied ConstantBAT (CLI/DSCMRIAnalysis.xml line 175-182) with no bounds check, and the loop at line 762 then reads SignalY[i] past signalSize when ConstantBAT is too large. The same applies to timeAxis[BATIndex+1] in area_under_curve (PkSolver.cxx line 312).",
+   "suggestion": "Initialise `result` to false, validate ConstantBAT against the signal length in the CLI before use, and reject unknown BAT modes.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Global mutable state used by the threaded filter",
+   "file": "PkSolver/PkSolver.cxx",
+   "line_start": 30,
+   "line_end": 31,
+   "evidence": "int m_ConstantBAT;\nstd::string m_BATCalculationMode;",
+   "explanation": "These namespace-scope variables are written by pk_solver and read by compute_s0_individual_curve and convert_signal_to_concentration. The ITK filters run ThreadedGenerateData in parallel, so the shared state is a race risk if the settings ever differ between calls. The current CLI sets them to the same value, so the effect is latent.",
+   "suggestion": "Pass the BAT mode and constant BAT explicitly as parameters everywhere and remove the globals.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Duplicate header in MODULE_SRCS and missing .hxx",
+   "file": "CLI/CMakeLists.txt",
+   "line_start": 15,
+   "line_end": 16,
+   "evidence": "itkSignalIntensityToConcentrationImageFilter.h\n    itkSignalIntensityToConcentrationImageFilter.h",
+   "explanation": "The header is listed twice and the matching .hxx is not listed. This does not break the build because the .h includes the .hxx, but the source list is inaccurate.",
+   "suggestion": "List the .hxx once, alongside its header.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog points to a moving branch",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "cmake_minimum_required(VERSION 2.8.7)",
+   "explanation": "The catalog entry uses `scm_revision: master`, so the built source can change without a catalog update. I could not resolve the remote revision to confirm the commit named in the review request.",
+   "suggestion": "Pin `scm_revision` to a specific reviewed commit hash.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No tests, sample data, or clinical-use disclaimer",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 22,
+   "evidence": "Functionality\n* Estimation of quantitative parameters(rCBV,rCBF and MTT) from DSC MRI.\n* Guide diagnosis, prognosis and therapy planning.",
+   "explanation": "The README claims clinical guidance use but gives no validation evidence, sample data, tests, or a research-use disclaimer. Users could take the outputs as clinical results.",
+   "suggestion": "Add a research-use-only disclaimer, a small sample dataset with expected outputs, and at least a unit test for the PkSolver functions.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The remote repository at https://github.com/QIICR/DSC_Analysis.git was not accessible, so I could not confirm that commit 4383cff41448d36d29614fedb8dbcd9f4653433f exists or matches the files shown, nor check for a LICENSE file there.",
+  "The SEMMacroBuildCLI macro, the Slicer version targeted, and the ITK version were not inspected, so build compatibility is not verified.",
+  "No builds, CI reports, or test runs were available; the numerical correctness of the Tofts fit was not checked against reference data.",
+  "The header PkSolver.h line 25 defines M_PI unconditionally and CLI/itkConcentrationToQuantitativeImageFilter.hxx line 12 does the same; the impact on other translation units was not verified.",
+  "The automated-check flags were not provided; no hidden Unicode or obfuscation was observed in the inspected files."
+ ],
+ "questions_for_author": [
+  "Which license applies to the source code and the bundled PkSolver/ITK-derived files? Please add a LICENSE file and set the license field in the CLI XML.",
+  "Is the leakage integral in SetIntCb intentionally starting at j=1 and excluding the last interval?",
+  "Can the catalog entry be pinned to a specific reviewed commit instead of `master`?"
+ ]
+}

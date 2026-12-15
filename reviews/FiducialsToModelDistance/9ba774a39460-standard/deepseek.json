@@ -1,0 +1,187 @@
+{
+ "purpose": "A 3D Slicer scripted module (Quantification category) that computes distances from a fiducial point set to either a surface model or a second fiducial point set, and writes per-point distances plus summary error metrics (mean, RMS, max, min, and a \"Hausdorff\" value) into two table nodes. It targets researchers and clinicians measuring registration or surface-fit error.",
+ "summary": "Small, self-contained scripted module: no network access, no file writes, no package installation, no eval/exec/pickle, no reviewer-directed text; numpy is imported lazily and ships with Slicer, so the shared environment is untouched. CMake installs the module script, UI and icon, and EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies. Two problems stand out: the repository contains no license or copyright terms at all (no distribution permission), and the reported \"Hausdorff Distance\" is computed with .min() instead of .max(), so the metric is wrong and the bundled test asserts the wrong value. Documentation is thin (no usage steps, tutorial, sample data or disclaimer). Recommendation: 🔴 Do not merge yet — add a license; the Hausdorff fix is strongly recommended.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read FiducialsToModelDistance.py in full and searched all files for network, subprocess, eval/exec, pickle, pip, sys.path, environment and file-write patterns: the only I/O is reading MRML nodes and writing into user-selected table nodes (line 247 RemoveAllColumns on the module's own output table). No data leaves the machine and no reviewer-directed text exists."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip_install, no startup side effects, no sys.path or environment changes, no logging/warning suppression; numpy is imported inside functions (lines 174, 215, 253) and is bundled with Slicer, so nothing is installed or pinned."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "FiducialsToModelDistance/CMakeLists.txt installs the single Python script plus Resources/Icons and Resources/UI, both of which exist; EXTENSION_DEPENDS \"NA\" (CMakeLists.txt:13) matches build_dependencies []; the module test is registered via slicer_add_python_unittest. Only the moving branch revision is worth noting."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "Searched every text file for 'licen', 'copyright', 'BSD', 'Apache', 'MIT' with no matches; the repository has no LICENSE file, no license header in the module script or CMakeLists, and the README states no terms. Without terms there is no permission to redistribute the extension through the catalog."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure follows ScriptedLoadableModule conventions with a parameter node, observers removed in cleanup() and errors shown via slicer.util.errorDisplay; however the 'Hausdorff Distance' metric uses .min() instead of .max() (lines 266-270) and the test asserts that wrong value, and the O(n*m) loops run on the GUI thread without progress."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md (15 lines) explains the purpose and shows two screenshots, and a self-test with numeric expectations exists, but there are no usage steps, no tutorial or sample data, no clinical/research-use disclaimer and no license statement; the module overlaps partly with Slicer's markups distance tooling."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license or copyright terms anywhere in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "# Fiducials to model distance\n\nThis is an extension for 3D Slicer that computes distance between two point sets or a point set and a surface mesh.",
+   "explanation": "A case-insensitive search for 'licen', 'copyright', 'BSD', 'Apache' and 'MIT' across all text files returned no matches, and the file listing shows no LICENSE/COPYING file at the root or in the module directory. The README states no terms either. Without any grant of rights, the Slicer catalog has no permission to redistribute the extension to users, which is a blocking admission requirement.",
+   "suggestion": "Add a LICENSE file (any OSI-approved license, e.g. the Slicer-standard BSD-3-Clause) at the repository root, reference it in README.md, and add a short header to FiducialsToModelDistance.py and the CMakeLists files.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "\"Hausdorff Distance\" is computed as a minimum, not a maximum",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 266,
+   "line_end": 270,
+   "evidence": "    if inputReference.IsA(\"vtkMRMLMarkupsFiducialNode\"):\n      # Hausdorff Distance is the max of the minimum distances\n      inversePointDistances, inverseLabels = self.pointDistancesLabelsFromPoints(inputReference, inputPoints)\n      metricLabels.append(\"Hausdorff Distance\")\n      metricValues.append(max(abs(pointDistances).min(), abs(inversePointDistances).min()))",
+   "explanation": "The comment states the correct definition (max of the directed minimum distances) but the code takes .min() of each directed distance array, so the value reported as 'Hausdorff Distance' is actually the smallest of the two directed nearest-neighbour minima. For the test data this yields 1.25 while the true Hausdorff distance is 2.3. Any user comparing point sets after fiducial registration (the documented use case) gets a systematically understated, mislabelled error metric, which can lead to accepting a worse registration than the data supports.",
+   "suggestion": "Use max(abs(pointDistances).max(), abs(inversePointDistances).max()) (or pointDistances.max()/inversePointDistances.max() since point-to-point distances are non-negative) and update the expected value in the test.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Test asserts the incorrect Hausdorff value, so the bug is locked in",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 357,
+   "line_end": 362,
+   "evidence": "    checks = [\n      ('Mean Distance', 1.69167),\n      ('Root Mean Square Distance', 1.7365),\n      ('Maximum Distance', 2.3),\n      ('Minimum Distance', 1.25),\n      ('Hausdorff Distance', 1.25)",
+   "explanation": "The expected 'Hausdorff Distance' equals the expected 'Minimum Distance' (1.25), which is only possible because of the .min() bug above. The self-test therefore passes while the metric is wrong, and any future correction of the metric will fail CI unless the expectation is fixed at the same time.",
+   "suggestion": "Change the expected Hausdorff value to 2.3 together with the code fix, and add a case where the two directed distances differ so the max is actually exercised.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Deprecated markups API GetNumberOfFiducials() used for point counts",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 172,
+   "line_end": 173,
+   "evidence": "    nOfMovingFiducialPoints = inputPoints.GetNumberOfFiducials()\n    nOfFixedFiducialPoints = referencePoints.GetNumberOfFiducials()",
+   "explanation": "The emptiness checks two lines above use GetNumberOfControlPoints(), but the loop bounds use the legacy GetNumberOfFiducials() (also at line 214). This API is deprecated in Slicer 5 and may be removed in a future release, in which case the module would fail at runtime for all users; the mixed use also makes the two checks inconsistent.",
+   "suggestion": "Replace with GetNumberOfControlPoints() in both methods.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Empty input point set silently produces NaN metrics on the surface path",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 195,
+   "line_end": 198,
+   "evidence": "  def pointDistancesLabelsFromSurface(self, inputPoints, inputModel):\n    \"\"\"Calculate closest point to point distance\"\"\"\n    if not inputModel.GetPolyData() or inputModel.GetPolyData().GetNumberOfPoints() == 0:\n      raise ValueError(\"Empty input model\")",
+   "explanation": "The point-to-point path raises ValueError for an empty input points node (lines 170-171), but the surface path only validates the model. With an empty fiducial node, distances is a zero-length array and pointDistances.mean()/max()/min() (lines 258-264) return NaN with a numpy RuntimeWarning, so the metrics table is filled with NaN instead of a clear message.",
+   "suggestion": "Validate inputPoints.GetNumberOfControlPoints() > 0 in pointDistancesLabelsFromSurface (or once in compute) and raise a descriptive error.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "No None/type validation in compute(); failures surface as raw AttributeError text",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 228,
+   "line_end": 233,
+   "evidence": "  def compute(self, inputPoints, inputReference, outputMetricsTable, outputDistancesTable):\n\n    if inputReference.IsA(\"vtkMRMLMarkupsFiducialNode\"):\n      pointDistances, labels = self.pointDistancesLabelsFromPoints(inputPoints, inputReference)\n    else:\n      pointDistances, labels = self.pointDistancesLabelsFromSurface(inputPoints, inputReference)",
+   "explanation": "A freshly created parameter node has no node references, so onApplyButton can pass None here; inputReference.IsA(...) then raises AttributeError, which is caught and shown to the user as 'Failed to compute results: 'NoneType' object has no attribute 'IsA''. The UI selectors require nodes, but the parameter node can be switched or restored from a scene without them, so the message is unhelpful rather than actionable.",
+   "suggestion": "Check for None inputs at the top of compute() and raise ValueError('Select input points and a reference points/model node') so the existing errorDisplay shows a meaningful message.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Distance computation runs on the GUI thread without progress reporting",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 218,
+   "line_end": 224,
+   "evidence": "    for i in range(nOfFiducialPoints):\n      point_World = np.zeros(3)\n      inputPoints.GetNthControlPointPositionWorld(i, point_World)\n      closestPointOnSurface_World = np.zeros(3)\n      closestPointDistance = distanceFilter.EvaluateFunctionAndGetClosestPoint(point_World, closestPointOnSurface_World)",
+   "explanation": "onApplyButton calls logic.compute() directly from the click handler, and the point-to-point path is an O(n*m) Python loop (lines 177-192) while the surface path evaluates vtkImplicitPolyDataDistance per point. With large fiducial sets or dense meshes Slicer freezes with no progress or cancel option; the module is documented for low-density point clouds, but nothing prevents larger inputs.",
+   "suggestion": "Wrap the work in slicer.util.WaitCursor or run it in a CLI/worker with progress, and/or document the expected input size.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README has no usage instructions, tutorial, sample data or use disclaimer",
+   "file": "README.md",
+   "line_start": 8,
+   "line_end": 9,
+   "evidence": "This module was primarily designed to compute distances from a low density point cloud of fiducial points to the surface of a model. \nError metrics such as mean distance, root mean square distance, maximum distance and minimum distance are computed and displayed in a table",
+   "explanation": "The README (15 lines) describes the purpose and shows screenshots but never explains how to run the module, what the signed vs absolute distance columns mean, or how to interpret the metrics; there is no sample data or step-by-step tutorial and no statement that results are for research use and not validated for clinical decisions. Users must infer behaviour from the UI.",
+   "suggestion": "Add a short usage section (select points, select reference, select output tables, Apply), explain the sign convention of the surface distance, and add a research-use disclaimer.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Signed surface distances are reported under unqualified metric names",
+   "file": "FiducialsToModelDistance/FiducialsToModelDistance.py",
+   "line_start": 257,
+   "line_end": 264,
+   "evidence": "    metricLabels.append(\"Mean Distance\")\n    metricValues.append(pointDistances.mean())\n    metricLabels.append(\"Root Mean Square Distance\")\n    metricValues.append(np.sqrt((pointDistances**2).mean()))\n    metricLabels.append(\"Maximum Distance\")",
+   "explanation": "vtkImplicitPolyDataDistance returns a signed distance (negative inside the surface), so 'Mean Distance' and 'Minimum Distance' can be negative (the test expects -1.3) while the absolute variants are listed separately. This is intentional but the labels do not say 'signed', which can confuse users comparing the two blocks of metrics.",
+   "suggestion": "Rename the signed metrics to 'Mean Signed Distance' etc., or document the sign convention in the README.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry pins a moving branch rather than a commit",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The catalog entry uses scm_revision \"master\", so the reviewed source is the snapshot at commit 9ba774a39460fac85da215c5cfbbb19881094d6b rather than a fixed revision; future builds will pick up whatever lands on master. Branch references are supported by the index and are not a defect by themselves, but the approval covers only the reviewed snapshot.",
+   "suggestion": "Consider pinning a tag or commit in the catalog entry if reproducible builds are desired.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Testing/Python/CMakeLists.txt is entirely commented out",
+   "file": "FiducialsToModelDistance/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "\n#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The Testing subdirectory adds nothing; the actual test lives in FiducialsToModelDistance.py and is registered by slicer_add_python_unittest in the module CMakeLists, so tests still run. This is only a tidiness note.",
+   "suggestion": "Remove the empty Testing tree or add the intended test file.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the upstream repository state beyond the provided snapshot: no network access, so the commit 9ba774a39460fac85da215c5cfbbb19881094d6b, the master branch tip, and whether a LICENSE file exists upstream but was omitted from the snapshot could not be confirmed independently.",
+  "Could not run the module or its self-test in Slicer, so the numeric expectations and the numpy-array output-argument usage of GetNthControlPointPositionWorld were not executed.",
+  "Binary files (FiducialsToModelDistance.png, Screenshots/*.PNG) were not inspected for embedded content.",
+  "Commit history and maintenance activity of the source repository could not be assessed."
+ ],
+ "questions_for_author": [
+  "Which license applies to this extension? Please add a LICENSE file and state it in README.md.",
+  "Is the 'Hausdorff Distance' metric intended to be max(max(d(A,B)), max(d(B,A)))? The current code uses .min() on both directed distances, and the test expects 1.25 instead of 2.3.",
+  "Should the signed surface distances be labelled as signed in the metrics table, or is the sign convention documented elsewhere?"
+ ]
+}

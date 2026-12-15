@@ -1,0 +1,165 @@
+{
+ "purpose": "A Slicer ScriptedLoadableModule (Cardiac/Quantification) that segments a myocardial volume mesh by coronary territory (LCA/RCA centerline markups, optional MMAR point) using a Voronoi-based point interpolation, then tabulates per-territory and at-risk volumes. It also registers sample-data entries for coronary markups and surfaces hosted on GitHub Releases, for cardiac researchers.",
+ "summary": "The module's core logic is readable and mostly self-contained, but the reviewed code has one serious safety problem and several functional defects. The sample-data custom downloader executes any setup.py found in the user-chosen destination folder, which is arbitrary code execution unrelated to the download. The Apply path is also broken: segmentMesh has no return statement, so the widget's tuple unpacking fails, and the code after it references an undefined outputMesh. Packaging is inconsistent (EXTENSION_DEPENDS is \"NA\" while the module declares SlicerVMTK, a compiled .pyc is committed, and the catalog entry as provided is empty). The LICENSE is MIT with unfilled placeholders. Recommend needs fixes before admission.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected FMM/FMM.py in full. The custom downloader (lines 42-56) lets the user pick any folder, then executes destFolderPath+\"/setup.py\" via spec.loader.exec_module and calls setup.setup(), even though no setup.py is part of the sample data. Otherwise there is no network transmission, no subprocess use, and no pip install."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No package installation, pins, sys.path changes, global warning suppression, or monkey-patching were found in the inspected FMM/FMM.py and CMakeLists files. Only the Slicer-bundled vtk and slicer modules are imported at module level."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "Root CMakeLists.txt line 16 sets EXTENSION_DEPENDS \"NA\", but FMM/FMM.py line 24 sets self.parent.dependencies = [\"SlicerVMTK\"], and the test imports ExtractCenterline (line 614), which comes from SlicerVMTK. FMM/__pycache__/FMM.cpython-39.pyc is a committed binary artifact. The provided catalog entry is an empty {} with no scm_url, category, or $schema, so admission requirement 3 cannot be confirmed from what was provided."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE is a standard MIT text granting redistribution rights, so distribution is permitted. However, the copyright line is unfilled (\"Copyright (c) [year] [fullname]\"). The module bundles no third-party models or data beyond GitHub-hosted sample files."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "segmentMesh (FMM.py lines 505-587) has no return statement, yet onApplyButton (line 324) unpacks its result as a tuple, which raises TypeError. Line 327 then uses outputMesh, which is undefined outside the with block. Sample-data downloads have checksums=None. Group names used as dictionary keys (line 406) can collide between LCA and RCA markups."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a one-sentence helpText and no user documentation. The only test is a network-dependent test in FMM.py (test_FMM), and the Testing/Python CMake registration is commented out. Setup clears the whole scene (line 603). The acknowledgement text copies Slicer template attribution to Kitware and PerkLab (lines 31-32), which is misleading."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Sample-data downloader executes setup.py from a user-chosen folder",
+   "file": "FMM/FMM.py",
+   "line_start": 42,
+   "line_end": 56,
+   "evidence": "destFolderPath = str(qt.QFileDialog.getExistingDirectory(slicer.util.mainWindow(), 'Destination Folder', savedDirectory))\n...\n  filepath=destFolderPath+\"/setup.py\"\n  if (os.path.exists(filepath)):\n    spec = importlib.util.spec_from_file_location(\"setup\",filepath)\n    setup = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(setup)\n    setup.setup()",
+   "explanation": "Clicking a Heart sample-data download (RCA/LCA markups) asks for a destination folder. If that folder contains a setup.py, whether from an unrelated project or a planted file, the module executes it with the user's privileges and calls setup(). No file in the module's sample set is setup.py, and the code runs without any consent prompt. This is arbitrary code execution triggered by a file the user did not download. It also uses importlib without importing it in this file.",
+   "suggestion": "Remove the setup.py execution entirely. If an install step is needed, make it an explicit, documented action on a known, bundled file, and do not run arbitrary Python from the destination folder. Add the missing importlib import if the code is kept.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Apply button cannot work: segmentMesh returns None but caller unpacks two values",
+   "file": "FMM/FMM.py",
+   "line_start": 324,
+   "line_end": 327,
+   "evidence": "outputTable, outputMesh = self.logic.segmentMesh(self.ui.inputModelSelector.currentNode(), self.ui.inputLCAMarkupSelector.currentNode(),\n                                 self.ui.inputRCAMarkupSelector.currentNode(), self.ui.inputMMARMarkupSelector.currentNode(), self.ui.outputTableSelector.currentNode(), self.ui.outputMeshSelector.currentNode())\n\n        outputModelNode.SetAndObserveMesh(outputMesh)",
+   "explanation": "segmentMesh (lines 505-587) never returns a value, so the tuple unpacking raises TypeError inside tryWithErrorDisplay. The code after the with block (line 327) would also hit an undefined name. The main user workflow fails every time.",
+   "suggestion": "Have segmentMesh return (outputTable, outputMesh), or stop expecting a return value. Move the post-processing into the with block and test the GUI path.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "EXTENSION_DEPENDS omits SlicerVMTK, which the module declares as a dependency",
+   "file": "CMakeLists.txt",
+   "line_start": 16,
+   "line_end": 16,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\") # Specified as a list or \"NA\" if no dependencies",
+   "explanation": "FMM/FMM.py line 24 declares self.parent.dependencies = [\"SlicerVMTK\"], and the test imports ExtractCenterline from SlicerVMTK. Declaring no extension dependency means the index will not install SlicerVMTK, so the module and its test can fail to load or run on a clean install. The catalog build_dependencies must match.",
+   "suggestion": "Set EXTENSION_DEPENDS to \"SlicerVMTK\" and make the catalog entry's build_dependencies consistent. Alternatively, remove the dependency if the core code does not need ExtractCenterline.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Catalog entry provided for review is empty",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "{}",
+   "explanation": "The catalog entry supplied with this review has no $schema, category, or scm_url. Admission requirement 3 (a mechanically usable catalog entry) cannot be confirmed. This may be a bundle assembly artifact, so the actual PR JSON should be checked.",
+   "suggestion": "Provide the full catalog JSON with $schema, category, scm_url, scm_revision, and build_dependencies consistent with EXTENSION_DEPENDS.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "LICENSE copyright line is an unfilled template placeholder",
+   "file": "LICENSE",
+   "line_start": 3,
+   "line_end": 3,
+   "evidence": "Copyright (c) [year] [fullname]",
+   "explanation": "The MIT grant is present, so distribution is permitted. The copyright holder and year are unnamed, which weakens provenance and attribution.",
+   "suggestion": "Replace the placeholders with the copyright holder and year.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Compiled Python bytecode committed to the repository",
+   "file": "FMM/__pycache__/FMM.cpython-39.pyc",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "FMM/__pycache__/FMM.cpython-39.pyc  (15759 bytes, binary)",
+   "explanation": "A binary cache file is committed. It can be stale relative to FMM.py and adds noise to review.",
+   "suggestion": "Remove __pycache__ from the repository and add it to .gitignore.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Test clears the entire MRML scene and needs network access",
+   "file": "FMM/FMM.py",
+   "line_start": 600,
+   "line_end": 603,
+   "evidence": "def setUp(self):\n        pass\n\n        slicer.mrmlScene.Clear()",
+   "explanation": "Running the self-test from the Slicer GUI clears all of the user's open nodes. Sample downloads also require network access, and the CTest registration is commented out in FMM/Testing/Python/CMakeLists.txt.",
+   "suggestion": "Avoid clearing the whole scene in setUp, or document it clearly. Make the test offline-capable or mark it as requiring network.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Minimal documentation and misleading attribution",
+   "file": "FMM/FMM.py",
+   "line_start": 26,
+   "line_end": 33,
+   "evidence": "This module computes the fractional myocardial mass for an input myocardial volume mesh.\n...\nThis file was originally developed by Jean-Christophe Fillion-Robin, Kitware Inc., Andras Lasso, PerkLab,",
+   "explanation": "The helpText gives no input-format or workflow guidance and no clinical-use disclaimer. The acknowledgement copies Slicer template credits that do not apply to this code, which could misattribute the work.",
+   "suggestion": "Add a usage tutorial, input requirements, a research-use disclaimer, and accurate acknowledgements.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Volume type truncation and fragile group naming",
+   "file": "FMM/FMM.py",
+   "line_start": 581,
+   "line_end": 583,
+   "evidence": "volCol1 = vtk.vtkIntArray()\n            volCol1.InsertNextTuple([volMMAR[1] + volMMAR[0], ])",
+   "explanation": "Volumes in mm^3 are stored in an integer array, which truncates fractional values. Group names are used as dictionary keys (line 406), so duplicate markup names across LCA and RCA silently overwrite each other.",
+   "suggestion": "Use vtkDoubleArray for volumes and key groups by node ID rather than name.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The actual catalog JSON (only an empty {} was provided), including scm_revision, build_dependencies, and tier.",
+  "The upstream repository at commit b8d055933783c33f5c6e239b3790b38eeb8b2517; only the files supplied in the bundle were read.",
+  "The FMM/Resources/UI/FMM.ui file and the icon, which were listed but not read.",
+  "The sample-data files hosted on GitHub Releases (contents, integrity, and licenses).",
+  "Whether a setup.py is actually shipped in any sample package. The code path was reviewed, not the release assets.",
+  "Build, load, or test results. No commands were run and no CI reports were available.",
+  "Whether the ExtractCenterline and SlicerVMTK APIs match the targeted Slicer version."
+ ],
+ "questions_for_author": [
+  "Why does sample-data download execute a setup.py in the chosen folder? Is there a sample package that needs it?",
+  "Should segmentMesh return outputTable and outputMesh? Was the Apply path tested?",
+  "Is SlicerVMTK a required runtime dependency? If so, should EXTENSION_DEPENDS list it?",
+  "Please provide the full catalog entry (scm_url, scm_revision, build_dependencies)."
+ ]
+}
