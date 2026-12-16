@@ -1,0 +1,151 @@
+{
+ "purpose": "IVIMFit Slicer is a Diffusion-category Slicer module that fits IVIM and ADC models to diffusion-weighted MRI, per ROI or voxelwise, and plots the ROI signal curve. It is aimed at researchers working on diffusion MRI.",
+ "summary": "The module is MIT-licensed, ships its icon and UI files, and writes results only into the Slicer scene. It has no network transmission of user data and no eval, pickle, or download-and-execute code. The main problems are at runtime: the module pip-installs ivimfit and pymc into Slicer's shared environment without confirmation when the user clicks Run, and it creates a directory inside sys.exec_prefix. Fitting errors are swallowed or only printed, and the test suite is not wired into CTest. The catalog entry was provided empty (`{}`), so I could not check its revision, build_dependencies, or EXTENSION_DEPENDS match.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected the module, CMake files, and Testing scripts. No data leaves the machine except the sample-data download, which is checksummed. Runtime pip installs and a write into sys.exec_prefix are not malicious, but they change the install tree without clear consent."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "IVIMFitSlicer.py lines 530-538 pip-install and upgrade ivimfit at analysis time, and lines 553-557 install pymc with no confirmation. Line 543-550 creates sys.exec_prefix/libs. Dependency pins are unknown, and pymc/pytensor may shift numpy/scipy."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "IVIMFitSlicer/CMakeLists.txt installs the .py, the icon, and the UI file, all of which exist in the listing. The catalog entry is empty, so the revision and EXTENSION_DEPENDS/build_dependencies match could not be verified."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is MIT (Copyright 2025 Atakan Isik). The ivimfit and pymc runtime dependencies are not bundled, and their licenses were not checked."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Fitting errors are caught and only printed (IVIMFitSlicer.py lines 699-703) and worker exceptions are discarded (line 935). The save_volume threshold block has mis-indented dead code (lines 845-858). The version check compares strings (line 530)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "A sample-data source and phantom generators are provided. The module-level unittest is commented out (Testing/Python/CMakeLists.txt), and the roundtrip test file begins with a stray `pass` and is not registered with CTest. No documentation or clinical disclaimer was visible in the inspected files."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Analysis run silently pip-installs and upgrades ivimfit into Slicer's shared Python",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 527,
+   "line_end": 538,
+   "evidence": "        import importlib.metadata\n        import ivimfit\n        if importlib.metadata.version(\"ivimfit\") < \"0.1.7.2\":\n            raise ImportError(\"Outdated version\")\n    except (ImportError, Exception):",
+   "explanation": "The install happens inside the process() call the first time the user runs an analysis, without a confirmation dialog. The bare Exception catch means any failure triggers an upgrade. The string comparison of versions is wrong (for example '0.1.7.10' < '0.1.7.2' is True). Its result changes the shared Slicer environment for every module.",
+   "suggestion": "Ask for confirmation before installing, use a proper version comparison (packaging.version), and narrow the except clause. Declare ivimfit in the extension's documented requirements instead.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "pymc installed on demand into the shared environment; creates a folder under sys.exec_prefix",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 541,
+   "line_end": 557,
+   "evidence": "        libs_path = os.path.join(sys.exec_prefix, \"libs\")\n        if not os.path.exists(libs_path):\n            try:\n                os.makedirs(libs_path)",
+   "explanation": "Bayesian modes pip-install pymc, which pulls in pytensor and possibly numpy/scipy constraints that can conflict with Slicer-bundled packages. The module also creates a directory inside the Slicer installation tree to work around a PyTensor issue. Both affect users who never use Bayesian mode.",
+   "suggestion": "Confirm the large install with the user and install into a dedicated environment or use the PyTorch-style extension mechanism. Avoid writing into sys.exec_prefix; document the PyTensor workaround or set the PyTensor config flag instead.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Fitting failures are hidden from the user and produce zeros or stale results",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 935,
+   "line_end": 935,
+   "evidence": "            except: pass\n        return start_idx, res",
+   "explanation": "Every per-voxel fit exception in the voxelwise path is discarded silently, so failed voxels stay at zero in the output maps. The ROI path (lines 699-703) only prints the error to the console and then displays a plot with an empty parameter dict. Users may read these as real parameter values.",
+   "suggestion": "Count failed fits, report the failure rate in the GUI, and mark failed voxels as NaN rather than 0. Show the ROI-fit exception with slicer.util.errorDisplay.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Mis-indented threshold logic leaves the else branch's final line unreachable",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 845,
+   "line_end": 858,
+   "evidence": "          if data.max() > 2.0: \n              if \"_f_\" in name or \"f_Slow\" in name or \"f_Interm\" in name:\n                  d.SetLowerThreshold(0.1)",
+   "explanation": "The line `d.SetLowerThreshold(1e-6)` at line 855 is nested inside the else branch of the preceding if, which changes the intended thresholds for map display. Display only, not data loss.",
+   "suggestion": "Fix the indentation and restructure the threshold selection so each branch sets exactly one threshold.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead code after return in extract_pixel_data_safe",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 779,
+   "line_end": 804,
+   "evidence": "    return arr, ref\n      \n\n    if node.IsA(\"vtkMRMLMultiVolumeNode\") or node.IsA(\"vtkMRMLSequenceNode\"):",
+   "explanation": "A duplicate block after the return is unreachable. It increases maintenance risk, and temporary Temp_Scalar_Ref nodes created on the exception path are not removed.",
+   "suggestion": "Remove the duplicate block and clean up the temporary reference node in a finally clause.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Dev phantom script deletes a fixed-name folder in the current working directory",
+   "file": "IVIMFitSlicer/Testing/Phantom/generate_phantom_dicom.py",
+   "line_start": 32,
+   "line_end": 35,
+   "evidence": "output_dir = \"Slicer_Ready_IVIM_DICOM\"\nif os.path.exists(output_dir):\n    shutil.rmtree(output_dir)",
+   "explanation": "Running this developer script from a directory that holds a user's own folder with that name deletes the folder recursively. It is not invoked by the module, so the impact is limited.",
+   "suggestion": "Ask before removing, or write to a fresh temporary directory.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry not provided, so revision and dependency settings are unverified",
+   "file": "CMakeLists.txt",
+   "line_start": 15,
+   "line_end": 15,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "The supplied catalog entry is `{}`, so I could not compare build_dependencies, check that scm_revision 8f3b3758… exists, or confirm that EXTENSION_DEPENDS matches. The EXTENSION_DEPENDS value is consistent with the module's parent.dependencies = [] (IVIMFitSlicer.py line 20).",
+   "suggestion": "Submit the full catalog entry with scm_url, scm_revision, and build_dependencies, and confirm they match the CMake metadata.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Automated tests are not wired into the build; the test file starts with a stray `pass`",
+   "file": "IVIMFitSlicer/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The round-trip test file in Testing/Python is never registered with CTest, and the module file has no ScriptedLoadableModuleTest class, so the only tests are the generic ones. Regressions in the fitting logic would not be caught.",
+   "suggestion": "Register test_IVIMFitSlicer_roundtrip.py with slicer_add_python_unittest and add a ScriptedLoadableModuleTest class in the module.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry (`{}` supplied): scm_url, scm_revision, build_dependencies, and the required $schema were not inspected, so admission requirement 3 is incomplete.",
+  "The remote repository, the revision 8f3b3758…, and the release data at github.com/Atakanisik/SlicerIVIMFit/releases (checksum not verified) were not accessed.",
+  "The ivimfit and pymc packages from PyPI (their licenses, dependency pins, and whether they bring numpy/scipy/Qt) were not inspected.",
+  "UI file IVIMFitSlicer.ui and the remaining IVIMFitSlicer.py code paths were read only partially; no Slicer runtime or build was run.",
+  "The screenshots and icon were not visually inspected.",
+  "The .gitignore file was not read."
+ ],
+ "questions_for_author": [
+  "Will you add a confirmation step before the ivimfit upgrade and pymc install, and document the required packages?",
+  "Why does the code create sys.exec_prefix/libs, and can the PyTensor workaround be avoided?",
+  "Should per-voxel fit failures be shown to the user rather than written as zeros?",
+  "Is the sample-data release checksum verified against the published file?"
+ ]
+}

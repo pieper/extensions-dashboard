@@ -1,0 +1,188 @@
+{
+ "purpose": "GeodesicSlicer is a Slicer module for neuro-navigation research: it builds a scalp mesh from a T1 volume, computes geodesic (Dijkstra) paths on that mesh to measure distances, derives the EEG 10-20 electrode layout, projects a stimulation site onto the scalp, and computes rTMS motor-threshold correction factors. It targets researchers and clinicians doing MRI-guided TMS/EEG targeting.",
+ "summary": "No network access, no package installation, no eval/exec/pickle, no subprocess, no obfuscation; imports are limited to Slicer-bundled modules. Licensing is clear (CeCILL 2.1, French and English texts present) and the catalog entry is consistent with the CMake (EXTENSION_DEPENDS \"NA\" vs. empty build_dependencies). The main problems are ordinary correctness/robustness bugs: hardcoded node names ('vtkMRMLSegmentationNode1', 'vtkMRMLModelNode4'), an unbounded `while` loop that can hang the GUI, heavy work on the GUI thread with `time.sleep`, duplicated widget attributes, and an STL written next to the input volume without asking. Per the index admission policy the three requirements are met, so: 🟢 Recommend merge; the findings below are non-blocking suggestions.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched the whole tree for network, pip, subprocess, eval/exec, pickle and download patterns: none found; the module only uses vtk/qt/ctk/slicer/numpy. The one safety-relevant behavior is that mesh()/mesh2() write an STL next to the user's input volume (GeodesicSlicer.py:627-632), silently overwriting an existing file of that name."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module-level imports (GeodesicSlicer.py:56-63) are all Slicer-bundled (vtk, qt, ctk, slicer, numpy, math, os, time, logging, heapq); no pip_install, no sys.path changes, no environment variables, no monkey-patching, no global logging/warning changes."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "GeodesicSlicer/CMakeLists.txt installs GeodesicSlicer.py and the icon, and EXTENSION_DEPENDS \"NA\" matches build_dependencies []; but slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py) is registered while the script contains no unittest class, and ~95 MB of sample data (Example_template/Template.nii, Template.stl) is committed to the source repository."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE (English) and LICENCE (French) both contain the full CeCILL v2.1 text, whose Article 5.3 explicitly grants the right to distribute modified or unmodified copies; the module header (GeodesicSlicer.py:13-15, 39-41) and README.md:12 state the same license. No bundled third-party code or model weights with conflicting terms were found."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read the whole 1962-line module: it follows the ScriptedLoadableModule structure and reports errors via slicer.util.errorDisplay, but relies on hardcoded MRML node names (GeodesicSlicer.py:640, 646), has an unbounded convergence loop (line 1036), runs long Dijkstra work on the GUI thread with time.sleep (lines 707, 716, 740), and reuses/overwrites widget attributes (lines 184/247, 171/234, 475)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md and the module helpText point to the Slicer wiki documentation and two peer-reviewed papers, and the acknowledgementText carries an explicit research-tool disclaimer (GeodesicSlicer.py:88); however there are no automated tests (Testing/Python/CMakeLists.txt is fully commented out) and no parameter node, so module state is not saved with the scene."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Hardcoded MRML node names: hides the wrong segmentation and recolors an unrelated model",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 640,
+   "line_end": 649,
+   "evidence": "SegNode_View = slicer.util.getNode('vtkMRMLSegmentationNode1')\n    SegNode_View.SetDisplayVisibility(0)\n\n    slicer.util.loadModel(name2)\n\n    #Add skin color\n    ModelNode_color= slicer.util.getNode('vtkMRMLModelNode4')",
+   "explanation": "mesh() and mesh2() (same pattern at lines 759 and 764) look up nodes by auto-generated ID instead of using the segmentationNode they just created and the node returned by loadModel(). In any scene that already contains a segmentation or model node, the newly created nodes get different IDs, so the module hides the user's own segmentation node and recolors an unrelated model node; if no node with that exact ID exists, slicer.util.getNode raises and the whole 'Create a mesh' action fails after the STL has already been written.",
+   "suggestion": "Use the local segmentationNode variable and the node returned by slicer.util.loadModel(name2) instead of getNode('vtkMRMLSegmentationNode1') / getNode('vtkMRMLModelNode4').",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Unbounded while loop can hang the Slicer GUI indefinitely",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 1036,
+   "line_end": 1036,
+   "evidence": "while closestPointIdCz_tmp_cor !=closestPointIdCz_tmp_sag:",
+   "explanation": "The Cz search in EEG() iterates until the coronal and sagittal midpoints coincide, with no iteration cap and no cancellation check. Each iteration runs several full-mesh Dijkstra computations on the GUI thread. On a degenerate or noisy mesh where the two point IDs never converge, the loop never exits and Slicer becomes unresponsive with no way for the user to abort.",
+   "suggestion": "Add a maximum iteration count (and/or a tolerance on the point positions) and report an error to the user when convergence fails.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "STL written next to the input volume without asking, silently overwriting",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 626,
+   "line_end": 632,
+   "evidence": "volumeNode2 = slicer.util.getNode(nom)\n    filename2 = volumeNode2.GetStorageNode().GetFileName()\n    nom=filename2+'.stl'\n    logging.info('Model is writing')\n    writer.SetFileName(nom)",
+   "explanation": "The output path is derived from the input volume's file name, so the mesh is written into the user's data directory as '<volume>.nii.stl' with no confirmation and no overwrite check; an existing file with that name is replaced. It also fails (AttributeError) when the volume has no storage node or was not loaded from a file, and fails when the directory is read-only.",
+   "suggestion": "Write to a user-chosen output path or a temporary directory, check for an existing file, and handle a missing storage node gracefully.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "self.MTunadjusted widget reference replaced by an int, breaking later UI updates",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 473,
+   "line_end": 478,
+   "evidence": "def onApplyCorrect(self):\n    logic = GeodesicSlicerLogic()\n    self.MTunadjusted = self.skip",
+   "explanation": "After 'Correct the motor threshold' is clicked once, self.MTunadjusted is an int instead of the ctkSliderWidget. Any later call to onM1SiteOff (line 453, 'self.MTunadjusted.enabled = False') then raises AttributeError. In addition, self.skip only exists if the slider's valueChanged signal fired, so clicking the button without touching the slider can raise AttributeError immediately.",
+   "suggestion": "Keep the widget in a separate attribute (e.g. self.MTunadjustedWidget) and read the value with self.MTunadjustedWidget.value; initialise self.skip in setup().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Duplicate widget attributes: the shortest-path section silently uses the 10-20 section's model selector",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 234,
+   "line_end": 244,
+   "evidence": "self.inputTargetModelSelector = slicer.qMRMLNodeComboBox()\n    self.inputTargetModelSelector.nodeTypes = ( (\"vtkMRMLModelNode\"), \"\" )",
+   "explanation": "self.inputTargetModelSelector is created twice (lines 171 and 234) and self.applyButton twice (lines 184 and 247); the second assignment overwrites the attribute. 'Find the shortest path' and 'Draw the shortest path' therefore read the model selected in the 10-20 electrode section, not the one in their own section, which can silently produce measurements on the wrong mesh.",
+   "suggestion": "Give each section its own attribute name (e.g. self.pathModelSelector, self.eegModelSelector, self.applyButtonPath, self.applyButtonEEG).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long computations on the GUI thread with time.sleep and progress dialogs never closed",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 705,
+   "line_end": 716,
+   "evidence": "progressBar.value = 10\n    time.sleep(5)\n    # Smoothing 1",
+   "explanation": "mesh2() blocks the GUI with time.sleep(5)/sleep(5)/sleep(3) (lines 707, 716, 740) and all long operations (mesh, EEG, ProjectedPoint, CorrectedPoint) run in the button slot. The progress dialogs created with slicer.util.createProgressDialog() are set to 100 but never closed on success (only the error path at line 1679 calls progressBar.close()), so dialogs linger after the operation finishes.",
+   "suggestion": "Move the heavy work to a CLI or a worker thread (slicer.util.ProgressDialog / qSlicerCLIProgressDialog), remove the sleeps, and close the progress dialog in a finally block.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead code references a non-existent attribute (self.outputSelector)",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 408,
+   "line_end": 409,
+   "evidence": "def onSelect(self):\n    self.applyButton.enabled = self.inputTargetModelSelector.currentNode() and self.outputSelector.currentNode()",
+   "explanation": "onSelect() refers to self.outputSelector, which is never created; if it were ever connected it would raise AttributeError. It is currently not connected to any signal, so it is dead code that misleads maintainers.",
+   "suggestion": "Remove onSelect() or implement it against the widgets that actually exist.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "draw() reloads the model inside the loop and rewires its poly data connection",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 955,
+   "line_end": 962,
+   "evidence": "model2 = slicer.util.loadModel(filename)\n        model2.GetDisplayNode().SetColor(1,0,0)\n        dijkstra2 = vtk.vtkDijkstraGraphGeodesicPath()\n        dijkstra2.SetInputConnection(model2.GetPolyDataConnection())\n        model2.SetPolyDataConnection(dijkstra2.GetOutputPort())",
+   "explanation": "For every pair of fiducials a new copy of the model is loaded into the scene and its poly data connection is replaced by the Dijkstra output, so the scene accumulates duplicate models and the displayed geometry is not the computed path. The 'Draw the shortest path' button therefore does not do what its tooltip claims.",
+   "suggestion": "Load the model once, compute the path with vtkDijkstraGraphGeodesicPath, and add the resulting polyline as a separate model node.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "~95 MB of sample data committed to the source repository",
+   "file": "README.md",
+   "line_start": 15,
+   "line_end": 16,
+   "evidence": "### Template\nIn Example_template folder",
+   "explanation": "The automated scan reports Example_template/Template.nii (25 MB) and Example_template/Template.stl (70 MB) in the repository. Every extension build clones this data, and the STL is a derived artefact of the NIfTI. This is not a build failure but is avoidable weight in the source repository.",
+   "suggestion": "Keep only the NIfTI (or a downsampled version) and generate the STL with the module, or host the sample data as a downloadable archive.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Python unittest registered although the module script contains no test class",
+   "file": "GeodesicSlicer/CMakeLists.txt",
+   "line_start": 22,
+   "line_end": 29,
+   "evidence": "if(BUILD_TESTING)\n\n    # Register the unittest subclass in the main script as a ctest.\n    # Note that the test will also be available at runtime.\n    slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "GeodesicSlicer.py imports unittest (line 57) but defines no unittest.TestCase subclass and has no __main__ block, while GeodesicSlicer/Testing/Python/CMakeLists.txt is entirely commented out. The registered test therefore exercises nothing, giving a false impression of test coverage.",
+   "suggestion": "Add a real module test (e.g. GeodesicSlicerModuleTest.py) or remove the unittest registration.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "License header and README contain unfilled template placeholders",
+   "file": "GeodesicSlicer/GeodesicSlicer.py",
+   "line_start": 37,
+   "line_end": 37,
+   "evidence": "# This software is a computer program whose purpose is to [describe functionalities and technical features of your software].",
+   "explanation": "The CeCILL header still contains the placeholder text (also in French at line 11), and README.md:13 says 'See License.txt for information on using and contributing' while the files are named LICENSE and LICENCE. Cosmetic, but confusing for users looking for the terms.",
+   "suggestion": "Fill in the purpose text and correct the license file name in README.md.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Example_template/Template.nii (25 MB) and Example_template/Template.stl (70 MB) could not be read; their content and any embedded metadata were not inspected.",
+  "The exact commit 9641c81e8fef5183594f53f40bffad01b1a0a0b8 could not be resolved from here; the catalog entry pins scm_revision to the branch 'master', so the reviewed source is the snapshot provided, not a verified commit.",
+  "No build or runtime test was performed (no Slicer installation or command execution available), so the CMake configuration and the module's runtime behaviour were assessed by reading only.",
+  "The Slicer wiki documentation page and the two cited publications were not fetched, so the accuracy of the described workflow and the validation claims were not verified."
+ ],
+ "questions_for_author": [
+  "Why are the segmentation and model nodes looked up by hardcoded IDs ('vtkMRMLSegmentationNode1', 'vtkMRMLModelNode4') instead of the local variables? Does the 'Create a mesh' workflow work in a scene that already contains a segmentation node?",
+  "Is there a guaranteed bound on the Cz convergence loop in EEG(), or can it spin forever on a noisy mesh?",
+  "Should the generated STL really be written next to the input volume, overwriting any existing '<volume>.nii.stl' without asking?",
+  "Is the ~95 MB of sample data in Example_template intended to stay in the source repository?"
+ ]
+}

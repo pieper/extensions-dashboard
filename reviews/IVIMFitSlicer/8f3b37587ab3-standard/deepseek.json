@@ -1,0 +1,211 @@
+{
+ "purpose": "A 3D Slicer module for intravoxel incoherent motion (IVIM) analysis of diffusion-weighted MRI: it fits mono-, bi- and tri-exponential (and optional Bayesian) models to ROI-averaged signals and generates voxel-wise parametric maps (f, D, D*) with plots, for research users working with multi-b-value DWI.",
+ "summary": "A well-documented IVIM fitting module with no malicious or concealed behaviour: no telemetry, no eval/exec/pickle, and the sample data download is SHA256-checked. The main problems are environmental and correctness-related: it silently `pip install --upgrade`s `ivimfit` and installs PyMC into Slicer's shared Python without consent (risking upgrades of bundled numpy/scipy), writes a `libs` folder into Slicer's install tree, and silently converts failed voxel fits into zeros in the parametric maps. The sample dataset is a real clinical DWI series with no documented redistribution permission. Fixes needed before offering to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No exfiltration, eval/exec, pickle, obfuscation or reviewer-directed text was found; the only network use is the checksum-verified SampleData download. The README's advice to run Slicer as Administrator and copy Python headers into the installation (README.md:76-84) is a security-hygiene concern."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "IVIMFitSlicer.py:534 and :556 install `ivimfit --upgrade` and `pymc` into Slicer's shared Python without any confirmation, and :544-550 create a `libs` directory inside `sys.exec_prefix`. The `--upgrade` flag lets pip replace Slicer-bundled numpy/scipy, affecting the whole application."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMake installs the module script and both resources and `EXTENSION_DEPENDS \"NA\"` matches `build_dependencies: []`, but the advertised test file is not installed (Testing/Python/CMakeLists.txt:2 commented out) and the registered unittest has no test class in IVIMFitSlicer.py."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "The extension itself is MIT (LICENSE:1-21), but the sample dataset registered at IVIMFitSlicer.py:962 is a real clinical liver DWI series with no stated license, provenance or de-identification statement in the README."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Voxel fitting failures are swallowed by `except: pass` (IVIMFitSlicer.py:935) and become zeros in the maps, the whole pipeline runs on the GUI thread (:302-305), the version check is a string comparison (:530), and there is unreachable duplicated code (:781-804)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents the workflow, methods, citations, a phantom generator and a round-trip test suite, and sample data is registered; however the test suite is not shipped in the installed extension and there is no explicit clinical-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unconfirmed `pip install --upgrade ivimfit` into Slicer's shared Python environment",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 527,
+   "line_end": 534,
+   "evidence": "slicer.util.pip_install(\"ivimfit>=0.1.7.2 --upgrade\")",
+   "explanation": "On the first analysis run the module silently installs/upgrades the PyPI package `ivimfit` into Slicer's shared Python environment, with no confirmation dialog. Because `--upgrade` is passed through to pip, pip is allowed to upgrade ivimfit's dependencies (numpy, scipy, pydicom) to the newest versions, which can replace the versions Slicer bundles and break Slicer or other extensions for the user. The version guard is a plain string comparison (`importlib.metadata.version(\"ivimfit\") < \"0.1.7.2\"`), so a newer version such as 0.1.10 compares as 'older' and the upgrade is re-run on every analysis; the surrounding `except (ImportError, Exception)` also turns any transient error into a reinstall.",
+   "suggestion": "Ask the user before installing (slicer.util.confirmOkCancelDisplay), pin/limit the install to `ivimfit` without `--upgrade` of dependencies (or use `--no-deps` plus explicit compatible requirements), and compare versions with `packaging.version.parse` instead of string ordering.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unconfirmed `pip install pymc` (large dependency chain) at first Bayesian run",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 553,
+   "line_end": 557,
+   "evidence": "slicer.util.pip_install(\"pymc\")",
+   "explanation": "Selecting any Bayesian algorithm triggers an unconfirmed install of PyMC (plus pytensor and its dependency chain, a large download) into Slicer's Python. PyMC/pytensor have their own numpy/scipy requirements, so this can downgrade or upgrade packages Slicer bundles, and pytensor additionally tries to compile C code at runtime. Users who never open the module are unaffected, but any user who clicks the Bayesian option changes the shared environment without being asked.",
+   "suggestion": "Prompt for consent with the download size, and document the dependency in the extension metadata/README instead of installing silently; consider making Bayesian mode require a separately installed environment.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Creates a directory inside Slicer's Python installation directory",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 543,
+   "line_end": 550,
+   "evidence": "libs_path = os.path.join(sys.exec_prefix, \"libs\")\n        if not os.path.exists(libs_path):\n            try:\n                os.makedirs(libs_path)",
+   "explanation": "When a Bayesian method is chosen the module creates a `libs` directory inside Slicer's own Python installation (`sys.exec_prefix`), i.e. it writes into the Slicer install tree rather than a user or temporary folder. On a system-wide install this either fails silently (swallowed by `except: pass`) or leaves stray directories in the application directory; combined with the README's instruction to run Slicer as Administrator, it encourages modifying the installation.",
+   "suggestion": "Do not create directories inside the Slicer installation; if a workaround is needed, use a user-writable location (e.g. under the Slicer temporary/`~/.config` path) and report failures to the user.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Voxel fitting failures are silently discarded and become zeros in the maps",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 920,
+   "line_end": 936,
+   "evidence": "            except: pass\n        return start_idx, res",
+   "explanation": "In the voxel-wise fitting worker every exception is swallowed, and the result buffer was pre-filled with zeros. Any voxel whose fit fails (bad bounds, non-finite signal, solver failure) is therefore written into the output maps as a plausible-looking 0 (or 0 for f/D/D*), indistinguishable from a genuine measurement. Users get parametric maps with silent holes and no warning, which matters for a quantitative research tool.",
+   "suggestion": "Count failures, fill failed voxels with NaN, and report the failure count to the user (status message or error display) instead of `except: pass`.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long-running analysis blocks the GUI thread",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 302,
+   "line_end": 305,
+   "evidence": "results_package = self.logic.process(\n            vol, maskNode, b_vals, excluded_b_vals, \n            method, split, use_scaling, generate_maps, custom_bounds, self.progressBar\n        )",
+   "explanation": "The whole pipeline (dependency install, pixel extraction, voxel-wise fitting over the ROI, map creation) runs synchronously in the button-click handler on the GUI thread; the only concession is `slicer.app.processEvents()` between chunks. For a realistic ROI this freezes the Slicer UI for minutes and the progress bar cannot be cancelled. Slicer convention is to run long work in a CLI or a worker thread with a progress dialog.",
+   "suggestion": "Move the fitting into a worker thread (or a CLI module) with a cancellable progress dialog, and keep only UI updates on the main thread.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Version check uses lexicographic string comparison",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 530,
+   "line_end": 530,
+   "evidence": "if importlib.metadata.version(\"ivimfit\") < \"0.1.7.2\":",
+   "explanation": "Versions are compared as strings, so '0.1.10' < '0.1.7.2' evaluates True and the module reinstalls ivimfit on every run once a two-digit patch version exists; conversely '0.2' > '0.1.7.2' works only by luck. This makes the dependency check unreliable and can trigger repeated pip installs.",
+   "suggestion": "Use `packaging.version.parse(...)` for the comparison.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Dead code after an unconditional return in extract_pixel_data_safe",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 779,
+   "line_end": 804,
+   "evidence": "    return arr, ref\n    \n    # 2. MultiVolume ise Labelmap modülü için geçici bir 3D referans oluştur",
+   "explanation": "`extract_pixel_data_safe` returns at line 779, so the duplicated block at lines 781-804 is unreachable dead code. It is harmless at runtime but misleading for maintainers and hides which branch actually handles MultiVolume/Sequence input.",
+   "suggestion": "Delete the unreachable duplicate block.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "In-place mutation of the caller's b-value list and no cleanup of previous plot nodes",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 565,
+   "line_end": 569,
+   "evidence": "if B == len(b_values) + 1: b_values.insert(0, 0.0)",
+   "explanation": "`process()` mutates the caller's `b_values` list in place, so the widget's parsed list is changed as a side effect; and `Z, Y, X, B = input_array.shape` raises a bare ValueError for a plain 3D volume, which surfaces only as a generic error dialog. Also, each run adds new table/chart/series nodes with fixed names and never removes the previous ones, so repeated analyses clutter the scene.",
+   "suggestion": "Work on a copy of the b-value list, validate the array dimensionality with a clear message, and reuse or remove the previously created plot nodes.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Advertised self-test suite is neither installed nor registered as a test",
+   "file": "IVIMFitSlicer/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The self-test file `IVIMFitSlicer/Testing/Python/test_IVIMFitSlicer_roundtrip.py` is not registered in CMake and is not installed by `slicerMacroBuildScriptedModule` (only `IVIMFitSlicer.py` and the two resources are). The README nevertheless states the extension 'ships an automated self-test suite at IVIMFitSlicer/Testing/Python/...', which will not exist in an installed extension, so the advertised verification cannot be run by users of the packaged extension.",
+   "suggestion": "Register the test with `slicer_add_python_unittest` and install it, or reword the README to say the suite is only available from the source repository.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "ctest registered for a script that defines no test class",
+   "file": "IVIMFitSlicer/CMakeLists.txt",
+   "line_start": 27,
+   "line_end": 27,
+   "evidence": "slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "The module CMake registers a unittest in `IVIMFitSlicer.py`, but that file contains no `ScriptedLoadableModuleTest` subclass (only `import unittest` at line 2), so the generated ctest collects zero tests and provides no real build-time verification. The catalog entry itself is otherwise consistent: `EXTENSION_DEPENDS \"NA\"` matches `build_dependencies: []`, the listed icon/UI files exist, and `scm_revision` is the branch `main` (allowed, but the reviewed commit 8f3b375 is not pinned).",
+   "suggestion": "Add a real `IVIMFitSlicerTest(ScriptedLoadableModuleTest)` class or remove the unittest registration.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "Sample data is a real clinical DWI series with no stated license or de-identification statement",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 962,
+   "line_end": 964,
+   "evidence": "uris='https://github.com/Atakanisik/SlicerIVIMFit/releases/download/v1.0.0-data/21.MR.ep2d_diff_b50_400_800_cor_p2.IVIMkurtozis.karaciger._TRACEW_DFC.-.10.frames.MultiVolume.by.AcquisitionTime.nrrd',",
+   "explanation": "The extension code is MIT, but the sample dataset it registers is a real clinical liver DWI acquisition (the file name is a scanner-generated series description) hosted on the author's GitHub release. Neither the README nor the repository states any license, ethics approval, or de-identification statement for that data, so permission to redistribute it is undocumented. The download itself is integrity-checked with a SHA256 checksum, which is good practice.",
+   "suggestion": "Document the provenance, de-identification and redistribution permission (or license) of the sample NRRD, or replace it with the synthetic phantom the repository already generates.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Documentation advises running Slicer as Administrator and modifying the Slicer installation",
+   "file": "README.md",
+   "line_start": 76,
+   "line_end": 84,
+   "evidence": "4. **Restart 3D Slicer as Administrative Mode:**",
+   "explanation": "The README instructs users to copy Python headers/libraries into the Slicer installation and to run Slicer as Administrator to make PyMC compile. Running an application that downloads and installs PyPI packages with administrator rights is a privilege-escalation pattern the extension should not encourage; the same instructions exist for Linux (`sudo apt-get install ...`) and macOS.",
+   "suggestion": "Remove the 'run as Administrator' advice and instead document a supported way to get a compiler (e.g. the Slicer PyTorch/other extension patterns) or state that Bayesian mode is unsupported in the packaged environment.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Good documentation and tests; missing explicit clinical-use disclaimer",
+   "file": "IVIMFitSlicer/IVIMFitSlicer.py",
+   "line_start": 25,
+   "line_end": 25,
+   "evidence": "parent.acknowledgementText = \"This work is an academic research tool.\"",
+   "explanation": "The module is well documented (README with workflow, screenshots, method equations, citations, a synthetic phantom generator and a round-trip test suite) and the UI is self-explanatory, but the only research-use statement is the acknowledgement text; there is no explicit 'not for clinical use' disclaimer in the README or module help, which matters for a quantitative diffusion analysis tool that produces parameter maps. The bundled `Resources/UI/IVIMFitSlicer.ui` is an unused leftover template (the widget builds its UI in code), and `import unittest/inspect/time/sys` at the top of the module are unused.",
+   "suggestion": "Add an explicit research-use-only disclaimer to the README and help text, and remove the unused .ui template and unused imports.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Contents and behaviour of the PyPI package `ivimfit` (and `pymc`/`pytensor`) that the module installs at runtime — no network access, so the actual code executed in Slicer could not be inspected.",
+  "The sample NRRD at the GitHub release URL (contents, de-identification, license) — not downloaded.",
+  "Whether commit 8f3b37587ab39b41b30a37e197a91c567f866981 exists and matches the reviewed files; the catalog entry pins the branch `main`, so the reviewed snapshot may drift.",
+  "Build/CI results and whether the extension actually builds and loads in Slicer (no Slicer installation available).",
+  "The two PNG screenshots (binary) and the icon file were not visually inspected.",
+  "Whether `ivimfit`'s own dependency metadata pins or downgrades numpy/scipy bundled by Slicer."
+ ],
+ "questions_for_author": []
+}

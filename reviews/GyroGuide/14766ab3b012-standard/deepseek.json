@@ -1,0 +1,175 @@
+{
+ "purpose": "GyroGuide is an IGT (image-guided therapy) scripted module for 3D Slicer that lets a surgeon pick five registration fiducials, a target point and an entry point, then computes the puncture depth and the angles between the puncture path and three reference planes, visualises the planes/path as model nodes, and optionally sends the resulting transform to an external gyroscope-based navigation probe over OpenIGTLink.",
+ "summary": "GyroGuide is a legacy Slicer 3/4-style scripted module that computes puncture depth/angles from five fiducials and sends a transform over OpenIGTLink. No malicious behaviour, no downloads, no environment changes. However: there is no license file or terms anywhere (blocking for distribution); the code is Python 2-only (`xrange`) and will fail on Calculate in current Slicer; the angles are in degrees but are fed to numpy.cos/sin as radians, so the transform sent to the navigation device is wrong; and the module deletes any model node whose name starts with 'Plane', 'Puncture', 'Project' or 'Line', including user-created ones. Documentation, tests and a clinical disclaimer are absent. 🔴 Do not merge yet: missing license terms.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No malicious or concealed behaviour: no downloads, no eval/pickle, no telemetry, and the only network use is a user-initiated OpenIGTLink client to a user-entered host (GyroGuide.py:427-433). However PlaneLineModel deletes every model node whose name starts with 'Plane', 'Puncture', 'Project' or 'Line' (GyroGuide.py:715-719), which can silently remove user-created models that the module did not create."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "The module only imports numpy and time at module level (GyroGuide.py:3) and makes no pip installs, no sys.path or environment changes, no monkey-patching and no global logging/warning suppression. build_dependencies is empty and nothing is installed at import or startup."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs GyroGuide.py via slicerMacroBuildScriptedModule and the listed files exist, but the committed Resources/Icons/GyroGuide.png is not listed in MODULE_PYTHON_RESOURCES (GyroGuide/CMakeLists.txt:9-10) and slicer_add_python_unittest is registered for a script that contains no unittest class (GyroGuide/CMakeLists.txt:25)."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The repository contains no LICENSE/COPYING file, no license header in any source file, and no license statement in README.md or the catalog entry, so there is no distribution permission for the extension."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The code is Python 2-only (`xrange` at GyroGuide.py:549, 577, 601) so Calculate fails with NameError in current Slicer, and onSendButtonClicked feeds degree-valued angles into numpy.cos/sin which expect radians (GyroGuide.py:467-473), producing a wrong transform for the navigation device. Errors (bad port, fewer than five markers, failed connector Start) are uncaught or ignored, and two time.sleep(1) calls block the GUI thread."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "The README is two lines, there is no tutorial, sample data, validation or clinical-use disclaimer for a tool that guides surgical puncture, and the registered test suite contains no tests. The module also uses the legacy Slicer 3/4 template rather than ScriptedLoadableModule."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file or license terms anywhere in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "GyroGuide\n=========\n\nAn python extension of 3D Slicer which helps surgeons determine the puncture trajectory.",
+   "explanation": "The repository contains only CMakeLists.txt, README.md, two PNGs and GyroGuide.py. There is no LICENSE/COPYING file, no license header in any source file, and no license statement in the README or in the catalog entry. Without distribution terms the extension cannot be redistributed through the Extensions Index (admission requirement 2). The README is the entire documentation and says nothing about terms.",
+   "suggestion": "Add a LICENSE file (any OSI-approved license, e.g. BSD-3-Clause or MIT) at the repository root and reference it from README.md and the catalog entry.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Python 2-only code: `xrange` raises NameError in current Slicer",
+   "file": "GyroGuide/GyroGuide.py",
+   "line_start": 547,
+   "line_end": 549,
+   "evidence": "                self.p = numpy.zeros((self.n,3))\n\n                for j in xrange(self.n):",
+   "explanation": "Slicer 5 ships Python 3, where `xrange` does not exist. The three `xrange` loops are on the code path executed by the Calculate button (PuncturePlannerCalculator.__init__), so pressing Calculate on any fiducial node raises NameError and the module produces no result. The module also uses the legacy `from __main__ import vtk, qt, ctk, slicer` template and the deprecated `GetNumberOfFiducials`/`GetNthFiducialPosition` API, which is consistent with code that has not been updated since Slicer 4.",
+   "suggestion": "Replace `xrange` with `range`, migrate to the ScriptedLoadableModule template, and use `GetNumberOfControlPoints`/`GetNthControlPointPosition`.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Angles in degrees are passed to numpy.cos/sin, which expect radians",
+   "file": "GyroGuide/GyroGuide.py",
+   "line_start": 467,
+   "line_end": 473,
+   "evidence": "        theta = self.result.angleRed\n\n        omega = self.result.angleGreen\n\n        phi = self.result.angleBlue\n\n        e1 = numpy.cos(phi)*numpy.cos(omega)",
+   "explanation": "`angleRed/angleGreen/angleBlue` are computed in degrees (`... / numpy.pi * 180.0`), but onSendButtonClicked feeds them straight into `numpy.cos`/`numpy.sin`, which take radians. The 4x4 matrix transmitted to the gyroscope device therefore encodes a completely wrong orientation (e.g. 30 degrees is treated as 30 rad). Since the whole purpose of the module is to send the trajectory to the navigation probe, the device receives incorrect guidance data.",
+   "suggestion": "Convert to radians (numpy.deg2rad) before the trigonometric calls, or keep the calculator's angles in radians and convert only for display.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Removes user model nodes by name prefix, not only the ones the module created",
+   "file": "GyroGuide/GyroGuide.py",
+   "line_start": 715,
+   "line_end": 719,
+   "evidence": "        for i in range(len(model)):\n\n            if modelName[i][0:5] == 'Plane' or modelName[i][0:8] == 'Puncture' or modelName[i][0:7] == 'Project' or modelName[i][0:4] == 'Line':\n\n                scene.RemoveNode(model[i])",
+   "explanation": "Before creating its own planes/lines, PlaneLineModel deletes every vtkMRMLModelNode whose name starts with 'Plane', 'Puncture', 'Project' or 'Line'. These are generic prefixes: any model a user (or another module) named 'Line', 'Plane-1', 'Projection', etc. is silently removed from the scene with no confirmation and no undo. The module does not track the IDs of the nodes it created, so it cannot distinguish its own outputs from the user's data.",
+   "suggestion": "Record the IDs of the nodes the module creates (e.g. in a dedicated subject hierarchy folder or a stored ID list) and remove only those.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Uncaught exceptions and no user-visible error reporting",
+   "file": "GyroGuide/GyroGuide.py",
+   "line_start": 427,
+   "line_end": 433,
+   "evidence": "        hostname = self.hostnameLineEdit.text\n\n        port = int(self.portLineEdit.text)\n\n        connectorNode.SetTypeClient(hostname, port)\n\n        checker = connectorNode.Start()",
+   "explanation": "`int(self.portLineEdit.text)` raises ValueError on non-numeric input; `self.position[0][3]`/`[4]` raise IndexError if fewer than five markers are selected; and PuncturePlannerCalculator returns early (leaving `self.position` partially filled) when a node has zero fiducials, which then fails later with IndexError/AttributeError. None of these are caught or shown to the user, and the return value of `connectorNode.Start()` is stored in an unused `checker` variable, so a failed connection is silently ignored.",
+   "suggestion": "Validate the port and the number of fiducial points, check the Start() result, and report failures with slicer.util.errorDisplay.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Two one-second sleeps block the GUI thread during Send",
+   "file": "GyroGuide/GyroGuide.py",
+   "line_start": 503,
+   "line_end": 509,
+   "evidence": "        time.sleep(1)\n\n        matrix.DeepCopy((e1,e2,e3,e4,e5,e6,e7,e8,e9,e10,e11,e12,0,0,0,1))\n\n        time.sleep(1)\n\n        connectorNode.Stop()",
+   "explanation": "onSendButtonClicked calls `time.sleep(1)` twice on the main Qt thread, freezing the Slicer UI for two seconds on every send. The sleeps appear to be a workaround for the asynchronous OpenIGTLink connection rather than a proper wait for the connection state.",
+   "suggestion": "Wait for the connector's Connected event (or poll its state with a QTimer) instead of sleeping on the GUI thread.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Bundled icon resource is not installed by CMake and is unused",
+   "file": "GyroGuide/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 10,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  )",
+   "explanation": "GyroGuide/Resources/Icons/GyroGuide.png is committed but MODULE_PYTHON_RESOURCES is empty, so the file is never installed into the extension package. The module also never references it (no iconPath), so this does not break loading, but the committed file is dead weight and would be missing if the code later tried to use it.",
+   "suggestion": "Either list the icon in MODULE_PYTHON_RESOURCES and reference it from the widget, or remove the unused file.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "A Python unittest is registered but no test class exists",
+   "file": "GyroGuide/CMakeLists.txt",
+   "line_start": 23,
+   "line_end": 25,
+   "evidence": "  # Register the unittest subclass in the main script as a ctest.\n  # Note that the test will also be available at runtime.\n  slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "GyroGuide/CMakeLists.txt registers `slicer_add_python_unittest(SCRIPT GyroGuide.py)`, but GyroGuide.py contains no unittest.TestCase subclass and no `if __name__ == \"__main__\"` test block, and GyroGuide/Testing/Python/CMakeLists.txt is entirely commented out. The registered ctest therefore runs zero tests and gives a false impression of test coverage.",
+   "suggestion": "Add a real unittest class (or a Testing/Python/GyroGuideModuleTest.py) that exercises the angle/distance calculation, or remove the registration.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "major",
+   "title": "No documentation, tutorial, sample data or clinical-use disclaimer for a surgical navigation tool",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "GyroGuide\n=========\n\nAn python extension of 3D Slicer which helps surgeons determine the puncture trajectory.",
+   "explanation": "The README is two lines and the only usage guidance is the module helpText. There is no tutorial, no sample fiducial data, no description of the required five-marker geometry beyond one sentence, and no statement of validation or of the intended non-clinical/research status. The module computes puncture depth and angles and transmits them to a navigation probe during surgery, so the absence of any disclaimer or validation information is a meaningful omission for users.",
+   "suggestion": "Expand the README with usage steps, a sample dataset, the marker geometry convention, and an explicit statement that the tool is for research use and has not been clinically validated.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "OpenIGTLink client connection is user-initiated and destination is user-entered",
+   "file": "GyroGuide/GyroGuide.py",
+   "line_start": 295,
+   "line_end": 295,
+   "evidence": "        sendButton.toolTip = \"Send the calculated parameters to external device which supports OpenIGTLink protocol\"",
+   "explanation": "The only network activity is the Send button, which opens an OpenIGTLink client connection to the hostname/port typed by the user (default localhost:18944) and sends a single linear transform containing the computed angles and distance. No images, patient identifiers or telemetry are transmitted, and nothing is sent without the user pressing Send. This matches the module's advertised function and is not a finding beyond noting it.",
+   "suggestion": "Consider documenting the default port and the fact that the connection is a plaintext OpenIGTLink client in the module help text.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The Extensions Index catalog entry itself (schemas/ directory, build_dependencies vs EXTENSION_DEPENDS consistency, whether schema v1.0.1 is supported) is not present in the files I was given, so I could not validate the entry against the index repository.",
+  "I could not verify that commit 14766ab3b012c28f5ef0657395256e15b9304073 exists or that the catalog's scm_revision 'master' resolves to it; the file listing I received is the only source I had.",
+  "I could not check whether vtkMRMLMarkupsFiducialNode still exposes GetNumberOfFiducials/GetNthFiducialPosition in the targeted Slicer version, or whether the legacy `from __main__ import vtk, qt, ctk, slicer` import still works there.",
+  "No build or test run was possible, so I could not confirm the extension compiles or loads."
+ ],
+ "questions_for_author": [
+  "What license do you intend to distribute GyroGuide under? A LICENSE file at the repository root is required before the extension can be offered through the Extensions Index.",
+  "Has the module been tested on Slicer 5 (Python 3)? The `xrange` calls and the deprecated fiducial API suggest it was last run on Slicer 4.",
+  "Are the angles passed to numpy.cos/sin in onSendButtonClicked intended to be degrees or radians? As written, degrees are used as radians, so the transform sent to the device is wrong.",
+  "Is the name-prefix deletion of model nodes ('Plane', 'Puncture', 'Project', 'Line') intended to also remove models the user created outside this module?"
+ ]
+}

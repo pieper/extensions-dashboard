@@ -1,0 +1,191 @@
+{
+ "purpose": "WebSubInterface implements a Slicer WebSub/FHIRcast-style hub (a FastAPI server that can be started from Slicer, plus a set of browser SPAs) and an \"Image Display Client\" section in Slicer that subscribes to hub topics so studies, scenes and conference events can be pushed between Slicer instances and browsers. It targets Slicer users who want collaborative/conference imaging workflows and hub-based worklist integration.",
+ "summary": "Large, unusually mature extension: MIT licensed, real offline CTest suite, extensive docs, and careful local-hub hardening (loopback bind, random admin/JWT tokens, path-traversal-safe zip handling, allowlisted download proxy). No hidden payloads, eval/exec, or de-obfuscation found; ANTHROPIC_API_KEY usage is an intentional, documented hub-side feature. Concerns are: the module defaults to an author-operated cloud hub (oidc.bellehumeur-engineering.com) with OIDC prefilled, and the \"Share my DICOMDB\" option can publish local DICOM worklist/scene to that server (consent dialog exists); Slicer's sys.path is mutated at module open and, in one path, dirs are prepended; the SPA zip is downloaded without integrity verification and installed into the extension's install directory. No blocking security issue found; review of workflows/SPA payloads is incomplete.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected WebSubInterface.py, Lib/HubServer.py, Lib/python_deps.py, Lib/install_spa_zip.py, image_display/lib/safe_zip.py + image_display_client_load.py, hub/Lib/routes/idc.py. No eval/exec/pickle/obfuscation; hub binds 127.0.0.1 with per-run random tokens; zip extraction is traversal- and size-checked; ANTHROPIC_API_KEY reads are a documented hub-side feature. Residual risk is the default remote hub preset and the opt-in PHI-sharing path."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "pip installs happen only on user action with a confirmation (python_deps.py pip_ensure / confirmYesNoDisplay) and the package list is fastapi/uvicorn/python-multipart/aiohttp/psutil/PyJWT — no torch, no pins of Slicer-bundled packages. However Lib/repo_paths.py mutates sys.path when the module opens and image_display/lib/live_scene_export.py prepends arbitrary on-disk dirs to sys.path."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Root and module CMakeLists build a standard scripted module; MODULE_PYTHON_SCRIPTS lists all 10 Lib/ files and install() rules copy hub/, python_client/ and image_display/{lib,run_image_display.py} to the installed module dir, matching repo_paths.py. EXTENSION_DEPENDS \"NA\" matches empty build_dependencies; scm_revision is the branch main (allowed)."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "MIT LICENSE.txt at repository root and referenced from the module acknowledgementText; dependencies are permissive OSS. Third-party SPA bundles (OHIF, SlicerLive, slim) are downloaded at runtime rather than vendored, and their packaged licenses were not verified."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Scripted-module structure is correct (heavy imports in widget __init__, cleanup() stops the owned QProcess, observers/timers handled, errors surfaced via status label/dialogs). Issues are the blocking HTTP download and pip install on the GUI thread (Lib/HubServer.py _on_download_spas, _ensure_hub_deps) and SPA files installed into the read-only-able extension install tree."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "17 KB README, per-component READMEs, in-module quick-test walkthrough, docs/ site and a CTest suite of offline tests (WebSubInterface/Testing) plus manual smoke instructions. Tier 1 is appropriate; the module is a hub/framework rather than a validated clinical tool and the acknowledgement text clarifies it is not a DICOM/FHIR/IHE conformance statement."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Default hub preset points at an author-operated cloud server, and \"Share my DICOMDB\" can publish local DICOM/scene to it",
+   "file": "WebSubInterface/Lib/hub_presets.py",
+   "line_start": 28,
+   "line_end": 36,
+   "evidence": "    # OIDC cloud hub (Fly bellehumeur-hub-oidc).\n    \"SLICER-HUB-CLOUD-OIDC\": {\n        \"hub_endpoint\": \"https://oidc.bellehumeur-engineering.com/api/hub\",",
+   "explanation": "_on_connect sends the selected hub name and topic; with the default preset plus OIDC checked by default, clicking Connect opens a login against a third-party (author-run) IdP and the user's email becomes the hub topic there. If \"Share my DICOMDB\" is enabled, image_display/lib/local_dicom_worklist.py and live_scene_export.py send local DICOM study metadata and the whole Slicer scene to that server. Consent is present (confirmYesNoDisplay in Lib/ImageDisplayClient.py lines 597-610 and warnings in helpText), so this is not a silent exfiltration, but the UI does not make clear that the default cloud hub is a third-party service and that \"share\" implies PHI leaving the machine.",
+   "suggestion": "Make the local SLICER-HUB preset the default, or label the cloud presets in the combo box as third-party/experimental services and require an explicit opt-in the first time a remote hub is used; state in the share dialog that data is stored on the remote operator's server.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "SPA clients zip is downloaded and installed without any integrity check",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 233,
+   "line_end": 243,
+   "evidence": "            urlretrieve(SPA_CLIENTS_ZIP_URL, tmp_path, reporthook=_reporthook)\n            if cancelled[\"value\"]:\n                raise InterruptedError(\"download cancelled\")",
+   "explanation": "JavaScript bundles are fetched over HTTPS from a GitHub release and installed into hub/ with no hash/signature verification; a compromised release asset (or a hijacked repo/account) would be served to users' browsers with the hub origin, including the admin portal. Extraction is reasonably hardened (allowlisted folder names, .py/.exe/.sh suffixes denied, safe_zip with Zip Slip and size caps), and `_replace_spa_folder` only rmtree's the known SPA folders.",
+   "suggestion": "Pin the expected SHA-256 of spa-clients.zip (or a signed checksum file) and abort on mismatch; consider bundling the release checksum in the extension.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "ANTHROPIC_API_KEY env reads are an intentional hub-side feature, not exfiltration",
+   "file": "WebSubInterface/hub/idc_nl_anthropic.py",
+   "line_start": 234,
+   "line_end": 254,
+   "evidence": "    api_key = str(os.getenv(\"ANTHROPIC_API_KEY\") or \"\").strip()\n    if not api_key:\n        raise RuntimeError(\n            \"ANTHROPIC_API_KEY is not configured on the Slicer hub\"\n        )",
+   "explanation": "The key belongs to whoever runs the hub (standalone/Azure deployment); it is used to call the Anthropic API from /api/hub/idc-nl/search and /api/hub/translate, which are Bearer-gated (hub/Lib/routes/idc.py). Prompts (NL queries, segment labels) do go to Anthropic's cloud — expected for this feature and only active when the operator sets the variable. Same pattern in hub/segment_label_translate.py:109. Looks like a legitimate documented feature, not deliberate concealment.",
+   "suggestion": "Document in the module README that enabling ANTHROPIC_API_KEY sends user queries/label text to Anthropic.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "live_scene_export prepends guessed on-disk directories to Slicer's sys.path",
+   "file": "WebSubInterface/image_display/lib/live_scene_export.py",
+   "line_start": 55,
+   "line_end": 62,
+   "evidence": "        if path not in __import__(\"sys\").path:\n            __import__(\"sys\").path.insert(0, path)\n        try:\n            from LiveStoryLib.serialize_mrson import serialize_mrson",
+   "explanation": "On LiveScene export the code probes developer-looking locations (~/src/pw46/SlicerLive/LiveStory, ~/slicer/..., SlicerHome/../SlicerLive/LiveStory) and inserts the first existing one at sys.path[0] in the Slicer process, importing LiveStoryLib from there. Prepending puts any files in those directories ahead of stdlib/site-packages for all later imports; appending would be safer and matches the approach in Lib/repo_paths.py.",
+   "suggestion": "Use sys.path.append (as repo_paths.ensure_monorepo_import_paths does) or import via importlib with an explicit file path instead of modifying sys.path[0].",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "Slicer sys.path extended when the module UI opens (append only)",
+   "file": "WebSubInterface/Lib/repo_paths.py",
+   "line_start": 31,
+   "line_end": 40,
+   "evidence": "    root = repo_root()\n    extras = (\n        root / \"python_client\" / \"src\",\n        root / \"image_display\" / \"lib\",\n    )",
+   "explanation": "Called from WebSubInterfaceWidget.__init__ and before the SPA install, so users who never open the module are unaffected, and paths are appended rather than prepended. Note image_display/lib contains generic module names (safe_zip, filename_policy, imaging_study_context) that could be shadow-imported by other extensions — appending mitigates but does not eliminate it.",
+   "suggestion": "Consider a package prefix (e.g. image_display.lib.safe_zip relative imports) so generic module names never sit at the top level of sys.path.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "pip installs are action-time and confirmed; package list does not touch Slicer-bundled pins or torch",
+   "file": "WebSubInterface/Lib/python_deps.py",
+   "line_start": 59,
+   "line_end": 80,
+   "evidence": "    if not slicer.util.confirmYesNoDisplay(\n        _(\n            \"WebSubInterface needs packages that are not installed in this Slicer \"\n            \"Python environment:\\n\\n{packages}\\n\\n\"",
+   "explanation": "The 5.11+ path uses slicer.packaging.pip_ensure(reqs, requester=...) and the legacy path shows a Yes/No dialog before calling slicer.util.pip_install; Resources/requirements.txt lists only fastapi, uvicorn[standard], python-multipart, aiohttp, psutil, PyJWT[crypto] with >= constraints — no torch, no exact pins of numpy/scipy/pydicom/vtk.",
+   "suggestion": "None required; keep the requirements list free of Slicer-bundled pins.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Blocking network download and pip install run on the GUI thread",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 191,
+   "line_end": 233,
+   "evidence": "        progress = qt.QProgressDialog(\n            _(\"Downloading spa-clients.zip…\"),\n            _(\"Cancel\"),\n            0,\n            0,\n            self._section,\n        )",
+   "explanation": "urlretrieve (~40 MB) plus zip extraction run on the main thread with qt.QApplication.processEvents() in the reporthook, and _ensure_hub_deps() performs a pip install synchronously in _on_start. Slicer's GUI will be unresponsive/re-entrant (processEvents during download allows re-entering slots) for the duration, unlike the module's otherwise thread-conscious hub client.",
+   "suggestion": "Use qt.QTimer-driven chunked download or a worker QThread with signals for progress, and run the dependency install off the main thread.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SPA clients are written into the installed extension directory",
+   "file": "WebSubInterface/Lib/install_spa_zip.py",
+   "line_start": 108,
+   "line_end": 116,
+   "evidence": "    dest = hub / folder\n    if dest.exists():\n        shutil.rmtree(dest)",
+   "explanation": "hub_dir() resolves to <extension install dir>/WebSubInterface/hub, so \"Download SPA clients…\" modifies the installed extension. On system-wide installs (Program Files on Windows, read-only Slicer installs) this fails with a permission error, and any extension update wipes the downloaded clients. The old folder is deleted before copying, so a partial copy leaves the hub without that client.",
+   "suggestion": "Install SPA clients into a user-writable location (e.g. under the module's QSettings/AppData dir or a user-chosen folder) and point HUB_WEBSITE_ROOT-like resolution there; copy into a temp dir then atomically swap.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Module state kept in QSettings rather than a parameter node",
+   "file": "WebSubInterface/Lib/ImageDisplayClient.py",
+   "line_start": 344,
+   "line_end": 361,
+   "evidence": "    def _save_settings(self) -> None:\n        settings = qt.QSettings()\n        settings.beginGroup(_SETTINGS_GROUP)",
+   "explanation": "Hub name, topic, OIDC and share flags persist in QSettings instead of a MRML parameter node, so they are not captured in scenes/CLI and cannot be driven programmatically. Acceptable for a connection UI, but note it diverges from the Slicer parameter-node convention.",
+   "suggestion": "Optionally expose a module parameter node for CLI/scripted use.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry uses branch main while the reviewed commit is 9d40d01",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 13,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "The entry pins scm_revision \"main\" rather than the reviewed commit, so future builds may not match the code reviewed here (branch references are permitted by index policy). Everything else in the entry (category, build_subdirectory \".\", empty build_dependencies matching EXTENSION_DEPENDS \"NA\", tier 1) is consistent with the source tree I read.",
+   "suggestion": "Consider pinning to a tag/commit for reproducibility; not a blocker.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Third-party SPA bundles are downloaded, not vendored; their licenses are not shipped",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 30,
+   "line_end": 36,
+   "evidence": "SPA_CLIENTS_ZIP_URL = (\n    \"https://github.com/mbellehumeur/SlicerWebSub/releases/download/\"\n    \"spa-clients/spa-clients.zip\"\n)",
+   "explanation": "The extension itself is MIT and its runtime dependencies are permissive, but the worklist/OHIF/SlicerLive/slim bundles installed at runtime are third-party builds whose licenses and notices are not included in the extension; the acknowledgementText credits them. Distribution terms of the release asset were not verifiable from this repository.",
+   "suggestion": "Ship the third-party LICENSE/NOTICE files inside spa-clients.zip and surface them in the hub README.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The GitHub Actions workflows (.github/workflows/publish-hub-image.yml, publish-spa-clients.yml) were not read; they gate the docker images and the spa-clients.zip that users download at runtime, so their trust model (secrets, pull_request_target, unverified build inputs) is unverified.",
+  "The 21 files under WebSubInterface/Testing/Python were not read; I did not verify that every test script listed in Testing/Python/CMakeLists.txt (hub/test_admin_access.py, image_display/test_safe_zip_extract.py, ...) exists, nor that the CTest suite passes.",
+  "hub/Lib/oauth_tokens.py, routes/oauth.py, routes/admin.py, routes/bind_ws.py, binary_publish.py and the remaining ~25 hub Lib files were not reviewed line by line; that is a substantial part of the server-side attack surface (token validation, admin gating, WebSocket bind, payload store).",
+  "python_client/src/hub_client/client.py and oidc_browser.py were not read, so the client-side token handling (loopback OIDC redirect, token storage) is unreviewed.",
+  "hub/docs/oidc.md and hub/README.md were not read, so I could not confirm which identity provider stands behind oidc.bellehumeur-engineering.com or what data the author's hosted hub retains.",
+  "No build was attempted; I could not confirm that the extension configures/builds against current Slicer, nor that CMake install() rules produce a loadable module on all platforms.",
+  "The scm_revision \"main\" branch tip could not be resolved to confirm it equals commit 9d40d011c3ef80546227a747538b9b927dd455dd."
+ ],
+ "questions_for_author": [
+  "Which identity provider backs oidc.bellehumeur-engineering.com, what data does the hosted hub store, and how long is it retained? Can the module make clear in the UI that the cloud hub presets are third-party services?",
+  "Would you make the local SLICER-HUB the default preset, or gate the first use of a remote hub behind an explicit consent dialog?",
+  "Can the spa-clients.zip download be pinned to a published SHA-256 (or signed checksum) and installed into a user-writable directory instead of the extension install tree?",
+  "Can the entity import in image_display/lib/live_scene_export.py use sys.path.append or importlib instead of sys.path.insert(0, ...) so other modules cannot be shadowed?"
+ ]
+}

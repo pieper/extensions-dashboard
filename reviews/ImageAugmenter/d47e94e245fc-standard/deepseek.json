@@ -1,0 +1,174 @@
+{
+ "purpose": "ImageAugmenter is a 3D Slicer scripted module that applies MONAI/PyTorch image transformations (spatial, intensity, crop/pad) to a folder of medical images and masks, previewing results in the scene and writing augmented copies to a user-chosen output folder. It targets researchers who want to augment training datasets without writing code.",
+ "summary": "No network, telemetry, eval/pickle or file-deletion behavior; MIT licensed; CMake installs every imported Python file and the catalog entry is consistent. Main problem is environment: the \"Install dependencies\" button runs `pip_install(\"monai[itk]\")`, which pulls PyTorch from PyPI into Slicer's shared environment, while `EXTENSION_DEPENDS` is \"NA\" and `build_dependencies` is empty (no PyTorch extension). Several ordinary bugs: `float(a, b)` in Random Shift Intensity always raises, preview reads the wrong mask when non-default samples are selected, save threads are never joined, an undefined `ImageAugmenterParameterNode` is referenced, and `cleanup()` is commented out. No automated tests.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read all Python modules and the .ui file: no network calls, no eval/exec/pickle, no subprocess, no file deletion; the only downloads are user-confirmed pip installs (ImageAugmenter.py:125-137) and a sample-data link in the help text."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "ImageAugmenter.py:133-135 pip-installs munch and monai[itk], and monai declares torch as a dependency, so PyTorch is installed from PyPI into Slicer's shared environment although CMakeLists.txt:13 sets EXTENSION_DEPENDS \"NA\" and the catalog build_dependencies is empty. setup() also calls setDataProbeVisible(False) globally (ImageAugmenter.py:57)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "ImageAugmenter/CMakeLists.txt:5-24 lists all Python files and resources that exist, and EXTENSION_DEPENDS \"NA\" matches build_dependencies []. However the runtime torch/monai requirement is not declared as a dependency, a 413 KB GIMP .xcf source is committed, and Testing/Python/CMakeLists.txt:2 has the only test registration commented out."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt:1-21 is a standard MIT license (Copyright (c) 2024 Ciro Benito Raggio) permitting redistribution; MONAI/PyTorch are installed from PyPI under their own permissive licenses and no model weights or datasets are bundled."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read ImageAugmenter.py, ImageAugmenterUtils.py, ImageAugmenterDataset.py, ImageAugmenterIntensity.py and the transform controllers: Random Shift Intensity always raises TypeError (ImageAugmenterIntensity.py:155-156), preview reads masks[dirIdx] instead of previewMasks[dirIdx] (ImageAugmenter.py:408), save() starts unjoined threads (ImageAugmenterUtils.py:116-117), ImageAugmenterParameterNode is undefined (ImageAugmenter.py:246) and cleanup() is commented out (ImageAugmenter.py:98-100)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md, docs/tutorial.md and docs/index.md give a step-by-step tutorial, sample data link and a published SoftwareX paper; the module covers >20 MONAI transforms with preview. There are no automated tests and no clinical-use disclaimer (the tool is for DL training data, not diagnosis)."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Dependency installer pulls PyTorch from PyPI instead of using the PyTorch extension",
+   "file": "ImageAugmenter/ImageAugmenter.py",
+   "line_start": 133,
+   "line_end": 135,
+   "evidence": "            slicer.util.pip_install(\"munch\")\n            slicer.util.pip_install(\"monai[itk]\")\n            slicer.util.restart()",
+   "explanation": "monai declares torch as a hard dependency, so clicking \"Install dependencies\" installs a PyPI torch (plus the heavy `itk` extra) into Slicer's shared Python environment. CMakeLists.txt:13 sets EXTENSION_DEPENDS \"NA\" and the catalog entry has build_dependencies [], so the PyTorch extension is not required and its pinned, Slicer-compatible torch build is bypassed. This can break the PyTorch extension and any other extension relying on it, for the same user profile. The install is user-confirmed (confirmOkCancelDisplay at line 126), so it is not a safety issue, but the dependency handling violates the Slicer policy for PyTorch.",
+   "suggestion": "Depend on the PyTorch extension (EXTENSION_DEPENDS \"PyTorch\", build_dependencies [\"PyTorch\"]) and install torch via PyTorchUtils; install only munch/monai (without the itk extra if possible) and check torch availability through the PyTorch extension rather than find_spec.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Module setup globally hides the Data Probe and never restores it",
+   "file": "ImageAugmenter/ImageAugmenter.py",
+   "line_start": 57,
+   "line_end": 57,
+   "evidence": "        setDataProbeVisible(False)",
+   "explanation": "Opening the ImageAugmenter module hides the Data Probe panel for the whole application and nothing restores it on cleanup (cleanup is commented out), so the user's Slicer UI state is changed persistently by merely visiting the module.",
+   "suggestion": "Do not toggle global UI state in setup(), or restore the previous visibility in cleanup().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Random Shift Intensity transformation always raises TypeError",
+   "file": "ImageAugmenter/ImageAugmenterLib/ImageAugmenterIntensity.py",
+   "line_start": 154,
+   "line_end": 156,
+   "evidence": "            self.mappedTransformations.append(RandShiftIntensityd(prob=1,\n                                                                   offsets=(float(\n                                                                       self.transformations.randomShiftIntensity.offsetFrom, self.transformations.randomShiftIntensity.offsetTo)),",
+   "explanation": "float() is called with two arguments, which raises `TypeError: float expected at most 1 argument, got 2` whenever the user enables Random Shift Intensity, so that advertised transform can never be used; the error surfaces as the generic \"Failed to compute results.\" dialog.",
+   "suggestion": "Use a tuple of two floats: offsets=(float(offsetFrom), float(offsetTo)).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Preview reads the wrong mask when non-default samples are selected",
+   "file": "ImageAugmenter/ImageAugmenter.py",
+   "line_start": 405,
+   "line_end": 408,
+   "evidence": "                caseName, originalCaseImg = getOriginalCase(previewImgs[dirIdx], filesStructure)\n\n                if transformedMasks:\n                    originalCaseMask = sitk.ReadImage(masks[dirIdx])",
+   "explanation": "previewImgs is built from previewIndices (line 394) but the mask is read from the full masks list with the loop index, so selecting e.g. sample 5 in Preview Settings previews image 5 with the geometry of mask 0, producing misregistered previews and misleading results.",
+   "suggestion": "Index previewMasks instead of masks, and guard against previewMasks being shorter than previewImgs.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output files are written by unjoined threads; write errors are lost",
+   "file": "ImageAugmenter/ImageAugmenterLib/ImageAugmenterUtils.py",
+   "line_start": 116,
+   "line_end": 117,
+   "evidence": "    saveThread = threading.Thread(target=sitk.WriteImage, args=(img, f\"{path}/{filename}{extension}\"))\n    saveThread.start()",
+   "explanation": "One thread per output file is started and never joined, so process() reports \"Processing completed\" (ImageAugmenter.py:334) before the files are actually written, an unbounded number of threads is created for large datasets, and any sitk.WriteImage failure (e.g. unwritable output folder) is raised inside the thread and never shown to the user.",
+   "suggestion": "Write synchronously, or collect threads and join them before reporting completion, and surface write errors.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Image loading swallows all errors and silently skips cases",
+   "file": "ImageAugmenter/ImageAugmenterLib/ImageAugmenterDataset.py",
+   "line_start": 30,
+   "line_end": 39,
+   "evidence": "    def load(self, path: str) -> Optional[torch.Tensor]:\n        try:\n            if (path):\n                img = sitk.ReadImage(path)\n                img_array = sitk.GetArrayFromImage(img)\n                data = torch.tensor(img_array)\n                return data\n            return None\n        except:\n            return None",
+   "explanation": "A bare `except` turns any read failure (corrupt file, unsupported format, permission error) into None, so the case produces no augmented output and the user gets no indication that images were skipped.",
+   "suggestion": "Catch specific exceptions, log/report the failing path, and let the caller decide whether to abort.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "getParameterNode references an undefined class",
+   "file": "ImageAugmenter/ImageAugmenter.py",
+   "line_start": 245,
+   "line_end": 246,
+   "evidence": "    def getParameterNode(self):\n        return ImageAugmenterParameterNode(super().getParameterNode())",
+   "explanation": "ImageAugmenterParameterNode is never defined in the repository, so any call to getParameterNode() raises NameError. It is currently unreachable because setParameterNode/initializeParameterNode are commented out (lines 105, 111), but the module therefore has no parameter-node state and the dead code will break as soon as it is wired up.",
+   "suggestion": "Remove the method or define the parameter node class and use it for state.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "cleanup() is commented out, so scene observers are never removed",
+   "file": "ImageAugmenter/ImageAugmenter.py",
+   "line_start": 98,
+   "line_end": 100,
+   "evidence": "    # def cleanup(self) -> None:\n    #     \"\"\"Called when the application closes and the module widget is destroyed.\"\"\"\n    #     self.removeObservers()",
+   "explanation": "setup() registers StartCloseEvent/EndCloseEvent observers on slicer.mrmlScene (lines 67-68) but the cleanup override that would call removeObservers() is commented out, so observers accumulate across widget re-creation, contrary to the VTKObservationMixin convention.",
+   "suggestion": "Restore cleanup() with self.removeObservers().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long augmentation runs on the GUI thread with only a wait cursor",
+   "file": "ImageAugmenter/ImageAugmenter.py",
+   "line_start": 139,
+   "line_end": 141,
+   "evidence": "    def onApplyButton(self) -> None:\n        \"\"\"Run processing when user clicks \"Apply\" button.\"\"\"\n        with slicer.util.tryWithErrorDisplay(_(\"Failed to compute results.\"), waitCursor=True):",
+   "explanation": "process() and preview() iterate over the whole dataset synchronously inside the button handler, so Slicer's UI is blocked for the duration of a potentially long augmentation job; the progress bar cannot repaint and the user cannot cancel.",
+   "suggestion": "Run the work in a worker thread (or slicer.cli-style progress) and update the progress bar from the main thread.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Binary GIMP source file committed and no automated tests",
+   "file": "ImageAugmenter/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "\n#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "ImageAugmenter/Resources/Icons/ImageAugmenter.xcf (413 KB binary) is committed although only the PNG is installed, and the only test registration is commented out, so the module ships without any automated coverage of the transform mapping or file writing.",
+   "suggestion": "Drop the .xcf from the repository and add a small module test that runs one transform on a synthetic volume.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the exact source revision: the catalog entry pins scm_revision \"main\" (a moving branch), so the reviewed code is the snapshot provided, not a fixed commit.",
+  "Could not inspect the two large screenshots referenced in docs (assets/SlicerImageAugmenterScreen.png, assets/SlicerImageAugmenterSelectPreviewSamples.png) as they are not in the provided file set.",
+  "Could not run the module or its tests; behavior of MONAI transforms and the pip install of monai[itk] was assessed from source only.",
+  "Could not verify the contents of the sample-data zip hosted on GitHub releases (PDDCA_sample_data.zip)."
+ ],
+ "questions_for_author": [
+  "Why is EXTENSION_DEPENDS \"NA\" when the module requires torch? Would you switch to the PyTorch extension (PyTorchUtils) instead of pip-installing monai, which pulls torch from PyPI?",
+  "Is the `itk` extra of monai[itk] needed, given SimpleITK is already used for I/O?",
+  "Should the Random Shift Intensity transform (float() with two arguments) and the preview mask indexing be fixed before release?"
+ ]
+}
