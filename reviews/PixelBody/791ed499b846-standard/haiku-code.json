@@ -1,0 +1,140 @@
+{
+ "purpose": "PixelBody is a Slicer scripted module that packages the visible segmentation models (and optionally the reference CT/MR/PET DICOM slices and point markups as notes) of a scene and uploads them to the PixelBody online service, which returns a private share link for clinicians or teaching. Users are individual Slicer users who have a PixelBody account and want to share cases.",
+ "summary": "The module is well structured: uploads happen only after a review dialog with an explicit confirm checkbox, DICOM is de-identified by an allow-list before upload, the token is passed to a child process via stdin and stored with DPAPI on Windows, redirects are disabled, and the packaging lists every imported Python file. I found no malicious or concealed behaviour and no environment changes. The main blocking item is that no license file is present in the repository, so distribution permission is not shown. Several minor points remain: a plaintext PIN in a temp job file, an unverified catalog entry (the entry shown is empty), and source that appears to have had docstrings stripped.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected PixelBody.py, upload.py, dicom_anon.py, connection.py and i18n.py. Data leaves the machine only after ReviewDialog confirmation, DICOM is passed through an allow-list, and the token is not written into the job file. Remaining points are minor: the PIN sits in a temp job file, and the token falls back to plaintext on non-Windows systems."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip installs, no sys.path edits, and no global logging or warning changes. quiet_pydicom in dicom_anon.py restores logger and warning state in a finally block. Imports are limited to numpy, vtk, ctk, qt, slicer, pydicom and requests, all bundled with Slicer. A PythonSlicer lookup via shutil.which is present but not a defect."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "PixelBody/CMakeLists.txt lists all nine Python files under PixelBodyLib and the main module, and each one exists in the file list. EXTENSION_DEPENDS is \"NA\" and the module has no PyTorch or pip dependencies. The catalog entry supplied is empty ({}), so scm_url, revision, and build_dependencies could not be checked against it."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "The repository file list (root and PixelBody/) contains no LICENSE or COPYING file, and a search for license/copyright/SPDX text returned no matches. Permission to distribute cannot be confirmed from the submitted files. The EXTENSION_CONTRIBUTORS text does not supply license terms."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Reviewed the prepare/upload flow, the MultipartStream and UploadState classes, and the server URL and share-link validation. Error handling reports codes to the user, temp directories are cleaned up on exceptions, and the server-change check prevents token leakage. Minor issues: startUpload's stdin write can raise BrokenPipeError in the GUI thread, and the widget default for imagesBox is True."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a self-test (PixelBodyTest, synthetic DICOM), stub-server tests in tests/, in-app help with a not-a-medical-device statement, and English and Spanish strings. There is no user tutorial or sample data in the repository, and the PixelBody service is account-based and external."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file is included in the extension repository",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The file list for the repository root and PixelBody/ has no LICENSE, COPYING or equivalent, and no license header appears in the reviewed files. Under the index policy, missing distribution terms block approval. Users cannot tell whether they may use, modify or redistribute the module.",
+   "suggestion": "Add a LICENSE file at the repository root with terms that permit distribution, and state the license in the module header or the CMake metadata.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Catalog entry supplied for review is empty",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The catalog entry given to the reviewer is {} with no $schema, category, scm_url, or build_dependencies. The index cannot fetch or configure the extension from that, and the source revision and EXTENSION_DEPENDS cannot be matched against the entry.",
+   "suggestion": "Confirm that the PR includes a complete <ExtensionName>.json with scm_url, scm_revision, category, and build_dependencies, and that EXTENSION_DEPENDS \"NA\" matches it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Share PIN and case data written in plaintext to a temp job file",
+   "file": "PixelBody/PixelBodyLib/upload.py",
+   "line_start": 282,
+   "line_end": 285,
+   "evidence": "path = os.path.join(directory, \"job.json\")\n    with open(path, \"w\", encoding=\"utf-8\") as fh:\n        json.dump(job, fh)",
+   "explanation": "job.json holds the share body, including the optional PIN from share_body(pin=...), and the case metadata, in a temp folder under the user's profile. The file is removed in discardPlan after success or cancel, but it persists when a retry is pending. Other local users with access to that temp path could read it. The token is kept out of this file.",
+   "suggestion": "Store the PIN in the process's memory only (for example, pass it on stdin with the token), or restrict the job directory's permissions to 0700 when it is created.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Token stored as plaintext on non-Windows systems",
+   "file": "PixelBody/PixelBodyLib/connection.py",
+   "line_start": 43,
+   "line_end": 53,
+   "evidence": "data = json.dumps({\"token\": token, \"server\": server}).encode(\"utf-8\")\n        if sys.platform == \"win32\":\n            data = b\"dpapi:\" + base64.b64encode(_dpapi(data, True))",
+   "explanation": "On Linux and macOS the PixelBody API token is written as plaintext JSON in the Slicer settings folder, with mode 0600 on creation. Any process running as the same user can read it. The token can create cases in the user's account, so the risk is bounded but real.",
+   "suggestion": "Use the OS keyring where available (for example, keyring or QtKeychain), and document the plaintext storage in the module's help text.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Writing the token to the child process can raise in the GUI thread",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 346,
+   "line_end": 351,
+   "evidence": "process.stdin.write((token + \"\\n\").encode(\"utf-8\"))\n        process.stdin.close()\n        return process",
+   "explanation": "If the child exits before reading stdin (for example, Python is missing or the import fails), write raises BrokenPipeError. onShare and onRetry do not catch it, so the Slicer GUI shows a traceback instead of a PixelBody error message.",
+   "suggestion": "Wrap the write in try/except OSError and report a local_error through the status label.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Source appears to have had docstrings and comments stripped",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 363,
+   "line_end": 365,
+   "evidence": "class ReviewDialog(qt.QDialog):\n    pass\n\n\n\n    def __init__(self, plan, title, parent=None, server=upload.DEFAULT_API):",
+   "explanation": "Many functions and classes begin with a stray `pass` followed by blank lines, and every module starts with `pass`. This suggests that docstrings or comments were removed. It does not change behaviour, but it makes the code harder to review and maintain.",
+   "suggestion": "Restore the docstrings and remove the leftover `pass` lines so the source reads as intended.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No user documentation or sample data in the repository",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 85,
+   "line_end": 90,
+   "evidence": "parent.helpText = \"<p>\" + _(\"Share the 3D models of this scene with clinicians through a PixelBody link. \"",
+   "explanation": "The in-app help is good, including the not-a-medical-device statement and the statement that nothing is sent before confirmation. The repository has no tutorial or sample scene for new users, and the service requires an account.",
+   "suggestion": "Add a short tutorial or README covering the account setup, the review step, and the de-identification limits.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry JSON in the index (scm_url, scm_revision, build_dependencies, category) was not provided; only an empty {} was shown.",
+  "The source revision 791ed499b84630f89993e311719e6552912ebd61 was not fetched; the review is limited to the file contents provided.",
+  "No LICENSE file was visible in the file list; I could not confirm whether one exists elsewhere in the source repository or the PR.",
+  "The server side (dicom.pixelbody.cl) was not inspected; its retention, access controls, and privacy practices are unverified.",
+  "Tests were not run. tests/ (stub_server, test_run_upload, test_dicom_anon) was not fully read beyond the excerpt I viewed.",
+  "Resources/Icons/PixelBody.png existence was taken from the file list, not opened.",
+  "slicerMacroBuildScriptedModule behaviour and the WITH_GENERIC_TESTS option were not checked against the Slicer source.",
+  "Behaviour of PythonSlicer on PATH and of the stdin token handoff on each platform was not run."
+ ],
+ "questions_for_author": [
+  "Which license applies to the source? Please add a LICENSE file at the repository root.",
+  "Please confirm the catalog entry (scm_url, scm_revision, build_dependencies) and that it matches the submitted repository.",
+  "Should the default for 'Include the images' be unchecked, so that image upload requires an explicit choice?",
+  "Is the PIN deliberately written to job.json, and could it be passed through stdin instead?"
+ ]
+}

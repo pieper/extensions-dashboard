@@ -1,0 +1,135 @@
+{
+ "purpose": "PixelBody is a Slicer module that exports the visible segments/models (and optionally de-identified CT/MR/PET slices) of the current scene to the commercial PixelBody web service and returns a shareable link. It targets clinicians who want to show 3D models and case images to colleagues for communication and teaching, not diagnosis.",
+ "summary": "Well-structured ScriptedLoadableModule with a genuinely careful local de-identification layer (allow-list DICOM rebuild, salted UID remapping, PHI screening of free text, explicit review dialog with declaration and head-image confirmation). Data leaves the computer only after the user presses \"Send to PixelBody\"; the destination, payload and privacy/terms links are disclosed in the README, module help and review dialog. No package installation, no import-time side effects, no eval/pickle, no shell. Apache-2.0 license present, CMake installs every imported Python file, EXTENSION_DEPENDS matches build_dependencies. The mechanical \"reads credentials\" flag is a false positive: the docstring explains why `auth=` is used so requests does *not* pick up ~/.netrc credentials. Remaining issues are minor soundness items.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Upload happens only after the review dialog's declaration checkbox and an explicit Send click (PixelBody.py:419-437, 497-500); the destination host and payload are shown before sending (PixelBody.py:411-417) and documented in README.md:61-97. De-identification is local and allow-list based (dicom_anon.py:234-285), the token is stored in a 0600 file outside Slicer.ini (connection.py:43-53), TLS is verified and redirects refused (upload.py:220-223). The flagged netrc line is a docstring explaining that `auth=` prevents requests from using ~/.netrc credentials."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip/conda installs anywhere; pydicom and requests are imported lazily inside functions (dicom_anon.py:237, upload.py:192) and numpy/ctk/qt/slicer/vtk are Slicer-bundled. The only global touch is quiet_pydicom(), which disables the pydicom logger and sets reading_validation_mode=IGNORE inside a context manager and restores both in `finally` (dicom_anon.py:78-96)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "PixelBody/CMakeLists.txt lists PixelBody.py plus all eight PixelBodyLib modules, all of which exist and are the only ones imported (PixelBody.py:26); Resources/Icons/PixelBody.png exists. Root CMakeLists sets EXTENSION_DEPENDS \"NA\" matching the entry's empty build_dependencies, and the entry's scm_url/scm_revision point at the reviewed repository."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full Apache License 2.0 and README.md:150-153 states the extension is Apache-2.0 while the online service has separate terms. No third-party code, model weights or datasets are bundled or downloaded."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows the ScriptedLoadableModule pattern, heavy work runs in a separate PythonSlicer process with a progress file and Cancel (PixelBody.py:341-351, 787-810), temp folders are removed on cleanup (PixelBody.py:667-677), and errors are reported by code without file contents (PixelBody.py:751-754). Minor defects: the self-test clears the user's scene, a non-linear parent transform skips the winding fix, and a failed child-process start is not handled."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md has a tutorial, a data-flow table, limitations, screenshots and both a pytest suite and an in-Slicer self-test with synthetic data; clinical-use disclaimers ('not a medical device') appear in README.md:15-18 and the module help text (PixelBody.py:89-90). Tier 1 is appropriate for a service-dependent, Windows-tested extension."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Mechanical 'reads credentials' flag is a false positive: the code deliberately bypasses ~/.netrc",
+   "file": "PixelBody/PixelBodyLib/upload.py",
+   "line_start": 38,
+   "line_end": 47,
+   "evidence": "class BearerAuth:\n    \"\"\"Sets the token through `auth=`: otherwise requests would replace our header with the\n    credentials a ~/.netrc file may hold for the same host.\"\"\"",
+   "explanation": "The flagged text is a docstring, not a credential read. The class only writes the PixelBody token into the Authorization header, and passing it via `auth=` is what stops requests from substituting credentials found in ~/.netrc. tests/test_run_upload.py:112-116 asserts exactly this behaviour. No user credential is read, logged or transmitted.",
+   "suggestion": "No change needed; the comment could be reworded to avoid tripping secret scanners.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Module self-test clears the user's MRML scene without warning",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 858,
+   "line_end": 860,
+   "evidence": "    def setUp(self):\n        slicer.mrmlScene.Clear()\n        self.results = getattr(self, \"results\", {})",
+   "explanation": "Running the self-test from Reload & Test (or tests/slicer_selftest.py without --testing) wipes the currently open scene, including unsaved segmentations, with no confirmation. This is the usual Slicer test convention, but here it can discard a user's work in one click.",
+   "suggestion": "Ask for confirmation before clearing, or run the self-test in a temporary scene.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Failure to start the upload subprocess is not handled",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 346,
+   "line_end": 350,
+   "evidence": "        process = subprocess.Popen([python, \"-m\", \"PixelBodyLib.upload\", jobPath],\n                                    cwd=os.path.dirname(os.path.abspath(__file__)), stdin=subprocess.PIPE,\n                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)\n        process.stdin.write((token + \"\\n\").encode(\"utf-8\"))",
+   "explanation": "If PythonSlicer cannot be found or the child exits before reading stdin (e.g. the module is not importable from that cwd), Popen or the stdin write raises OSError/BrokenPipeError. startProcess is called at the end of onShare outside any try block, so the exception escapes into the Qt slot and the panel is left with a stale status and no error message for the user.",
+   "suggestion": "Wrap startUpload in try/except and report a local_error message, discarding or keeping the plan as appropriate.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Non-linear parent transform skips the reflection/winding fix",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 309,
+   "line_end": 310,
+   "evidence": "                moved, matrix = self.pointsToFrame(vertices, node.GetParentTransformNode(), targetParent)\n                lps, triangles = geometry.mesh_to_lps(vertices if matrix is not None else moved, triangles, matrix)",
+   "explanation": "pointsToFrame returns matrix=None for non-linear (grid/warp) transforms, so mesh_to_lps receives no matrix and cannot detect a reflection; a warped transform that mirrors the mesh would be exported with inverted winding and inward normals. Only affects scenes with non-linear transforms on the model or segmentation.",
+   "suggestion": "Detect handedness from the transformed triangle orientation (e.g. compare signed volume before/after) and reverse the winding when it flips.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "quiet_pydicom temporarily disables the global pydicom logger and validation",
+   "file": "PixelBody/PixelBodyLib/dicom_anon.py",
+   "line_start": 84,
+   "line_end": 90,
+   "evidence": "    logger, settings = logging.getLogger(\"pydicom\"), getattr(config, \"settings\", None)\n    disabled, mode = logger.disabled, getattr(settings, \"reading_validation_mode\", None)\n    with warnings.catch_warnings():\n        warnings.simplefilter(\"ignore\")\n        logger.disabled = True",
+   "explanation": "The intent is good (keep PHI out of Slicer's log) and both settings are restored in `finally`, but while the block runs, any other thread reading DICOM through pydicom also loses its warnings and validation. The effect is short-lived and scoped to one call, not to import or startup.",
+   "suggestion": "Optionally note the limitation in the docstring, or use a per-dataset validation mode where pydicom supports it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Images are included by default (opt-out rather than opt-in)",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 571,
+   "line_end": 572,
+   "evidence": "        self.imagesBox = qt.QCheckBox(_(\"Include the images (de-identified on this computer)\"))\n        self.imagesBox.checked = True",
+   "explanation": "The most sensitive payload (image slices) is ticked by default. It is mitigated by the review dialog, which lists the slice count and requires the declaration checkbox plus, for head studies, a separate face-reconstruction confirmation, but a user who clicks through quickly sends more than they may intend.",
+   "suggestion": "Consider leaving the images unticked by default, or make the review dialog's image line more prominent.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Server-supplied error text is shown in a QLabel that may render rich text",
+   "file": "PixelBody/PixelBody.py",
+   "line_start": 820,
+   "line_end": 821,
+   "evidence": "            if result.get(\"detail\"):\n                text += \"\\n\" + _(\"Server message:\") + \" \" + str(result[\"detail\"])",
+   "explanation": "The detail string comes from the PixelBody server (upload.py:247-253) and is placed into a QLabel without setTextFormat(PlainText); Qt auto-detects HTML, so a server or proxy response could inject markup into the panel. Cosmetic/robustness only, no script execution.",
+   "suggestion": "Call self.statusLabel.setTextFormat(qt.Qt.PlainText) or escape the detail.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The remote repository at commit 791ed499b84630f89993e311719e6552912ebd61 could not be fetched; I reviewed the file contents supplied with the request, which match the listed file tree. The catalog entry selects scm_revision \"main\", so any approval covers only the reviewed snapshot.",
+  "The PixelBody service itself (dicom.pixelbody.cl), its privacy policy and terms of use, and the server-side second de-identification pass were not accessible and were not verified.",
+  "No tests were run (no execution environment); the pytest suite and tests/slicer_selftest.py were read but not executed.",
+  "Behaviour on macOS and Linux (DPAPI path, file permissions, PythonSlicer discovery) was not verified; README.md:114 states it is untested there."
+ ],
+ "questions_for_author": [
+  "The catalog entry uses scm_revision \"main\" rather than a tag or commit; do you intend to keep tracking the branch, and is the reviewed commit 791ed499 the one you want approved?",
+  "Does the PixelBody service's privacy policy permit storing de-identified studies outside Chile/EU, and is that stated to the user before the first upload?",
+  "Should the self-test warn before clearing the current MRML scene?"
+ ]
+}

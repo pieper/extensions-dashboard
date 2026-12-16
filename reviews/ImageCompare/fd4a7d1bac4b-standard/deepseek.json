@@ -1,0 +1,120 @@
+{
+ "purpose": "SyntheticCTEvaluation (catalog name ImageCompare) is a Slicer scripted module that quantifies how close a synthetic CT is to the ground-truth CT: it computes MAE/ME inside a user-selected mask, writes an error map volume, and plots Dice coefficients for bone thresholds. It targets researchers evaluating synthetic-CT/MR-to-CT conversion algorithms.",
+ "summary": "Small, self-contained scripted module; no network transmission of user data, no package installation, no global side effects. Apache-2.0 LICENSE present and stated in README; CMake installs the single module script and icon; EXTENSION_DEPENDS \"NA\" matches empty build_dependencies. The only network access is a checksum-verified SampleData download in the module's self-test (plain HTTP, standard Slicer midas URL) — harmless, test-only. Soundness issues are ordinary: the self-test calls a non-existent `hasImageData`, cached table/plot node state survives scene clears, volumes are looked up by node name, and there is no error handling. Documentation is minimal. Non-blocking.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read all of SyntheticCTEvaluation.py, CMakeLists.txt and README.md; searched for eval/exec/subprocess/requests/pickle/pip_install/os.system/open/remove — none present. The only network access is SampleData.downloadFromURL in the self-test (line 317-321), checksum-verified, and no user data leaves the machine."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module imports only numpy, SimpleITK, sitkUtils, vtk/qt/ctk/slicer (all bundled with Slicer) at lines 1-10; no pip_install, no torch, no sys.path or logging monkey-patching, no environment variables."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt add_subdirectory(SyntheticCTEvaluation) with build_subdirectory '.', SyntheticCTEvaluation/CMakeLists.txt installs SyntheticCTEvaluation.py and Resources/Icons/SyntheticCTEvaluation.png (both exist); EXTENSION_DEPENDS \"NA\" matches empty build_dependencies; scm_revision 'master' is a supported branch reference."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the full Apache License 2.0 text and README.md line 9 states 'The license used is APACHE 2.0.'; nothing third-party is bundled or downloaded at runtime."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions, but the self-test calls logic.hasImageData (line 326) which the logic class never defines, cached table/plot nodes (lines 215-245) are not reset after a scene clear, volumes are pulled by node name (lines 193-195), and there is no error handling for mismatched image geometry."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md (10 lines) and the module helpText describe the purpose and cite the paper, but there is no tutorial, sample data, or usage instructions, the self-test is broken, and there is no research-use disclaimer for a clinical-adjacent quantification tool."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Self-test downloads sample volume over plain HTTP (checksum-verified)",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 317,
+   "line_end": 321,
+   "evidence": "  SampleData.downloadFromURL(\n    nodeNames='FA',\n    fileNames='FA.nrrd',\n    uris='http://slicer.kitware.com/midas3/download?items=5767',\n    checksums='SHA256:12d17fba4f2e1f1a843f0757366f28c3f3e1a8bb38836f0de2a32bb1cd476560')",
+   "explanation": "This is the mechanically flagged plain-HTTP download. It is the standard Slicer SampleData pattern, runs only inside the module's unittest (not at import or startup), fetches a public sample volume from Slicer's own midas server, and the SHA256 checksum is verified by SampleData, so a tampered payload would be rejected. No user data is sent. Looks like a harmless legacy URL, not deliberate.",
+   "suggestion": "Switch the URI to https://slicer.kitware.com/midas3/download?items=5767 for consistency with current Slicer sample-data conventions.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Self-test calls logic.hasImageData, which the logic class does not define",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 324,
+   "line_end": 326,
+   "evidence": "    volumeNode = slicer.util.getNode(pattern=\"FA\")\n    logic = SyntheticCTEvaluationLogic()\n    self.assertIsNotNone( logic.hasImageData(volumeNode) )",
+   "explanation": "SyntheticCTEvaluationLogic (lines 165-280) defines only binarizeNumpyMask and run; ScriptedLoadableModuleLogic provides no hasImageData. The registered ctest (SyntheticCTEvaluation/CMakeLists.txt line 26) therefore raises AttributeError and always fails, so the module has no working automated test and the test never exercises run().",
+   "suggestion": "Replace the assertion with a real check, e.g. call logic.run() on the downloaded volume plus a mask and assert the returned MAE/ME are finite.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Cached table/plot node state is not reset when the scene is cleared",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 214,
+   "line_end": 221,
+   "evidence": "    # If the table does not exist, create it\n    if self.hasTable == False:\n\n      self.hasTable = True\n\n      # Create table\n      self.tableNode = slicer.mrmlScene.AddNewNodeByClass(\"vtkMRMLTableNode\")",
+   "explanation": "hasTable/tableNode/plotChartNode are cached on the logic object for the widget's lifetime. After File > Close scene or a scene import, the nodes are deleted but hasTable stays True, so the next Apply writes into a dangling vtkMRMLTableNode (line 249/261) and line 272 dereferences a deleted plot chart node — the module errors out until the module widget is recreated.",
+   "suggestion": "Check node validity (e.g. self.tableNode and slicer.mrmlScene.IsNodePresent(self.tableNode)) or recreate the table/plot nodes on every run.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Volumes are fetched by node name instead of node ID",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 157,
+   "line_end": 158,
+   "evidence": "    def onApplyButton(self):\n      mae, me = self.logic.run(self.gtCTSelector.currentNode().GetName(), self.sCTSelector.currentNode().GetName(), self.maskSelector.currentNode().GetName(), self.outputSelector.currentNode())",
+   "explanation": "sitkUtils.PullVolumeFromSlicer(name) resolves the node by name, so two volumes with the same name (common after loading several studies) make the module silently evaluate the wrong image, and renaming a node between selection and Apply breaks the run.",
+   "suggestion": "Pass node IDs (GetID()) and use PullVolumeFromSlicer with the ID, or pass the node objects directly.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "No error handling for mismatched or empty inputs",
+   "file": "SyntheticCTEvaluation/SyntheticCTEvaluation.py",
+   "line_start": 199,
+   "line_end": 204,
+   "evidence": "    gtCT = sitk.GetArrayFromImage(gtCT_sitk).astype(np.float32)\n    sCT = sitk.GetArrayFromImage(sCT_sitk).astype(np.float32)\n    mask = self.binarizeNumpyMask(sitk.GetArrayFromImage(mask_sitk))\n\n    # Compute MAE and ME\n    img_difference = gtCT - sCT",
+   "explanation": "If the ground-truth and synthetic CT differ in size/spacing (a normal user mistake), numpy raises a broadcast error that is only printed to the Python console; the user sees nothing in the GUI. Likewise binarizeNumpyMask (lines 179-185) divides by img_np.max(), producing NaN and an all-zero mask for an empty mask, and the MAE/ME then become NaN silently.",
+   "suggestion": "Validate geometry before subtracting and show a qt.QMessageBox / slicer.util.errorDisplay on failure; guard the division in binarizeNumpyMask.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Minimal documentation, no tutorial or sample data, no research-use disclaimer",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 9,
+   "evidence": "# SlicerSyntheticCTEvaluation\nThis extension assesses synthetic CT conversion accuracy.\nMean Absolute Error (MAE) and Mean Error (ME) are computed bewteen genearated image and ground truth.\nSpatial error distrubution map and evaluation based on automatic bone segmentation are available as well.",
+   "explanation": "A user gets no instructions on which volumes/mask to load, what the mask should contain, or how to interpret the bone-threshold DSC plot; the only pointer is a journal citation. For a tool used to judge synthetic-CT accuracy in a radiotherapy context there is also no statement that results are for research use and not for clinical decisions.",
+   "suggestion": "Add a short usage section (inputs, expected mask, outputs) and a research-use-only note to README.md and the module helpText.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the git revision fd4a7d1bac4b138fce9e2ff1c9f1dae3ae489b21 against the remote repository (no network access); the catalog entry pins scm_revision 'master', so the reviewed snapshot is the one provided here.",
+  "Could not run the module or its ctest in Slicer, so the runtime behavior of sitk.LabelMapToBinary on a scalar uint8 image (line 196) and of the plot layout switch (lines 264-272) is inferred from reading, not observed.",
+  "No CI/build logs were available to confirm the extension builds on the catalog platforms."
+ ],
+ "questions_for_author": [
+  "The self-test asserts logic.hasImageData(volumeNode), but SyntheticCTEvaluationLogic has no such method — was the test ever run? Could it be replaced with a real run() call on sample data?",
+  "Should the module be renamed from ImageCompare/SyntheticCTEvaluation to a single consistent name, and the EXTENSION_HOMEPAGE URL (which points to .../ImageCompare/SyntheticCTEvaluation) fixed?"
+ ]
+}

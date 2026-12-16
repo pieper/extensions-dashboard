@@ -1,0 +1,98 @@
+{
+ "purpose": "Talk2View is a Slicer module that adds a chat panel where an AI assistant, reached through the Talk2View online service, can load data, change views, threshold and measure segments, and take screenshots in the user's scene. It is for research and education users of 3D Slicer, and the extension states it is not for clinical use.",
+ "summary": "I found no malicious or concealed behaviour and no blocking defect in the parts I read. Network use is gated on an explicit Start chat press (config.CONSENT_NOTICE, chat_dock.start). The Slicer-environment changes are limited to pinned talk2view==0.5.1 and sounddevice==0.5.6, installed only on user action or with install_packages=False at startup. CMake lists every module file. The main concern is that user tool packs are exec'd as Python with full scene and file access. That is disclosed and opt-in, so I rate it as a concern rather than a block. Coverage is partial: I did not read several files, including tools_panel.py in full, panel_style.py, tools/scene.py and partner.json. Overall: minor issues.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected Talk2ViewLib/user_tools.py (_run, _write, read_pack), sdk.py, config.py, chat_dock.py, runtime.py, tools_panel.py onInstall, and tools/capture.py. Running user tool packs via exec is a documented, opt-in feature (only packs turned on in tools.json are loaded, and USER_README warns about full access). Data leaves the machine only after Start chat, and consent is recorded. Nothing looked concealed. The exec path is still a real trust boundary, so I rate it concern, not blocking."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "sdk.py installs talk2view==0.5.1 (with httpx) and sounddevice==0.5.6 via slicer.util.pip_install, but only inside a user-initiated Start chat (chat_dock.start, install_packages=True). Startup autostart passes install_packages=False and never runs pip (chat_dock._autostart). No PyTorch, no bundled Qt or VTK, no global warning or logging silencing found in the files I read. The startupCompleted hook in Talk2View.py is an import-time side effect, but it only starts the chat after consent."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Talk2View/CMakeLists.txt MODULE_PYTHON_SCRIPTS covers Talk2View.py and all 19 Talk2ViewLib files including tools/*.py, and MODULE_PYTHON_RESOURCES lists the fonts, icons, partner.json and skills. Those are the files in the repository listing. EXTENSION_DEPENDS \"NA\" matches build_dependencies []. scm_revision is the branch-style value \"release\", which the policy allows. I did not resolve the revision or run check_cmake_lists.py."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is MIT (Copyright 2026 A2B Technology Corporation Pty Ltd). README.md:28-29 says the bundled Space Grotesk fonts are under the SIL OFL 1.1, and Resources/Fonts/OFL.txt is listed in CMake. The SDK is MIT per Talk2View.py acknowledgementText, and it is installed from PyPI rather than bundled."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Chat lifecycle, lock handling and follow-up screenshot logic are carefully documented and tested (runtime.py, lifecycle.py, followup.py). Observers are removed in cleanup(). Concerns are minor: AI-invoked tools with permission=False can change the scene without approval, and an imported pack is auto-enabled (tools_panel.py calls _setEnabled(name, True) after import). I did not verify these in full."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md and DEVELOPING.md exist, with a clinical-use disclaimer (README.md:26). There is an extensive tests/ and Testing/Python suite, a CHANGELOG and a release script. It is tier 1 and relies on a Talk2View online service, so its usefulness depends on that service being available. Overlap with built-in Slicer features is not a defect."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "User tool packs are exec'd as Python from the user's tools folder (opt-in, disclosed)",
+   "file": "Talk2View/Talk2ViewLib/user_tools.py",
+   "line_start": 713,
+   "line_end": 713,
+   "evidence": "exec(compile(source, path, \"exec\"), module.__dict__)",
+   "explanation": "Any .py file in <home>/tools that the user has enabled runs inside Slicer with full scene and file access, and tools run on the main thread. This is the feature's purpose, and USER_README warns: 'turn on only packs you trust'. The risk is from a pack the user imports from an untrusted source. Auto-enabling on import (tools_panel.py onImport calls _setEnabled(name, True)) makes that step easier to miss. It is not a concealed payload and not a block.",
+   "suggestion": "Ask for explicit confirmation before enabling an imported pack for the first time, and show the file path and a code-trust warning in that dialog.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "The automatic checks flagged exec in tests/test_user_tools.py",
+   "file": "tests/test_user_tools.py",
+   "line_start": 288,
+   "line_end": 288,
+   "evidence": "exec(textwrap.dedent(source), module.__dict__)",
+   "explanation": "This is a test helper that execs fixture strings written in the test file itself. It is a harmless test construct, not a runtime path. The flag is mechanical.",
+   "suggestion": "None needed.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "pip installs into Slicer's Python on Start chat, with no size or consent prompt for the SDK",
+   "file": "Talk2View/Talk2ViewLib/sdk.py",
+   "line_start": 87,
+   "line_end": 90,
+   "evidence": "slicer.util.pip_install([\"--force-reinstall\", \"--no-deps\"] + PIP_ARGS)\n    if force:",
+   "explanation": "Installing talk2view==0.5.1 and httpx into Slicer's shared Python is gated by the user pressing Start chat, after the CONSENT_NOTICE states it. Startup does not run pip (install_packages=False). The install is an exact pin with --only-binary, so the risk is limited to the shared environment. This is acceptable with the current gating.",
+   "suggestion": "Keep startup pip-free as it is now.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Read-only tools with permission=False can change the scene without approval",
+   "file": "Talk2View/Talk2ViewLib/tools/view.py",
+   "line_start": 21,
+   "line_end": 22,
+   "evidence": "@tool(permission=False)\ndef set_layout(layout: str) -> str:",
+   "explanation": "set_layout, navigate_slice and center_views change the view layout and slice position without the user's approval. This is a deliberate design choice and low risk, but it differs from the 'every tool asks' statement in the user docs, which applies to user packs. Worth stating accurately in the README.",
+   "suggestion": "Clarify in the README which built-in tools change the scene without approval.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Talk2View/Talk2ViewLib/tools_panel.py in full (only the onInstall and onImport excerpts were read), and the rest of user_tools.py (import_pack, load_pack, the permission checks).",
+  "Talk2View/Talk2ViewLib/panel_style.py, tools/scene.py, tools/volume.py, tools/markups.py, tools/segmentation.py and tools/__init__.py.",
+  "Resources/partner.json contents (the shipped partner key and engine URL), and the bundled SKILL.md files.",
+  "The talk2view PyPI SDK 0.5.1 source, including what it sends to the engine and the UI server behaviour. I did not fetch it.",
+  "The .github/workflows/tests.yml CI results, and the README and DEVELOPING.md contents beyond the grep hits.",
+  "Whether scm_revision \"release\" resolves to a valid, reviewed commit. I did not access the source repository, and I did not run check_cmake_lists.py or any tests."
+ ],
+ "questions_for_author": [
+  "Should imported tool packs be auto-enabled, or should the first enable require a separate confirmation?",
+  "Which built-in tools change the scene without approval, and is that set documented to users?",
+  "Can scm_revision be pinned to a commit or a tag rather than the branch-style \"release\"?"
+ ]
+}

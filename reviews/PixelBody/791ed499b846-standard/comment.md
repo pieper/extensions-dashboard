@@ -1,0 +1,13 @@
+> *This review was done by AI models (Claude Haiku 5.5, Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash, Claude Haiku 5.5, code only) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=PixelBody&dir=791ed499b846-standard*
+
+Thanks for PixelBody!
+
+Automatic checks found these problems, which need fixing before the extension can be merged ([what the checks mean](https://github.com/pieper/extensions-dashboard/blob/main/review/CHECKS.md)):
+
+- [`PixelBody/PixelBodyLib/upload.py:40`](https://github.com/PixelBody/SlicerPixelBody/blob/791ed499b84630f89993e311719e6552912ebd61/PixelBody/PixelBodyLib/upload.py#L40): Reads credentials or secrets of the user. Remove the access.
+
+Suggestions for a later update:
+
+- [`PixelBody/PixelBody.py:346-350`](https://github.com/PixelBody/SlicerPixelBody/blob/791ed499b84630f89993e311719e6552912ebd61/PixelBody/PixelBody.py#L346-L350): If PythonSlicer cannot be found or the child exits before reading stdin (e.g. the module is not importable from that cwd), Popen or the stdin write raises OSError/BrokenPipeError. startProcess is called at the end of onShare outside any try block, so the exception escapes into the Qt slot and the panel is left with a stale status and no error message for the user. Wrap startUpload in try/except and report a local_error message, discarding or keeping the plan as appropriate.
+- [`PixelBody/PixelBody.py:858-860`](https://github.com/PixelBody/SlicerPixelBody/blob/791ed499b84630f89993e311719e6552912ebd61/PixelBody/PixelBody.py#L858-L860): Running the self-test from Reload & Test (or tests/slicer_selftest.py without --testing) wipes the currently open scene, including unsaved segmentations, with no confirmation. This is the usual Slicer test convention, but here it can discard a user's work in one click. Ask for confirmation before clearing, or run the self-test in a temporary scene.
+- [`PixelBody/PixelBody.py:309-310`](https://github.com/PixelBody/SlicerPixelBody/blob/791ed499b84630f89993e311719e6552912ebd61/PixelBody/PixelBody.py#L309-L310): pointsToFrame returns matrix=None for non-linear (grid/warp) transforms, so mesh_to_lps receives no matrix and cannot detect a reflection; a warped transform that mirrors the mesh would be exported with inverted winding and inward normals. Only affects scenes with non-linear transforms on the model or segmentation. Detect handedness from the transformed triangle orientation (e.g. compare signed volume before/after) and reverse the winding when it flips.
