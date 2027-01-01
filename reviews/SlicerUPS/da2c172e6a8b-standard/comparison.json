@@ -1,0 +1,794 @@
+{
+ "reviewers": [
+  "deepseek",
+  "flash-lite",
+  "haiku"
+ ],
+ "items": [
+  {
+   "title": "download_outputs builds the output filename from an unvalidated server-supplied UID (path traversal)",
+   "category": "soundness",
+   "severity": "major",
+   "kind": "partial",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "major",
+    "minor"
+   ],
+   "file": "slicer_ups_client/client.py",
+   "line": 330,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Server-supplied SOP Instance UID used unvalidated as a filename and URL path segment",
+     "file": "slicer_ups_client/client.py",
+     "line_start": 330,
+     "line_end": 341,
+     "evidence": "                instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                if not (item_study and series_uid and instance_uid):\n                    continue\n                path = tmp / f\"{instance_uid}.dcm\"",
+     "explanation": "download_outputs takes the SOP Instance UID straight from the origin's DICOM JSON and uses it both as a path component (`tmp / f\"{instance_uid}.dcm\"`) and inside the WADO-RS URL. A hostile or compromised origin could return a UID such as '../../x' and cause a .dcm file to be written outside the chosen --out directory, or inject '/', '?' or '#' into the request path. The same pattern appears in examples/gamma_pymedphys/gamma_performer.py:337-338. Impact is limited (attacker-chosen name, .dcm suffix, requires a malicious origin), so this is hardening rather than a block; note also that files with an existing name in a user-chosen --out folder are silently overwritten.",
+     "suggestion": "Validate the UID against the DICOM UID character set (digits and dots) before using it, and percent-encode UIDs interpolated into request paths.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/client.py",
+      "line": 330
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "major",
+     "title": "download_outputs builds the output filename from an unvalidated server-supplied UID (path traversal)",
+     "file": "slicer_ups_client/client.py",
+     "line_start": 330,
+     "line_end": 333,
+     "evidence": "instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                  if not (item_study and series_uid and instance_uid):\n                      continue\n                  path = tmp / f\"{instance_uid}.dcm\"",
+     "explanation": "The UID comes from the Output Information Sequence in the origin's response. get_string returns it verbatim, and the only check is truthiness. A malicious or compromised origin can return a value containing path separators or '..', so write_bytes at line 341 writes outside the chosen output or temp directory, with the .dcm suffix. The write uses the user's permissions. A valid DICOM UID contains only digits and dots, so validating against that form fixes it.",
+     "suggestion": "Validate instance_uid (and study/series UIDs) against the DICOM UID grammar, for example ^[0-9.]+$ with a length limit, or use path.name and reject anything that changes. Add a test with a '../' UID.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/client.py",
+      "line": 330
+     }
+    }
+   ],
+   "suspicious": false,
+   "id": "D1",
+   "outcome": "real, minor (3 of 3)",
+   "positions": {
+    "haiku": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "slicer_ups_client/client.py:330-333 and 336: `instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)` is checked only for truthiness, then used as `path = tmp / f\"{instance_uid}.dcm\"` and interpolated unencoded into the WADO-RS path `/instances/{instance_uid}`. `get_string` (slicer_ups_client/models.py:149-161) returns the value verbatim (`str(first)`), so a UID like `../../x` makes `tmp / ...` resolve outside the target directory (pathlib does not sanitize `..`), and `write_bytes` at line 341 then writes there with the user's permissions. The trigger needs a hostile or compromised UPS/DICOMweb origin that the user chose to connect to, the file content is also attacker-supplied, and the suffix is fixed to .dcm. Files with the same name in the out directory can be overwritten. This is a real hardening gap, and a valid DICOM UID check (digits and dots) would close it. It does not give code execution or deletion of unrelated files, so it is not blocking. Haiku's `major` is too strong for this trust model; the code path is real, so I agree it belongs in soundness, but the impact is minor. The gamma_performer example is a separate file; I did not check it in this pass."
+    },
+    "flash-lite": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "In slicer_ups_client/client.py lines 330-333, instance_uid is obtained from the DICOM JSON response without validation and used directly in path = tmp / f\"{instance_uid}.dcm\", allowing potential path traversal if a compromised or malicious origin returns a UID with path separators like ../."
+    },
+    "deepseek": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "Verified in slicer_ups_client/client.py:330-341: `instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)` is taken verbatim from the origin's DICOM JSON (models.py:149-161 `get_string` returns `str(first)` with no validation), the only check is truthiness at line 331, and it is then used as a path component `path = tmp / f\"{instance_uid}.dcm\"` (line 333) and inside the WADO-RS path (line 336) before `path.write_bytes(...)` (line 341). A UID containing '../' therefore escapes the chosen --out/temp directory, and '/' '?' '#' reach the request path. Same pattern in examples/gamma_pymedphys/gamma_performer.py:337-338. Severity is minor, not major: the attacker must be the DICOMweb origin the user already configured and trusts with their images; the written name always ends in '.dcm', so only .dcm files can be created/overwritten, and no code is executed and no data leaves the machine. It is a real hardening defect (validate the UID against the digits-and-dots form) but not a concrete path to serious harm in ordinary use."
+    }
+   },
+   "settled_severity": "minor"
+  },
+  {
+   "title": "--timeout is not honoured while a WebSocket channel is open",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "slicer_ups_client/watcher.py",
+   "line": 82,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "--timeout is not honoured while a WebSocket channel is open",
+     "file": "slicer_ups_client/watcher.py",
+     "line_start": 82,
+     "line_end": 84,
+     "evidence": "    def recv(self, timeout: Optional[float] = None) -> WorkitemEvent | None:\n        while True:\n            frame = self._ws.recv()",
+     "explanation": "Subscription.recv ignores its timeout argument and calls the blocking ws.recv(); _watch_ws only checks the deadline between frames (watcher.py:203-205). With the default --watch-mode auto against an origin that does open a channel but never sends a terminal event, `run --timeout 60` blocks indefinitely instead of raising TimeoutError.",
+     "suggestion": "Pass the remaining time to the socket (websocket-client supports a timeout on recv) or use a settimeout on the connection, and re-check the deadline.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/watcher.py",
+      "line": 82
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Catalog entry tracks the moving branch `main` instead of a pinned commit",
+   "category": "packaging",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "haiku"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "CMakeLists.txt",
+   "line": 11,
+   "findings": [
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Catalog entry tracks the moving branch `main` instead of a pinned commit",
+     "file": "CMakeLists.txt",
+     "line_start": 11,
+     "line_end": 11,
+     "evidence": "set(EXTENSION_HOMEPAGE \"https://github.com/clicker71/SlicerUPS\")",
+     "explanation": "The catalog entry sets scm_revision to \"main\", so a future commit is built without review. Policy allows branch references, but this review covers only da2c172. Pinning the reviewed commit would make the approval match the code that was reviewed.",
+     "suggestion": "Set scm_revision to da2c172e6a8b3d3ad127629cc12c55f1f36cd564, or document that future updates need re-review.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "CMakeLists.txt",
+      "line": 11
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Extension is hidden with no GUI, no Slicer-side test and no clinical-use disclaimer",
+   "category": "utility",
+   "severity": "minor",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "minor",
+    "minor"
+   ],
+   "file": "SlicerUPS.py",
+   "line": 37,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Extension is hidden with no GUI, no Slicer-side test and no clinical-use disclaimer",
+     "file": "SlicerUPS.py",
+     "line_start": 37,
+     "line_end": 39,
+     "evidence": "        # CLI-only for now: keep out of the GUI module list. Flip to False and\n        # add a Widget when a GUI lands.\n        self.parent.hidden = True",
+     "explanation": "A user who installs the extension sees nothing in the module list; the only Slicer-facing function, import_outputs (SlicerUPS.py:42), is called by nothing in the repository, and the hooks are examples. For a tool that can queue and cancel clinical imaging tasks and download result objects, README.md also carries no research/clinical-use disclaimer and no statement about validating results before clinical use.",
+     "suggestion": "Add a short 'Status: alpha, not for clinical use' note to README.md and, when a widget lands, unhide the module; consider a Slicer-side smoke test for import_outputs.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "SlicerUPS.py",
+      "line": 37
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "minor",
+     "title": "Hidden Slicer module exposes no user-facing function; import_outputs is never called",
+     "file": "SlicerUPS.py",
+     "line_start": 39,
+     "line_end": 39,
+     "evidence": "self.parent.hidden = True",
+     "explanation": "The Slicer bridge registers a hidden module whose only code path (import_outputs) has no caller in this extension. Users who install the extension see nothing to use from the GUI. The README and module help text present it as a Slicer tool.",
+     "suggestion": "Clarify in the catalog description and README that the Slicer part is a CLI/Python library for now, or add a small widget or tests that exercise import_outputs.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "SlicerUPS.py",
+      "line": 39
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "NUMERIC parameter decoding can abort the whole workitem decode on malformed server data",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "slicer_ups_client/parameters.py",
+   "line": 112,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "NUMERIC parameter decoding can abort the whole workitem decode on malformed server data",
+     "file": "slicer_ups_client/parameters.py",
+     "line_start": 112,
+     "line_end": 114,
+     "evidence": "    elif value_type == \"NUMERIC\":\n        raw = get_string(item, NUMERIC_VALUE)\n        value = float(raw) if raw is not None else None",
+     "explanation": "float(raw) raises ValueError for a non-numeric DS value returned by the origin; decode_parameters has no guard, so _to_workitem fails and the caller cannot even read the workitem state. The CLI then reports a traceback rather than a usable error.",
+     "suggestion": "Wrap the conversion and fall back to None (or the raw string) with a logged warning.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/parameters.py",
+      "line": 112
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Subscriptions are never closed, so the WebSocket and the server-side subscription leak",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "slicer_ups_client/watcher.py",
+   "line": 169,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Subscriptions are never closed, so the WebSocket and the server-side subscription leak",
+     "file": "slicer_ups_client/watcher.py",
+     "line_start": 169,
+     "line_end": 172,
+     "evidence": "        sub = Subscription(self._client, workitem_uid, ae_title, ws)\n        with self._lock:\n            self._shared[key] = sub\n        return sub",
+     "explanation": "Subscription.close() (which closes the socket and DELETEs /workitems/{uid}/subscribers/{ae}) is never called by watch()/_watch_ws(), and the entry stays in Watcher._shared forever. A long-running process (the CLI loop, or a future GUI) accumulates open sockets and leaves subscriptions registered on the origin for every workitem it ever watched.",
+     "suggestion": "Close the subscription in a finally block in _watch_ws (or when a terminal state is reached) and drop it from _shared.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/watcher.py",
+      "line": 169
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "watch mode 'auto' does not fall back to polling when the Subscribe POST returns an HTTP error",
+   "category": "soundness",
+   "severity": "minor",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "minor"
+   ],
+   "file": "slicer_ups_client/watcher.py",
+   "line": 193,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "watch mode 'auto' does not fall back to polling when the Subscribe POST returns an HTTP error",
+     "file": "slicer_ups_client/watcher.py",
+     "line_start": 189,
+     "line_end": 198,
+     "evidence": "            except RuntimeError:\n                if mode == \"websocket\":\n                    raise",
+     "explanation": "subscribe() calls self._client.post(...), which raises DicomwebError (a plain Exception, dicomweb.py:20) on any non-2xx. watch() only catches RuntimeError, so an origin that refuses the subscription POST with 4xx/5xx makes `run --watch-mode auto` and `watch --watch-mode auto` abort instead of polling - contradicting the docstring at watcher.py:129-131 and the README claim that the client 'transparently falls back to polling'. The workitem has already been created at that point, so the user is left with a queued task and a traceback.",
+     "suggestion": "Catch DicomwebError (or Exception) around subscribe() in auto mode and fall through to _watch_poll, keeping the hard failure only for mode='websocket'.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/watcher.py",
+      "line": 193
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Context-menu hook example is a non-functional placeholder",
+   "category": "soundness",
+   "severity": "info",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "info"
+   ],
+   "file": "hooks/context_menu_example.py",
+   "line": 21,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "info",
+     "title": "Context-menu hook example is a non-functional placeholder",
+     "file": "hooks/context_menu_example.py",
+     "line_start": 21,
+     "line_end": 22,
+     "evidence": "    uid = client.run(study_uid, code=None) if False else None  # placeholder\n    log.info(\"started workitem %s\", uid)",
+     "explanation": "The example advertised in hooks/README.md as 'a Subject Hierarchy context-menu item that runs a workitem for the selected study' never runs anything (the call is behind `if False`) and would pass code=None if it did. A user copying it gets a no-op. It is clearly labelled as an example, so this is informational.",
+     "suggestion": "Either implement the call with a real Code or mark the file as a skeleton in its first line.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "hooks/context_menu_example.py",
+      "line": 21
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "README tells users to pip_install packages Slicer already bundles, via an API name I could not confirm",
+   "category": "environment",
+   "severity": "info",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "info",
+    "info"
+   ],
+   "file": "README.md",
+   "line": 213,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "info",
+     "title": "README tells users to pip_install packages Slicer already bundles, via an API name I could not confirm",
+     "file": "README.md",
+     "line_start": 213,
+     "line_end": 220,
+     "evidence": "3D Slicer's embedded Python does **not** read `requirements.txt`\nautomatically. On the CLI use your own venv\n(`pip install -r requirements.txt`); inside Slicer install the dependencies\nper-node:\n\n```python\nslicer.packaging.pip_install(\"requests PyYAML websocket-client\")",
+     "explanation": "This is documentation, not code, and nothing installs at import. Two points: `requests` is bundled with Slicer, so a pip install into Slicer's environment can upgrade/replace the bundled copy that other extensions rely on; and the documented Slicer API is `slicer.util.pip_install` - I could not verify that `slicer.packaging.pip_install` exists in the targeted Slicer version.",
+     "suggestion": "Recommend installing only the optional packages (websocket-client, PyYAML) and use the documented slicer.util.pip_install, or state that requests is already bundled.",
+     "confidence": "low",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "README.md",
+      "line": 213
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "info",
+     "title": "Dependencies are installed by instructions that the user runs manually",
+     "file": "README.md",
+     "line_start": 218,
+     "line_end": 219,
+     "evidence": "slicer.packaging.pip_install(\"requests PyYAML websocket-client\")",
+     "explanation": "This is a manual user step, not automatic installation. The package list includes PyYAML and websocket-client, which Slicer may not bundle. Installing them with pip could change versions of shared packages that Slicer relies on. The README does not mention possible version conflicts.",
+     "suggestion": "Say which packages Slicer already bundles, and pin the optional packages with minimum versions rather than leaving them open-ended.",
+     "confidence": "low",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "README.md",
+      "line": 219
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "RESOURCES lists directories; verify the installed package contains the core module",
+   "category": "packaging",
+   "severity": "info",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "info"
+   ],
+   "file": "CMakeLists.txt",
+   "line": 28,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "info",
+     "title": "RESOURCES lists directories; verify the installed package contains the core module",
+     "file": "CMakeLists.txt",
+     "line_start": 28,
+     "line_end": 28,
+     "evidence": "  RESOURCES slicer_ups_client scripts hooks",
+     "explanation": "slicerMacroBuildScriptedModule's RESOURCES handling is normally file-oriented; if it uses install(FILES ...), passing directories would either fail the install or omit the core package, in which case the documented `from slicer_ups_client import ...` usage inside Slicer would not work from the installed extension. SlicerUPS.py itself does not import the package, so the module would still load - the failure would be silent. I could not verify the macro's behaviour here.",
+     "suggestion": "Confirm from a built package that lib/Slicer-*/qt-scripted-modules/ contains slicer_ups_client/, scripts/ and hooks/, or list the files explicitly.",
+     "confidence": "low",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "CMakeLists.txt",
+      "line": 28
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "Unit tests are not installed or run by the extension build",
+   "category": "packaging",
+   "severity": "info",
+   "kind": "partial",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "info",
+    "info"
+   ],
+   "file": "CMakeLists.txt",
+   "line": 25,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "info",
+     "title": "Unit tests are not installed or run by the extension build",
+     "file": "CMakeLists.txt",
+     "line_start": 25,
+     "line_end": 30,
+     "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS SlicerUPS.py\n  RESOURCES slicer_ups_client scripts hooks\n  WITH_GENERIC_TESTS\n)",
+     "explanation": "tests/ is not in RESOURCES and WITH_GENERIC_TESTS only adds the generic 'module loads' test, so the 40+ pytest cases in tests/ never run in the extension build or in the Slicer test suite. The tests also need pytest, which is not declared anywhere.",
+     "suggestion": "Add a CTest that runs the pytest suite (or document how to run it) so regressions are caught by the extension build.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "CMakeLists.txt",
+      "line": 25
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "info",
+     "title": "No EXTENSION_ICONURL is set",
+     "file": "CMakeLists.txt",
+     "line_start": 11,
+     "line_end": 17,
+     "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+     "explanation": "The automated text scan hint is confirmed: CMakeLists.txt sets no icon URL, although SlicerUPS.png exists at the repository root. This is cosmetic and non-blocking.",
+     "suggestion": "Set EXTENSION_ICONURL to the raw URL of SlicerUPS.png.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "CMakeLists.txt",
+      "line": 17
+     }
+    }
+   ],
+   "suspicious": false
+  },
+  {
+   "title": "search verb ignores --body-part",
+   "category": "soundness",
+   "severity": "info",
+   "kind": "single",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek"
+   ],
+   "severities": [
+    "info"
+   ],
+   "file": "scripts/run_ups.py",
+   "line": 93,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "info",
+     "title": "search verb ignores --body-part",
+     "file": "scripts/run_ups.py",
+     "line_start": 93,
+     "line_end": 94,
+     "evidence": "    if args.verb == \"search\":\n        for item in client.search({\"Modality\": args.modality} if args.modality else {}):",
+     "explanation": "The search subparser defines --body-part (run_ups.py:45) but the filter dict only ever contains Modality, so the documented '--modality / --body-part filters' (README.md:42-44) silently drops the body part.",
+     "suggestion": "Add the body-part key to the filter dict, or remove the option.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "scripts/run_ups.py",
+      "line": 93
+     }
+    }
+   ],
+   "suspicious": false
+  }
+ ],
+ "dispute_items": [
+  {
+   "title": "download_outputs builds the output filename from an unvalidated server-supplied UID (path traversal)",
+   "category": "soundness",
+   "severity": "major",
+   "kind": "partial",
+   "disputed": true,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "haiku"
+   ],
+   "severities": [
+    "major",
+    "minor"
+   ],
+   "file": "slicer_ups_client/client.py",
+   "line": 330,
+   "findings": [
+    {
+     "reviewer": "deepseek",
+     "severity": "minor",
+     "title": "Server-supplied SOP Instance UID used unvalidated as a filename and URL path segment",
+     "file": "slicer_ups_client/client.py",
+     "line_start": 330,
+     "line_end": 341,
+     "evidence": "                instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                if not (item_study and series_uid and instance_uid):\n                    continue\n                path = tmp / f\"{instance_uid}.dcm\"",
+     "explanation": "download_outputs takes the SOP Instance UID straight from the origin's DICOM JSON and uses it both as a path component (`tmp / f\"{instance_uid}.dcm\"`) and inside the WADO-RS URL. A hostile or compromised origin could return a UID such as '../../x' and cause a .dcm file to be written outside the chosen --out directory, or inject '/', '?' or '#' into the request path. The same pattern appears in examples/gamma_pymedphys/gamma_performer.py:337-338. Impact is limited (attacker-chosen name, .dcm suffix, requires a malicious origin), so this is hardening rather than a block; note also that files with an existing name in a user-chosen --out folder are silently overwritten.",
+     "suggestion": "Validate the UID against the DICOM UID character set (digits and dots) before using it, and percent-encode UIDs interpolated into request paths.",
+     "confidence": "medium",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/client.py",
+      "line": 330
+     }
+    },
+    {
+     "reviewer": "haiku",
+     "severity": "major",
+     "title": "download_outputs builds the output filename from an unvalidated server-supplied UID (path traversal)",
+     "file": "slicer_ups_client/client.py",
+     "line_start": 330,
+     "line_end": 333,
+     "evidence": "instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                  if not (item_study and series_uid and instance_uid):\n                      continue\n                  path = tmp / f\"{instance_uid}.dcm\"",
+     "explanation": "The UID comes from the Output Information Sequence in the origin's response. get_string returns it verbatim, and the only check is truthiness. A malicious or compromised origin can return a value containing path separators or '..', so write_bytes at line 341 writes outside the chosen output or temp directory, with the .dcm suffix. The write uses the user's permissions. A valid DICOM UID contains only digits and dots, so validating against that form fixes it.",
+     "suggestion": "Validate instance_uid (and study/series UIDs) against the DICOM UID grammar, for example ^[0-9.]+$ with a length limit, or use path.name and reject anything that changes. Add a test with a '../' UID.",
+     "confidence": "high",
+     "suspicious": false,
+     "verification": {
+      "status": "verified",
+      "file": "slicer_ups_client/client.py",
+      "line": 330
+     }
+    }
+   ],
+   "suspicious": false,
+   "id": "D1",
+   "outcome": "real, minor (3 of 3)",
+   "positions": {
+    "haiku": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "slicer_ups_client/client.py:330-333 and 336: `instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)` is checked only for truthiness, then used as `path = tmp / f\"{instance_uid}.dcm\"` and interpolated unencoded into the WADO-RS path `/instances/{instance_uid}`. `get_string` (slicer_ups_client/models.py:149-161) returns the value verbatim (`str(first)`), so a UID like `../../x` makes `tmp / ...` resolve outside the target directory (pathlib does not sanitize `..`), and `write_bytes` at line 341 then writes there with the user's permissions. The trigger needs a hostile or compromised UPS/DICOMweb origin that the user chose to connect to, the file content is also attacker-supplied, and the suffix is fixed to .dcm. Files with the same name in the out directory can be overwritten. This is a real hardening gap, and a valid DICOM UID check (digits and dots) would close it. It does not give code execution or deletion of unrelated files, so it is not blocking. Haiku's `major` is too strong for this trust model; the code path is real, so I agree it belongs in soundness, but the impact is minor. The gamma_performer example is a separate file; I did not check it in this pass."
+    },
+    "flash-lite": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "In slicer_ups_client/client.py lines 330-333, instance_uid is obtained from the DICOM JSON response without validation and used directly in path = tmp / f\"{instance_uid}.dcm\", allowing potential path traversal if a compromised or malicious origin returns a UID with path separators like ../."
+    },
+    "deepseek": {
+     "item": "D1",
+     "real": "yes",
+     "severity": "minor",
+     "rating": null,
+     "reason": "Verified in slicer_ups_client/client.py:330-341: `instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)` is taken verbatim from the origin's DICOM JSON (models.py:149-161 `get_string` returns `str(first)` with no validation), the only check is truthiness at line 331, and it is then used as a path component `path = tmp / f\"{instance_uid}.dcm\"` (line 333) and inside the WADO-RS path (line 336) before `path.write_bytes(...)` (line 341). A UID containing '../' therefore escapes the chosen --out/temp directory, and '/' '?' '#' reach the request path. Same pattern in examples/gamma_pymedphys/gamma_performer.py:337-338. Severity is minor, not major: the attacker must be the DICOMweb origin the user already configured and trusts with their images; the written name always ends in '.dcm', so only .dcm files can be created/overwritten, and no code is executed and no data leaves the machine. It is a real hardening defect (validate the UID against the digits-and-dots form) but not a concrete path to serious harm in ordinary use."
+    }
+   },
+   "settled_severity": "minor"
+  },
+  {
+   "title": "Rating of safety",
+   "category": "safety",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "suspicious": false,
+   "id": "D2",
+   "rating_dispute": {
+    "deepseek": "minor",
+    "flash-lite": "ok",
+    "haiku": "concern"
+   },
+   "outcome": "settled: minor (minor, minor, minor)",
+   "positions": {
+    "haiku": {
+     "item": "D2",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "Same defect as D1 (slicer_ups_client/client.py:330-341). The unvalidated origin-supplied UID can write a .dcm file outside the chosen output folder, but this needs a malicious origin, runs no code, and does not delete user data. Under the rubric that is a real minor safety issue, not a concern or blocking. flash-lite's `ok` misses the path-escape write. Haiku's `concern` is somewhat high. Deepseek's `minor` is the closest match."
+    },
+    "flash-lite": {
+     "item": "D2",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "Soundness criterion is rated minor because unvalidated SOP Instance UIDs used in file path construction represents a robustness / hardening issue."
+    },
+    "deepseek": {
+     "item": "D2",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "Inspected slicer_ups_client/{client,dicomweb,models,watcher,catalog,parameters}.py, SlicerUPS.py, scripts/run_ups.py, CMakeLists.txt, requirements.txt, README.md and part of examples/gamma_pymedphys/gamma_performer.py. No telemetry, no eval/exec/pickle, no download-and-run of code or binaries, no listening ports, no credentials beyond an optional user-supplied Bearer token sent only to the configured root (dicomweb.py:52-60). requirements.txt only lists requests/websocket-client/PyYAML with '>=' constraints (no downgrade pins, no torch); the README's `slicer.packaging.pip_install(...)` (README.md:219) is documentation for the user to run, not executed at import. The only safety-relevant defect I found is the unvalidated server-supplied UID used as a filename (client.py:330-341), which is limited as described in D1, so safety is 'minor' rather than 'ok' or 'concern'."
+    }
+   },
+   "settled_rating": "minor"
+  },
+  {
+   "title": "Rating of soundness",
+   "category": "soundness",
+   "severity": "major",
+   "kind": "rating dispute",
+   "disputed": false,
+   "unverified": false,
+   "raised_by": [
+    "deepseek",
+    "flash-lite",
+    "haiku"
+   ],
+   "severities": [],
+   "file": null,
+   "line": null,
+   "findings": [],
+   "suspicious": false,
+   "id": "D3",
+   "rating_dispute": {
+    "deepseek": "minor",
+    "flash-lite": "ok",
+    "haiku": "concern"
+   },
+   "outcome": "settled: minor (minor, minor, minor)",
+   "positions": {
+    "haiku": {
+     "item": "D3",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "Same defect as D1: download_outputs (slicer_ups_client/client.py:291-343) trusts the server-supplied SOP Instance UID for both the filesystem path (line 333) and the request URL (line 336), with no validation beyond truthiness (line 331). The bug is real, but it is a hardening issue for a malicious-origin case, with no data loss under ordinary use. I rate it minor. flash-lite's `ok` is slightly lenient given the unvalidated path; haiku's `concern` overstates it."
+    },
+    "flash-lite": {
+     "item": "D3",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "Soundness criterion is rated minor due to the unvalidated instance_uid path construction in client.py."
+    },
+    "deepseek": {
+     "item": "D3",
+     "real": "yes",
+     "severity": "minor",
+     "rating": "minor",
+     "reason": "The code largely does what it claims (ScriptedLoadableModule in SlicerUPS.py:23-39, heavy imports deferred in dicomweb.py:42 and :113, no Qt/Slicer imports in the core), but there are several real minor defects: the path-traversal filename in client.py:330-341; instances are silently skipped when the item omits a series UID (client.py:331-332 `if not (item_study and series_uid and instance_uid): continue`) so a partial download is reported as success; watcher.py:82-95 `recv()` blocks without a timeout so the `--timeout` deadline in `_watch_ws` (watcher.py:202-217) is only checked between frames; and `Subscription.close()` (watcher.py:97-112) unconditionally DELETEs the subscription although the module docstring (watcher.py:16-17) promises 'never DELETE a subscription another watcher still uses'. None of these break loading or cause harm in ordinary use, so soundness is 'minor', not 'ok' and not 'concern'."
+    }
+   },
+   "settled_rating": "minor"
+  }
+ ],
+ "disputes": [
+  "D1",
+  "D2",
+  "D3"
+ ],
+ "matrix": {
+  "safety": {
+   "deepseek": "minor",
+   "flash-lite": "ok",
+   "haiku": "concern"
+  },
+  "environment": {
+   "deepseek": "ok",
+   "flash-lite": "ok",
+   "haiku": "ok"
+  },
+  "packaging": {
+   "deepseek": "ok",
+   "flash-lite": "ok",
+   "haiku": "minor"
+  },
+  "license": {
+   "deepseek": "ok",
+   "flash-lite": "ok",
+   "haiku": "ok"
+  },
+  "soundness": {
+   "deepseek": "minor",
+   "flash-lite": "ok",
+   "haiku": "concern"
+  },
+  "utility": {
+   "deepseek": "minor",
+   "flash-lite": "ok",
+   "haiku": "minor"
+  }
+ },
+ "overall": {
+  "deepseek": "minor issues",
+  "flash-lite": "no concerns",
+  "haiku": "needs fixes"
+ },
+ "counts": {
+  "consensus": 0,
+  "disputed": 3,
+  "single": 8,
+  "unverified": 0,
+  "total": 12,
+  "defects": 0,
+  "suspicious": 0,
+  "open_disputes": 0
+ }
+}

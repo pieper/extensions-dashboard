@@ -1,0 +1,185 @@
+{
+ "purpose": "A 3D Slicer scripted module (Quantification category) that computes shoulder MRI morphometry — humeral head, glenoid version/inclination, subluxation, AHD, acromion shape, Y-view muscle metrics, Goutallier/GFDI proxies and volumes — from an existing multi-class segmentation (shoulder_master_v3, labels 0–37), optionally running segmentation through a user-supplied MONAI Label server or a local nnU-Net v2 model. It targets researchers and radiologists doing shoulder morphometry; it is explicitly research-use-only and ships no model weights.",
+ "summary": "SlicerMRIMetry is a well-documented, Apache-2.0 research module with no malicious behavior: no telemetry, no bundled weights, network use limited to a user-entered MONAI Label URL, and subprocess calls without shell. The torch hint is a false positive (lazy import, never installed). Main issues: pip_install with version constraints on Slicer-bundled packages (scipy/SimpleITK/requests/matplotlib) plus scikit-image can upgrade numpy in Slicer's shared Python, and the confirmation dialog is skipped in --no-main-window sessions; long computations block the GUI thread with no progress or cancel; per-run temp directories containing exported patient volumes are never cleaned; README parameter IDs do not match emitted IDs. Packaging and license are fine.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No malicious or concealed behavior: no eval/pickle/exec, subprocess calls use argument lists without shell=True, and the only network traffic is an opt-in POST to the user-entered MONAI Label URL (inference.py:95-101). Minor issues: per-run tempfile.mkdtemp directories holding exported patient NIfTI copies are never deleted (MRIMetry.py:529,570), and install_mrimetry.py:66-67 rewrites Slicer's settings file with a substring-based uninstall filter."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "MRIMetry.py:20-28,79 pip-installs packages with lower-bound constraints on Slicer-bundled libraries (scipy, SimpleITK, requests, matplotlib) plus scikit-image, which can upgrade numpy/scipy in Slicer's shared Python; the confirmation dialog is skipped entirely in --no-main-window sessions (lines 64-79). sys.path.insert(0, ...) of the extension root (lines 37-40) can shadow stdlib modules. torch is only lazily imported (inference.py:138) and never installed, so the torch hint is refuted."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt:25-37 installs MRIMetryLib (*.py/*.json/*.yaml, recursively including modules/) and Resources to SlicerMRIMetryResources; config.py:8-19 resolves both the source-tree and installed resource layouts, and MRIMetry.py:31-42 finds MRIMetryLib next to or one level above the module. EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies, and the entry's scm_url/category/schema are valid."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE and LICENSE.txt contain the full Apache-2.0 text, CMakeLists.txt:14 sets EXTENSION_LICENSE \"Apache-2.0\", CITATION.cff declares Apache-2.0, and README.md:12 states no model weights are distributed. No bundled third-party binaries or datasets with conflicting terms were found."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The pipeline is well structured with QC/null-not-zero semantics and error dialogs, but runSegmentation/runMorphometry execute synchronously on the GUI thread with only a processEvents() call (MRIMetry.py:314-315, 394-395), freezing Slicer for minutes with no progress or cancel. acromion.py:137,305 annotate with an undefined name ScapularCS (harmless only because of postponed annotations), and displayMarkups deletes scene nodes by fixed name (MRIMetry.py:639-641)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Extensive README, CHANGELOG, CITATION.cff, a pytest suite (tests/test_synthetic.py) and a Slicer self-test with a synthetic phantom, plus clear research-use-only disclaimers and no bundled weights. However, the README parameter tables list IDs the code does not emit (e.g. glenoid_inclination_maurer_beta_deg, laa_banas_deg, csa_3d_deg) and document chd_3d_mm, which is not computed, so users cannot map documentation to exported JSON/CSV keys."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "pip_install of Slicer-bundled packages with version constraints can upgrade numpy/scipy in Slicer's Python",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 20,
+   "line_end": 28,
+   "evidence": "REQUIRED_PACKAGES = [\n    (\"nibabel\", \"nibabel>=5.0\"),\n    (\"scipy\", \"scipy>=1.10\"),\n    (\"skimage\", \"scikit-image>=0.20\"),",
+   "explanation": "When a package is missing, `slicer.util.pip_install(\" \".join(specs))` (line 79) runs pip inside Slicer's shared Python with lower-bound constraints on packages Slicer bundles (scipy, SimpleITK, requests, matplotlib). Installing `scikit-image>=0.20` pulls numpy/scipy wheels and can upgrade or replace the numpy/scipy that Slicer and other extensions rely on, breaking the user's Slicer installation for all modules, not just this one. The GUI confirmation mitigates but does not remove the risk.",
+   "suggestion": "Drop version constraints for packages Slicer bundles (scipy, SimpleITK, requests, matplotlib) and install only genuinely missing pure-Python packages, ideally with `--no-deps` or by checking `importlib.metadata` versions first; document that scikit-image/nibabel are the only additions.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Dependency install proceeds without confirmation in headless (no-main-window) sessions",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 64,
+   "line_end": 70,
+   "evidence": "    if interactive and not slicer.app.commandOptions().noMainWindow:\n        ok = slicer.util.confirmOkCancelDisplay(\n            f\"SlicerMRIMetry requires the following Python packages:\\n\\n\"",
+   "explanation": "If `interactive=True` and Slicer runs with `--no-main-window` (e.g. a batch/headless session), the first branch is skipped and the `elif not interactive` branch is also skipped, so execution falls through to `slicer.util.pip_install(...)` at line 79 with no user confirmation at all. Packages are then installed into Slicer's shared environment silently.",
+   "suggestion": "Treat the no-main-window case like the non-interactive case (raise with the pip command) or require an explicit opt-in flag before installing.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path.insert(0, ...) of extension root and lib dir at run time",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 37,
+   "line_end": 40,
+   "evidence": "            if str(lib_dir) not in sys.path:\n                sys.path.insert(0, str(lib_dir))\n            if str(base) not in sys.path:\n                sys.path.insert(0, str(base))",
+   "explanation": "The extension inserts its own library directory and its parent directory at position 0 of the global `sys.path` on every run. In the installed layout `base` is Slicer's shared `qt-scripted-modules` directory, so any top-level module name there (or in the source checkout root, which contains `tests/`) can shadow standard-library or Slicer modules for the rest of the session.",
+   "suggestion": "Append rather than prepend, and only add the specific `MRIMetryLib` directory (not its parent) to `sys.path`.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Patient image copies left behind in temp directories that are never cleaned up",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 529,
+   "line_end": 529,
+   "evidence": "        work_dir = Path(tempfile.mkdtemp(prefix=\"slicer_mrimetry_seg_\"))",
+   "explanation": "Each segmentation and morphometry run creates a new `tempfile.mkdtemp` directory, exports the patient MRI volume and mask into it as NIfTI (`in_nii`, `mask_nii`), and never deletes it. Over time copies of patient images accumulate indefinitely in the user's temp folder, outside any folder the user chose, which is a data-hygiene/privacy problem on shared workstations.",
+   "suggestion": "Use `tempfile.TemporaryDirectory()` (or register cleanup) so exported copies of the volume are removed after the run, or keep only the small JSON/PNG outputs.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Installer/uninstaller edits Slicer settings and can remove unrelated module paths",
+   "file": "install_mrimetry.py",
+   "line_start": 66,
+   "line_end": 67,
+   "evidence": "        new_paths = [p for p in paths if \"SlicerMRIMetry\" not in p and not p.endswith(\"/MRIMetry\")]\n        settings.setValue(\"Modules/AdditionalPaths\", new_paths)",
+   "explanation": "The optional `install_mrimetry.py` helper rewrites the user's Slicer revision settings file (`Modules/AdditionalPaths`). The uninstall filter removes any path containing the substring \"SlicerMRIMetry\" or ending in \"/MRIMetry\", which can delete unrelated module paths the user added manually. It is not run automatically and a backup of the ini is made, so impact is limited.",
+   "suggestion": "Match only the exact path this script added (store it in a dedicated settings key) instead of substring/endswith filtering.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Long-running morphometry and segmentation block the Slicer GUI thread with no progress or cancel",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 394,
+   "line_end": 395,
+   "evidence": "        self.statusLabel.setText(\"Computing shoulder MRI morphometry...\")\n        slicer.app.processEvents()",
+   "explanation": "`runMorphometry` and `runSegmentation` are called synchronously from the button handlers on the GUI thread, with only a single `processEvents()` before the call. The pipeline resamples masks to 1 mm isotropic grids, runs N4 bias correction, ICP, MPR reformats and matplotlib rendering, which can take minutes on multi-series studies; the Slicer UI freezes with no progress bar and no way to cancel.",
+   "suggestion": "Run the pipeline in a `slicer.cli.run`-style background thread or `qt.QTimer`/worker with `slicer.util.progress` reporting and a cancel option, as other scripted modules do.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Undefined type name ScapularCS used in annotations",
+   "file": "MRIMetryLib/shoulder_morpho/modules/acromion.py",
+   "line_start": 135,
+   "line_end": 137,
+   "evidence": "def _build_acromion_pca_frame(\n    pts19: np.ndarray,\n    cs_ref: ScapularCS | None,",
+   "explanation": "`ScapularCS` is never imported or defined in `acromion.py` (the class is `ScapularCoordSystem`). It does not raise today only because `from __future__ import annotations` makes annotations lazy strings, but any tooling that evaluates annotations (`typing.get_type_hints`, some IDEs/validators) will fail, and it signals the module was not exercised with type checking.",
+   "suggestion": "Import `ScapularCoordSystem` and use it in the annotations at lines 137 and 305.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "displayMarkups removes scene nodes by name, including user-modified ones",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 639,
+   "line_end": 641,
+   "evidence": "            existing = slicer.mrmlScene.GetFirstNodeByName(name)\n            if existing is not None:\n                slicer.mrmlScene.RemoveNode(existing)",
+   "explanation": "Before drawing new markups, `displayMarkups` deletes any scene node whose name matches the fixed `MRIMetry_*` names. If a user renamed or edited a previously generated markup node (or created their own node with that name), it is removed without warning. The names are extension-prefixed, so the practical risk is low.",
+   "suggestion": "Track the node IDs created by this module (or store them in a parameter node) and only remove those.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README parameter IDs and registry mapping do not match the IDs the code emits",
+   "file": "README.md",
+   "line_start": 32,
+   "line_end": 32,
+   "evidence": "| `glenoid_inclination_maurer_beta_deg`, `glenoid_inclination_3d_deg`, `rsa_angle_deg` | Glenoid inclination (Maurer β-angle against supraspinatus fossa floor, 3D inclination, Reverse Shoulder Arthroplasty angle) | deg |",
+   "explanation": "The README parameter table lists IDs that the code never emits (`glenoid_inclination_maurer_beta_deg`, `rsa_angle_deg`, `subluxation_terrier_shsi_pct`, `superior_migration_mm`, `acromion_slope_deg`, `laa_banas_deg`, `csa_3d_deg`, `occupation_ratio_thomazeau`, `gfdi_proxy`, `bone_volumes_cm3`, `muscle_volumes_cm3`) while the code emits different IDs (`glenoid_beta_maurer_deg`, `glenoid_rsa_angle_deg`, `subluxation_shsi_pct`, `humeral_head_migration_si_mm`, `acromial_slope_deg`, `laa_deg`, `csa_3d_proj_deg`, `thomazeau_occupation_ratio`, `gfdi_3muscle`, `vol_*_cm3`). `chd_3d_mm` (coracohumeral distance) is documented and mapped in `registry_mapping_v1_1.yaml` but is not computed anywhere in the modules I read. Users matching exported JSON/CSV keys against the documentation will not find the documented names.",
+   "suggestion": "Regenerate the README parameter tables from the actual `param_id` values emitted by the modules, and either implement `chd_3d_mm` or remove it from the docs and registry mapping.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "torch is imported lazily and never installed by the extension (hint refuted), but nnunetv2/torch prerequisites are undocumented",
+   "file": "MRIMetryLib/shoulder_morpho/inference.py",
+   "line_start": 137,
+   "line_end": 138,
+   "evidence": "    def _infer_local_nnunet(self, image_path: Path, model_key: str, out_path: Path) -> Path:\n        import torch",
+   "explanation": "The automated hint about torch is a false positive for the 'installs torch' rule: `torch` is imported lazily inside the local nnU-Net branch only, and the extension never pip-installs torch or nnunetv2. However, the local nnU-Net backend requires `torch` and `nnunetv2` to already exist in Slicer's Python; if a user follows the README and pip-installs `nnunetv2` into Slicer, that pulls torch from PyPI, which the policy forbids. The README should point users to the Slicer PyTorch extension instead.",
+   "suggestion": "Document that torch must come from the Slicer PyTorch extension and that the local nnU-Net backend is unsupported otherwise; consider checking `slicer.util.pythonConsoleModule`/PyTorchUtils availability before offering the option.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Network use is limited to the user-configured MONAI Label server (opt-in)",
+   "file": "MRIMetryLib/shoulder_morpho/inference.py",
+   "line_start": 95,
+   "line_end": 101,
+   "evidence": "        with open(image_path, \"rb\") as f:\n            resp = requests.post(\n                url,\n                files={\"file\": (image_path.name, f, \"application/octet-stream\")},",
+   "explanation": "The only outbound network traffic is the MONAI Label inference POST to a URL the user types into the module UI (default empty, `monailabel_urls.task11: \"\"`). No telemetry, no hard-coded endpoints, no auto-download of code or weights. This is explicit opt-in; note that the default example URL is plain HTTP, so users should be told the volume leaves the machine unencrypted.",
+   "suggestion": "Add a one-line warning in the UI/README that selecting the MONAI Label backend uploads the MRI volume to the entered server, and recommend HTTPS for non-local servers.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the source repository or the commit 56d485736d3b73edab993a92d88b1b8a6c39c632 (no network access); the catalog entry selects `scm_revision: \"main\"`, so the reviewed code is the snapshot supplied in the prompt, not a verified commit.",
+  "Could not verify the cited Jin et al. (JSES 2026, doi:10.1016/j.jse.2026.09.013) reference or the CHANGELOG dates (2026-12-29); the publication and dates are in the future relative to my knowledge and could not be checked online.",
+  "Did not verify whether `sanitize_no_phi` (io.py:327) is called anywhere; `visit_id` derived from the Slicer volume node name is written into morphometry.json/CSV and the draft report, so identifiers in node names would be exported locally.",
+  "Did not run the CMake build, the pytest suite, or the Slicer self-test; packaging correctness was assessed by reading CMakeLists.txt and the resource-path resolution logic only.",
+  "Did not inspect the binary PNG screenshots or the full contents of Resources/label_schemas/shoulder_master_v3.json.",
+  "Did not audit the numerical correctness of the morphometry algorithms against the cited literature; only structural/robustness aspects were reviewed."
+ ],
+ "questions_for_author": []
+}

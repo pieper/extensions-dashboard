@@ -1,0 +1,127 @@
+{
+ "purpose": "SlicerMRIMetry computes shoulder MRI morphometry (humeral head size, glenoid version and inclination, subluxation indices, acromiohumeral distance, and related measures) from shoulder_master_v3 multi-class masks. It gets those masks from a user-selected existing segmentation, a user-specified MONAI Label server, or a local nnU-Net folder, and is intended for research use only.",
+ "summary": "I found no malicious or concealed behavior. The extension has no eval, exec, pickle or shell=True, and its only network call is a user-configured MONAI Label upload. The main concerns are environment-related: missing packages are installed with unpinned or minimum-version pip specs into Slicer's shared Python, and the interactive confirmation is skipped when Slicer runs with no main window. Patient volumes are also left in system temp folders that are never deleted. The catalog entry tracks the branch `main` rather than a pinned revision, and the README referenced by CMake was not in the file list. I did not read several module files, so those parts are unverified.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I searched all files for eval, exec, pickle, torch.load, shell=True, verify=False and rmtree, and found only the MONAI requests.post and pip_install calls. Sending images to a server happens only when the user selects the MONAI backend and enters a URL (MRIMetry.py, inference.py). Patient data remains in temp folders, which is a privacy issue rather than an active exfiltration path."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "MRIMetry.py installs missing packages with pip_install using unpinned or minimum-version specs (nibabel, scikit-image, matplotlib, and so on), and the interactive confirmation is skipped when Slicer runs with no main window. I did not find an explicit numpy constraint, so a dependency resolve could change Slicer-bundled packages. I did not verify the installed package set against Slicer's bundled versions."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs MRIMetryLib (*.py, *.json, *.yaml) and Resources, and EXTENSION_DEPENDS \"NA\" matches build_dependencies []. However, CMakeLists.txt sets EXTENSION_README_FILE to README.md, which is not in the file listing, and the catalog entry tracks `main` rather than a fixed commit. I could not verify the icon file or a clean build."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is Apache-2.0 and matches EXTENSION_LICENSE in CMakeLists.txt. No segmentation weights are bundled, and the MONAI server and nnU-Net model are user-supplied. The provenance and license of the shoulder_master_v3 model are not stated in the files I read."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "runSegmentation and runMorphometry call tempfile.mkdtemp and never remove the directories, which hold exported patient NIfTI volumes. The test setUp calls slicer.mrmlScene.Clear(), which would wipe a user's scene if the test were run in a live session. Many functions contain stray `pass` statements, and the code appears to have been edited or stripped. The modules I did read look internally consistent."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a clear purpose, research-use disclaimers, a synthetic phantom test, and screenshots. No README was in the file list, so user documentation and a tutorial could not be verified. Clinical validation of the morphometry and the model provenance are not documented in what I read."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip installation into Slicer's shared Python environment, with the confirmation dialog skipped in no-main-window mode",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 64,
+   "line_end": 79,
+   "evidence": "if interactive and not slicer.app.commandOptions().noMainWindow:\n...\n    slicer.util.pip_install(\" \".join(specs))",
+   "explanation": "The pip specs are minimum-version only (for example 'nibabel>=5.0', 'scipy>=1.10'). Installing packages such as scikit-image or matplotlib can upgrade shared dependencies such as numpy, which Slicer bundles and which other extensions rely on. When noMainWindow is set, the confirmation branch is skipped and packages are installed silently, because the elif only raises when interactive is False.",
+   "suggestion": "Ask for confirmation in every mode, or install only with an explicit user action. Use constraints that keep bundled packages (numpy, scipy, SimpleITK, requests, pyyaml) at their Slicer-bundled versions, and document the required packages.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Patient MRI volumes are exported to temp folders and never deleted",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 529,
+   "line_end": 533,
+   "evidence": "work_dir = Path(tempfile.mkdtemp(prefix=\"slicer_mrimetry_seg_\"))\n...\nself._exportVolumeToNifti(volumeNode, in_nii)",
+   "explanation": "Each run writes the full input volume, and the masks, into a new system temp directory. Nothing removes these directories, so patient images remain on disk after the session. The same pattern appears in runMorphometry (line 570).",
+   "suggestion": "Clean up the work directory after use (try/finally with shutil.rmtree), or keep it under a user-chosen, documented location.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Image upload to a user-supplied MONAI Label server, with an HTTP placeholder URL",
+   "file": "MRIMetryLib/shoulder_morpho/inference.py",
+   "line_start": 96,
+   "line_end": 101,
+   "evidence": "resp = requests.post(\n    url,\n    files={\"file\": (image_path.name, f, \"application/octet-stream\")},",
+   "explanation": "When the MONAI backend is selected, the full MRI volume is sent to the URL the user typed. The UI placeholder 'http://<server-host>:8111' (MRIMetry.py line 168) suggests plain HTTP, so patient images could travel unencrypted if the user enters such a URL. Sending only follows an explicit backend choice, and there is no default destination.",
+   "suggestion": "State in the UI that images are uploaded to the server, and recommend HTTPS for non-local hosts.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "README referenced by CMake is absent from the file listing; catalog tracks a branch",
+   "file": "CMakeLists.txt",
+   "line_start": 15,
+   "line_end": 15,
+   "evidence": "set(EXTENSION_README_FILE ${CMAKE_CURRENT_SOURCE_DIR}/README.md)",
+   "explanation": "If README.md does not exist, the extension has no user documentation in the repository and the generated metadata may be incomplete. Separately, extensions-index/SlicerMRIMetry.json sets \"scm_revision\": \"main\", so the built revision is not fixed.",
+   "suggestion": "Add README.md with usage, dependencies and the research-use disclaimer. Pin scm_revision to a reviewed commit.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unrestricted lookup of the nnUNet CLI from PATH",
+   "file": "MRIMetryLib/shoulder_morpho/inference.py",
+   "line_start": 171,
+   "line_end": 174,
+   "evidence": "bin_dir = Path(os.sys.executable).parent\n predict_bin = bin_dir / \"nnUNetv2_predict\"\n ... else \"nnUNetv2_predict\"",
+   "explanation": "If the binary is not next to the Python executable, the bare name is resolved from PATH and run with the user's environment. This is a minor exposure, since the user chose the local nnU-Net mode.",
+   "suggestion": "Use shutil.which and show the resolved path to the user before running it.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Scene-clearing in the unit test",
+   "file": "MRIMetry/MRIMetry.py",
+   "line_start": 709,
+   "line_end": 710,
+   "evidence": "def setUp(self):\n        slicer.mrmlScene.Clear()",
+   "explanation": "Running the test from the Slicer GUI removes all nodes in the user's open scene without asking.",
+   "suggestion": "Run the test in a fresh scene, or remove only the nodes the test creates.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The extension source was inspected as provided in the prompt. I did not resolve scm_url or scm_revision, so the examined commit is unverified.",
+  "I did not read MRIMetryLib/shoulder_morpho/modules/muscles.py, acromion.py, registry.py (beyond the first 60 lines), report.py, glenoid_jin2026.py, or configs/default.yaml.",
+  "I did not read the full LICENSE text beyond the first 12 lines, or the tests/test_synthetic.py file.",
+  "The icon file and screenshots were not verified, and no build, install, or test run was performed.",
+  "The Slicer-bundled package versions, and whether the pip specs would upgrade them, were not checked.",
+  "The README.md named in CMakeLists.txt was not found in the file listing, and its contents could not be checked.",
+  "The model provenance and license for shoulder_master_v3 and the MONAI/nnU-Net weights are not in the files I read."
+ ],
+ "questions_for_author": [
+  "Does README.md exist in the repository? If so, please point to it in the catalog entry or submission.",
+  "Can you pin scm_revision to a reviewed commit rather than 'main'?",
+  "Can the pip dependency step be constrained so it does not upgrade Slicer-bundled numpy, scipy, SimpleITK or requests?",
+  "Can temporary NIfTI exports be deleted after use?",
+  "What is the license and provenance of the shoulder_master_v3 model and its training data?"
+ ]
+}

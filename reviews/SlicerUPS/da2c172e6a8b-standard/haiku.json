@@ -1,0 +1,110 @@
+{
+ "purpose": "SlicerUPS is a CLI-first, UI-agnostic Python client for DICOMweb UPS-RS (PS3.18 section 11). It creates, watches, cancels and downloads results for workitems on a DICOMweb server, and ships a hidden ScriptedLoadableModule bridge that loads downloaded DICOM into the Slicer scene. Its audience is users who run UPS-RS workflows against a PACS or AI origin, plus developers building on the core package.",
+ "summary": "I found no malicious or concealed behaviour, no network activity at Slicer startup, and no package installation at import. The Slicer module is hidden and CLI-first, and the core is well separated from Slicer. The main defect is in download_outputs: the filename is built from a server-supplied SOP Instance UID without validation, which allows writes outside the output folder. The catalog entry also tracks `main` rather than a pinned commit, and the README's dependency-install guidance is manual. Overall this needs a fix to the path handling before I would call it clean.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I read SlicerUPS.py, CMakeLists.txt, all of slicer_ups_client/ and the CLI and examples. No hidden payloads, telemetry or unexpected uploads were found. The concern is the server-controlled filename in client.py download_outputs, which can write outside the chosen folder when the origin is untrusted. No eval, pickle or download-and-execute code was seen."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "SlicerUPS.py imports only slicer and logging at module load, and no pip install or sys.path change happens at import or startup. requests and websocket are imported lazily inside functions. The README's slicer.packaging.pip_install is a user-run instruction, not automatic behaviour. I did not find any global logging or warning changes outside a temporary, restored root-logger level in examples/emit_gamma.py."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt uses slicerMacroBuildScriptedModule with SCRIPTS SlicerUPS.py and RESOURCES slicer_ups_client scripts hooks, which covers every module the bridge imports. EXTENSION_DEPENDS is \"NA\", which is consistent with the code. The catalog entry's scm_revision is `main`, a moving branch, so the reviewed commit da2c172 is not pinned. There is no EXTENSION_ICONURL, though SlicerUPS.png exists."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE (read) is the MIT License, copyright Daniil Solgalov. The README states MIT, and SlicerUPS.py acknowledgementText says MIT. The examples depend on pymedphys, pydicom and numpy, but they are not bundled or distributed by the extension."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "client.py line 330 takes the instance UID from the server response and checks only that it is truthy. Line 333 then builds the output path from it. Other points: watch and poll loops have no cancellation path in the Slicer context; the hidden module has no Widget or tests wired to it; and import_outputs in SlicerUPS.py is never called by any code path in this repository."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents CLI verbs, the catalog format, parameters and Python usage, and the tests directory contains test_client, test_catalog and test_parameters. The module is hidden with no GUI, so Slicer users cannot use it from the module list. There is no sample DICOMweb data or clinical disclaimer, and the tests are not wired into the Slicer build as module tests."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "download_outputs builds the output filename from an unvalidated server-supplied UID (path traversal)",
+   "file": "slicer_ups_client/client.py",
+   "line_start": 330,
+   "line_end": 333,
+   "evidence": "instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                  if not (item_study and series_uid and instance_uid):\n                      continue\n                  path = tmp / f\"{instance_uid}.dcm\"",
+   "explanation": "The UID comes from the Output Information Sequence in the origin's response. get_string returns it verbatim, and the only check is truthiness. A malicious or compromised origin can return a value containing path separators or '..', so write_bytes at line 341 writes outside the chosen output or temp directory, with the .dcm suffix. The write uses the user's permissions. A valid DICOM UID contains only digits and dots, so validating against that form fixes it.",
+   "suggestion": "Validate instance_uid (and study/series UIDs) against the DICOM UID grammar, for example ^[0-9.]+$ with a length limit, or use path.name and reject anything that changes. Add a test with a '../' UID.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks the moving branch `main` instead of a pinned commit",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 11,
+   "evidence": "set(EXTENSION_HOMEPAGE \"https://github.com/clicker71/SlicerUPS\")",
+   "explanation": "The catalog entry sets scm_revision to \"main\", so a future commit is built without review. Policy allows branch references, but this review covers only da2c172. Pinning the reviewed commit would make the approval match the code that was reviewed.",
+   "suggestion": "Set scm_revision to da2c172e6a8b3d3ad127629cc12c55f1f36cd564, or document that future updates need re-review.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Hidden Slicer module exposes no user-facing function; import_outputs is never called",
+   "file": "SlicerUPS.py",
+   "line_start": 39,
+   "line_end": 39,
+   "evidence": "self.parent.hidden = True",
+   "explanation": "The Slicer bridge registers a hidden module whose only code path (import_outputs) has no caller in this extension. Users who install the extension see nothing to use from the GUI. The README and module help text present it as a Slicer tool.",
+   "suggestion": "Clarify in the catalog description and README that the Slicer part is a CLI/Python library for now, or add a small widget or tests that exercise import_outputs.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "Dependencies are installed by instructions that the user runs manually",
+   "file": "README.md",
+   "line_start": 218,
+   "line_end": 219,
+   "evidence": "slicer.packaging.pip_install(\"requests PyYAML websocket-client\")",
+   "explanation": "This is a manual user step, not automatic installation. The package list includes PyYAML and websocket-client, which Slicer may not bundle. Installing them with pip could change versions of shared packages that Slicer relies on. The README does not mention possible version conflicts.",
+   "suggestion": "Say which packages Slicer already bundles, and pin the optional packages with minimum versions rather than leaving them open-ended.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "No EXTENSION_ICONURL is set",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 17,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "The automated text scan hint is confirmed: CMakeLists.txt sets no icon URL, although SlicerUPS.png exists at the repository root. This is cosmetic and non-blocking.",
+   "suggestion": "Set EXTENSION_ICONURL to the raw URL of SlicerUPS.png.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The remote source at scm_url was not fetched. I reviewed only the files supplied in the prompt and did not confirm that commit da2c172 exists or that it matches them.",
+  "tests/ (test_catalog.py, test_client.py, test_parameters.py) were not read. Their content is unknown, though their names show the core is covered.",
+  "examples/gamma_pymedphys/README.md and the other example scripts were read only as supplied, and their pymedphys behaviour was not verified.",
+  "The Slicer runtime behaviour of slicerMacroBuildScriptedModule, the generic tests, and the bundled status of websocket-client and PyYAML in Slicer were not verified.",
+  "The clarus-pacs server side and any real DICOMweb endpoint were not tested. Nothing was run."
+ ],
+ "questions_for_author": [
+  "Will the download_outputs path be validated against the DICOM UID grammar before it is used as a filename?",
+  "Is the Slicer module intended to stay hidden, or will a widget that calls import_outputs be added?",
+  "Will the catalog entry be pinned to a reviewed commit rather than `main`?"
+ ]
+}

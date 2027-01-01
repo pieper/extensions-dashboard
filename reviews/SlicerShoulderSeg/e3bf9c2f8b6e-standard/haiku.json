@@ -1,0 +1,124 @@
+{
+ "purpose": "SlicerShoulderSeg is a Slicer extension that runs shoulder MRI AI pre-labelling (several external segmentation models voted into a 20-label schema), checks protocol rules, and exchanges masks with a MONAI Label companion server. It is for researchers and clinicians who must expert-review every output before use.",
+ "summary": "I found no malicious or concealed code and no blocking defect in the files I read. Remote, LLM and installer features are opt-in and documented. Main concerns: the installer's unpinned pip install of numpy/nibabel/scipy/SimpleITK can target Slicer's own Python; the installer and model downloads have no checksum verification; the companion server has no auth by default; and the LLM default model IDs look invalid. Verification was partial: I read only a subset of the ~150 files, and I could not fetch the pinned commit or run anything. Overall: needs fixes (major items, no blocking).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read the network, subprocess, zip and LLM code in ShoulderSegLib/remote.py, llm.py, input_source.py, installer.py, install_shoulderseg.py, monailabel/server.py, and Consensus/shoulderseg/runtime.py. Uploads and LLM calls are gated by explicit settings (llm_enabled default False, slice consent). Zip extraction checks member paths. No eval, pickle or torch.load was found. Gaps: the installer downloads and loads code with no checksum, and the server is unauthenticated when no token is set."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "ModelInstaller/ModelInstaller.py:157-159 runs installPackages(['numpy','nibabel','scipy','SimpleITK']) unpinned into the user-configured python_executable, which the README says may be Slicer's Python. ShoulderSegLib/installer.py:172 uses pip install with no version constraints. Slicer-bundled packages could be replaced. Import-time sys.path insertion also occurs in several modules (Consensus/Consensus.py:29, runtime.py:14)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt installs ShoulderSegLib (*.py, *.json, *.yaml, *.md), Resources and orchestrator. Each module's CMakeLists lists its scripts. Consensus/CMakeLists.txt lists shoulderseg/*.py. EXTENSION_DEPENDS 'NA' matches build_dependencies []. Screenshot and icon files are present. I did not verify the pinned commit e3bf9c2 or that the build succeeds; scm_revision is 'main' (a branch)."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE and LICENSE.txt contain Apache-2.0, and CMake declares Apache-2.0. ShoulderSegLib/models.py:8,63,74 lists CC BY-NC 4.0 and CC BY-NC-SA weights, and TotalSegmentator task 857 requires an academic licence. These are downloaded on demand, not bundled, and the UI and docs show the terms. Users must observe non-commercial terms; the extension's own distribution terms are clear."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Long jobs run in QProcess with progress and cancel (runtime.py:87-117; Consensus.py:235-317). Outputs are written to temp or user-chosen folders with datastore guards. Inspection found some issues: ShoulderSegLib/llm.py:82-102 and 31-36 show hard-coded model IDs (e.g. 'gpt-6.2-sol', 'claude-opus-5-6') and an 'anthropic-version' of '2026-10-21' that look unverifiable. A custom base_url may be plain http, which would send the API key in cleartext (llm.py:558). CUDA_VISIBLE_DEVICES is set globally in orchestrator/shoulder_consensus.py:573."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README, docs/en and docs/ru cover the user guide, configuration and an AI pre-label disclaimer (README.md:5, 194-196). Tests exist under Testing/Python. Screenshots are present. The module is tier 1 and Beta, and the scope (several external models with licence gating) makes setup heavy. I did not check tutorial sample data or CI results."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip install of core numeric packages into a user-chosen Python, which may be Slicer's",
+   "file": "ModelInstaller/ModelInstaller.py",
+   "line_start": 157,
+   "line_end": 159,
+   "evidence": "def installPackages(self):\n        self.saveSettings()\n        result = install_python_packages([\"numpy\", \"nibabel\", \"scipy\", \"SimpleITK\"])",
+   "explanation": "The button installs unpinned numpy, scipy and SimpleITK into python_executable. README.md:110 says this can be Slicer's Python. Upgrading or replacing packages that Slicer bundles can break Slicer and other extensions for users who never open this module. The action is user-initiated, so this is not a safety issue.",
+   "suggestion": "Do not offer Slicer's Python as a target, or install only into a venv. Pin or constrain against Slicer's bundled versions, and warn before modifying the Slicer environment.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Installer downloads and unpacks release code with no checksum and auto-adds it to Slicer module paths",
+   "file": "install_shoulderseg.py",
+   "line_start": 69,
+   "line_end": 89,
+   "evidence": "with urlopen(RELEASES_API, timeout=60) as response:\n                    payload = json.loads(response.read().decode(\"utf-8\"))",
+   "explanation": "Without a local copy, the installer fetches the 'latest' GitHub release, extracts it with extractall, and registers its modules in Slicer's settings. There is no signature or hash check, and no confirmation prompt. A compromised release would run inside Slicer on the next start. This is the author's own repository, so the risk is limited.",
+   "suggestion": "Verify a published SHA-256 for the release zip, and show the version and URL to the user before installing.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Companion server is unauthenticated by default and can bind to all interfaces",
+   "file": "monailabel/server.py",
+   "line_start": 30,
+   "line_end": 39,
+   "evidence": "HOST = os.environ.get(\"SHOULDERSEG_REMOTE_HOST\", \"127.0.0.1\")\nTOKEN = os.environ.get(\"SHOULDERSEG_REMOTE_TOKEN\", \"\")\n...\n    if not TOKEN:\n        return True",
+   "explanation": "The default bind address is loopback, which is safe. If a user sets SHOULDERSEG_REMOTE_HOST=0.0.0.0 and EXECUTE=1 without a token, anyone on the network can upload NIfTI data and run the consensus pipeline. Uploaded images are processed and returned.",
+   "suggestion": "Refuse non-loopback binds unless a token is set. Document the risk in the server README.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Default LLM model IDs and API version look unverifiable",
+   "file": "ShoulderSegLib/llm.py",
+   "line_start": 78,
+   "line_end": 101,
+   "evidence": "\"model\": \"gpt-6.2-sol\",\n...\n\"model\": \"claude-opus-5-6\",",
+   "explanation": "Defaults point at model names I cannot verify. If they do not exist, the optional LLM refinement fails for users who enable it. The Anthropic header at llm.py:575 ('anthropic-version': '2026-10-21') has the same problem. This affects utility, not safety.",
+   "suggestion": "Use documented model IDs, or leave the model empty and require the user to choose one.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "API key may be sent over cleartext HTTP to a custom endpoint",
+   "file": "ShoulderSegLib/llm.py",
+   "line_start": 580,
+   "line_end": 581,
+   "evidence": "headers = {}\n    if api_key:\n        headers[\"Authorization\"] = f\"Bearer {api_key}\"",
+   "explanation": "Nothing requires https for the custom base_url. A user who enters http://... would send the bearer key unencrypted on the network.",
+   "suggestion": "Refuse non-https base URLs except for localhost.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Non-commercial model terms apply to downloaded weights",
+   "file": "ShoulderSegLib/models.py",
+   "line_start": 8,
+   "line_end": 9,
+   "evidence": "\"licence\": \"CC BY-NC 4.0\",\n        \"licence_url\": \"https://creativecommons.org/licenses/by-nc/4.0/\",",
+   "explanation": "MRAnnotator, SegmentAnyBone, nnInteractive and TotalSegmentator task 857 are non-commercial. The extension does not bundle them, and the UI shows the licence. Users in commercial settings need to know this. Not a distribution blocker.",
+   "suggestion": "Keep the licence display, and mention the restriction in the extension description.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The pinned commit e3bf9c2 and scm_revision 'main' were not resolved. Build and load were not verified.",
+  "Not read in full: ShoulderSegLib/rules_check.py, cross_series.py, bone_split.py, scapula_fragments.py, orchestrator/shoulder_consensus.py (after line 260), ShoulderRefine.py, ShoulderProtocol.py, MONAILabelExchange.py, ShoulderSegLib/remote.py callers, and ShoulderSegPlugin. Only partial coverage.",
+  "Remote-mode data flow and the TotalSegmentator/MuscleMap/ARM Lab downloads were checked only from code, not live.",
+  "Test results and CI reports were not available.",
+  "The Resources/Protocol documents were not checked for prompt-injection or embedded instructions beyond a keyword search."
+ ],
+ "questions_for_author": [
+  "Should ModelInstaller's pip button be allowed to target Slicer's own Python? Which package versions are tested against Slicer's bundled numpy, SimpleITK and scipy?",
+  "Are gpt-6.2-sol, grok-4.7, claude-opus-5-6 and gemini-helium valid model IDs at the time of submission?",
+  "Will a SHA-256 or signature be published for the release zip used by install_shoulderseg.py?",
+  "Is SHOULDERSEG_REMOTE_HOST=0.0.0.0 intended to be supported without a token?"
+ ]
+}

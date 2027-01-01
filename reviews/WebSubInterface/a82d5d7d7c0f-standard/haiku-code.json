@@ -1,0 +1,127 @@
+{
+ "purpose": "WebSubInterface is a 3D Slicer module that connects Slicer to a WebSub-style messaging hub for image display, worklists, conferences and AI tools, and can start a local hub server on 127.0.0.1. It is for clinical-research and teaching users who share imaging sessions through hub instances.",
+ "summary": "I found no malicious or concealed behavior in the files I read. The local hub starts bound to 127.0.0.1 with a random per-session JWT secret and admin token, and SPA zip extraction has path-traversal and file-type guards. The main concerns are: the SPA download has no integrity check, and hub deployments silently fall back to mock auth and an insecure default JWT secret if env vars are unset. The catalog entry was empty in the supplied content, so admission requirement 3 could not be verified. Overall status is incomplete.",
+ "overall": "incomplete",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected HubServer.py, install_spa_zip.py, safe_zip.py, oauth_tokens.py, oauth.py, hub.py and hub_presets.py. The SPA zip is fetched from a mutable GitHub release tag with no checksum or signature, and its web assets are served on localhost. Deployment defaults fall back to mock auth and a known JWT secret. No deliberate concealment found."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "Inspected Lib/python_deps.py and Resources/requirements.txt. Packages are installed only after a user confirmation dialog, and the install is disclosed. Requirements are lower-bound only, and no torch, Qt or VTK bundling was found. sys.path is extended with module-local folders only."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "CMakeLists.txt and WebSubInterface/CMakeLists.txt list the module scripts and install hub/, python_client/ and image_display/. The catalog entry was supplied as {}, so build_dependencies, scm_revision and EXTENSION_DEPENDS matching could not be checked. I did not verify that every imported Lib file is listed."
+  },
+  "license": {
+   "rating": "unknown",
+   "rationale": "WebSubInterface.py acknowledgementText states MIT and links LICENSE.txt. The LICENSE.txt file was not among the files I read, so the license file could not be verified. Bundled third-party clients such as OHIF and SlicerLive are downloaded separately from a release, and their terms were not checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected HubServer.py (process start/stop, download progress and cancel handling), python_deps.py and state.py. Error paths report status to the user. Some silent fallbacks exist, such as hub_presets normalizing unknown hub names to the default cloud hub. The hub's auth-mode fallback is a deployment concern listed under safety."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The module has an in-app helpText covering local and cloud usage, a mock-versus-OIDC warning, offline CTest scripts under Testing/Python, and docs/ assets. Documentation for the hub is referenced but not verified. Live hub smoke tests are manual only."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "SPA client zip downloaded from a GitHub release tag is installed with no integrity verification",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 233,
+   "line_end": 243,
+   "evidence": "urlretrieve(SPA_CLIENTS_ZIP_URL, tmp_path, reporthook=_reporthook)",
+   "explanation": "The archive comes from https://github.com/mbellehumeur/SlicerWebSub/releases/download/spa-clients/spa-clients.zip. Release tags can be moved or re-uploaded, and nothing checks a hash or signature before install_spa_clients_from_zip copies the files into the hub folder. Those files include .js and .html assets that the local hub serves on 127.0.0.1 and that run in the user's browser. Mitigations: the user confirms the download, the zip is checked for path traversal (safe_zip.py) and executable suffixes are denied (install_spa_zip.py DENIED_SUFFIXES). A compromised release could still inject browser-side JavaScript.",
+   "suggestion": "Pin a SHA-256 of the expected archive in the extension and verify it before extraction, or document the trust model and tie the download to an immutable release asset.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Unset HUB_AUTH_MODE silently selects mock login, and the JWT secret falls back to a public constant",
+   "file": "WebSubInterface/hub/Lib/oauth_tokens.py",
+   "line_start": 20,
+   "line_end": 50,
+   "evidence": "if raw in (\"mock\", \"\"):\n        return \"mock\"\n...\nJWT_DEFAULT_SECRET = os.environ.get(\"HUB_JWT_SECRET\", JWT_INSECURE_DEFAULT_SECRET)",
+   "explanation": "In a standalone or Docker hub deployment where HUB_AUTH_MODE and HUB_JWT_SECRET are not set, the hub starts with mock OAuth, where per the module's own help text anyone can mint any topic, and signs tokens with the public string 'slicer-hub-dev-secret-change-me'. Someone could forge tokens and read or publish another user's image-sharing topics. The Slicer-launched local hub sets HUB_AUTH_MODE=mock and a random secret (HubServer.py lines 344-345), so this affects only hub operators who deploy without configuring the environment.",
+   "suggestion": "Fail closed: require HUB_AUTH_MODE to be set explicitly, and refuse to start when the JWT secret equals the default constant outside an explicit dev flag.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Hard-coded client secret in the preset for a production OIDC cloud hub, named as a mock secret",
+   "file": "WebSubInterface/Lib/hub_presets.py",
+   "line_start": 16,
+   "line_end": 34,
+   "evidence": "_MOCK_CLIENT_SECRET = \"client_secret_3d_Slicer\"\n...\n        \"hub_endpoint\": \"https://oidc.bellehumeur-engineering.com/api/hub\",",
+   "explanation": "A client secret is committed in source and reused for the cloud OIDC hub, which is the default hub (DEFAULT_HUB_NAME). Any user can read it. Because the name says 'MOCK', it may not be understood as a real credential. The risk is limited if the secret only grants public-client scope, but a reviewer cannot confirm that from the repository.",
+   "suggestion": "Confirm the secret is non-privileged, or use a PKCE public client with no secret. Rename the constant to reflect its real role and document it.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Dependencies are installed into Slicer's Python environment with lower-bound pins only",
+   "file": "WebSubInterface/Lib/python_deps.py",
+   "line_start": 70,
+   "line_end": 80,
+   "evidence": "\"Install them now with pip? This changes the Slicer Python site-packages.\"\n...\n        slicer.util.pip_install(pip_spec)",
+   "explanation": "The install is confirmed by the user and disclosed, which is acceptable. However, Resources/requirements.txt uses lower bounds only (for example 'fastapi>=0.109.0', 'aiohttp>=3.12.0'), so installs in Slicer's shared environment can pull newer versions that conflict with other extensions. The module does not bundle Qt or VTK and does not pin Slicer-bundled packages.",
+   "suggestion": "Keep the hub dependency set isolated (for example a venv under the user profile) or pin tested versions, and confirm no overlap with Slicer-bundled packages.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Admin token is placed in the URL fragment and opened in the browser",
+   "file": "WebSubInterface/Lib/HubServer.py",
+   "line_start": 429,
+   "line_end": 433,
+   "evidence": "url = f\"{url}#admin_token={quote(token, safe='')}\"\n        qt.QDesktopServices.openUrl(qt.QUrl(url))",
+   "explanation": "The fragment is not sent over HTTP, but the token still appears in the browser URL and may persist in browser history or a shared screen. The token is random per session and the hub is bound to 127.0.0.1, so the exposure is limited to the local user.",
+   "suggestion": "Pass the admin token through a one-time ticket (the hub already has admin_ws_tickets) instead of a long-lived URL fragment.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Proxy trust defaults to all hosts",
+   "file": "WebSubInterface/hub/hub.py",
+   "line_start": 226,
+   "line_end": 227,
+   "evidence": "_proxy_trusted_hosts = os.environ.get(\"HUB_PROXY_TRUSTED_HOSTS\", \"*\").strip() or \"*\"\napp.add_middleware(ProxyHeadersMiddleware, trusted_hosts=_proxy_trusted_hosts)",
+   "explanation": "The default trusts X-Forwarded-* headers from any client. Those headers feed _request_public_base_url in public_url.py, which can affect redirect and link generation. The hub is bound to 0.0.0.0 in Docker, so a direct client can spoof them. The effect is limited to URL construction outside OIDC mode.",
+   "suggestion": "Default to the reverse-proxy address or to an explicit list, and document it in the deployment guide.",
+   "confidence": "low",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry JSON was supplied as {}, so build_dependencies, scm_url, scm_revision and EXTENSION_DEPENDS matching could not be verified.",
+  "LICENSE.txt was not among the files I read, so the license text and its terms could not be verified.",
+  "ImageDisplayClient.py, ConferenceDialog.py, and most hub/Lib route and handler modules (for example hub_api.py, bind_ws.py, payloads.py, conference.py routes, admin.py, oidc_discovery.py, binary_publish.py) were not read. The data-transfer paths for images and identifiers were not fully traced.",
+  "The python_client and image_display code (including hub_client/oidc_browser.py, the local DICOM export and worklist modules) was not read.",
+  "The hub/scripts build and release scripts, the GitHub Actions workflows and the spa-clients release asset contents were not inspected, and the release's current digest is unknown.",
+  "The Testing scripts were not executed. Only their registration in CMake was read.",
+  "The idc_nl_anthropic.py and segment_label_translate.py outbound calls to Anthropic and the IDC MCP endpoint were not traced for what data is sent. No runtime behavior was run."
+ ],
+ "questions_for_author": [
+  "Please provide the catalog entry (build_dependencies, scm_revision, tier) so admission requirement 3 can be checked.",
+  "Is the SPA release asset pinned or checksummed anywhere? If not, would you add a SHA-256 check?",
+  "Is the client secret in hub_presets.py public by design? Is it limited to a public client scope?",
+  "What data leaves the machine when the IDC Claude, segment label translate, or cloud hub features are used? Is it gated by explicit user action?",
+  "Should unset HUB_AUTH_MODE fail closed rather than default to mock in the standalone hub?"
+ ]
+}

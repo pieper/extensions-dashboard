@@ -1,0 +1,177 @@
+{
+ "purpose": "GliomaAI is a 3D Slicer scripted module (GliomaClassifier) that preprocesses brain MRI (RAS reorientation, SynthStrip skull stripping, N4 bias correction, z-score normalization), classifies gliomas as LGG vs HGG with bundled/downloaded 3D CNNs, and shows Grad-CAM heatmaps in 2D and 3D. It targets researchers and clinicians wanting a no-code, CPU-only glioma grading workflow.",
+ "summary": "No malicious or concealed behavior found: no telemetry, no image upload, downloads are limited to the project's own GitHub release assets verified by SHA-256, and the bundled SynthStrip weights are documented with license and checksum. The main problems are environment and soundness: `nipreps-synthstrip` is pip-installed into Slicer's shared Python environment with no confirmation dialog, `tensorflow==2.19.1` is exactly pinned and installed into the same environment (pulling numpy/protobuf constraints), all heavy preprocessing and inference run on the GUI thread, and three UI selectors share the same `SlicerParameterName` (`inputVolume`), which makes the T1C and FLAIR selectors mirror each other. Licensing is clear (MIT plus SynthStrip MIT) and the catalog entry/CMake are consistent. Recommend merge only after the environment and parameter-binding issues are addressed.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected all Python modules, the CMake files and the workflow: no telemetry, no upload of images, no eval/exec/subprocess, no secrets. Downloads go only to the project's own GitHub release with SHA-256 verification (model_manager.py:70-75), but `torch.load(model_path, map_location=\"cpu\")` in apply_classification.py:247 is used without `weights_only=True`, and a pickle-based `synthstrip.1.pt` is committed."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "apply_skull.py:29 runs `slicer.util.pip_install(\"nipreps-synthstrip\")` into Slicer's shared Python environment with no confirmation dialog, and apply_classification.py:53 installs an exact `tensorflow==2.19.1` pin (after a generic yes/no prompt) whose requirements constrain numpy/protobuf that Slicer bundles. PyTorch itself is correctly obtained through PyTorchUtils (apply_classification.py:83-136) and heavy imports (torch, tensorflow) are inside functions, not at module import."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt lists every imported Python file including PreProcessing/model_manager.py, EXTENSION_DEPENDS \"PyTorch\" matches build_dependencies, and the entry uses a branch revision (main). However ~45 MB of model weights (proposed_model_final.h5, synthstrip.1.pt) are committed to the repository rather than downloaded on demand, and the 1.7 MB icon is oversized."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is MIT; THIRD_PARTY_NOTICES.md documents the SynthStrip weights as MIT with a SHA-256 and licenses/SynthStrip-MIT.txt contains the full MIT text; README states project-trained models are MIT. No non-commercial or research-only restriction on redistribution was found (research-use-only is a clinical disclaimer, not a license restriction)."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The three volume selectors in GliomaClassifier.ui (lines 77-79, 307-309, 348-350) all declare SlicerParameterName `inputVolume`, so the T1C and FLAIR selectors are bound to the same parameter and will mirror each other; all preprocessing and inference run synchronously on the GUI thread (GliomaClassifier.py:596, 617); and `heatmap_kji`/`xaiNode` are referenced at line 817 outside the block that defines them."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README is thorough (usage, outputs, limitations, research-use disclaimer, two cited publications, screenshots), but the registered sample data uses generic Slicer testing data with thumbnail files that do not exist (GliomaClassifier.py:78, 94), no quantitative model validation is reported in the README, and the only test checks resource presence plus a trivial preprocessing round trip."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "nipreps-synthstrip is pip-installed into Slicer's shared Python environment without any confirmation",
+   "file": "GliomaClassifier/PreProcessing/apply_skull.py",
+   "line_start": 25,
+   "line_end": 35,
+   "evidence": "        slicer.util.pip_install(\"nipreps-synthstrip\")",
+   "explanation": "When the user ticks \"Skull Stripping\" and presses Apply, ensure_synthstrip_installed() silently runs pip into Slicer's shared environment. README line 65 confirms this is automatic (\"Selecting skull stripping and clicking Apply automatically installs `nipreps-synthstrip` if missing\"). Unlike the TensorFlow path there is no confirmYesNoDisplay, so a user who never intended to modify Slicer's Python environment gets new packages (and possibly changed numpy/scipy/torch versions) that affect every other extension. The package is also a large download and, per its PyPI metadata (which I could not verify here), declares torch as a dependency, so pip could resolve torch from PyPI instead of PyTorchUtils.",
+   "suggestion": "Ask the user with slicer.util.confirmYesNoDisplay before installing, state the download size and that shared packages may change, and install with a constraint that keeps the PyTorchUtils-provided torch (or vendor the SynthStrip inference code and reuse the bundled weights).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Exact pin tensorflow==2.19.1 installed into Slicer's shared environment can change bundled numpy/protobuf",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 40,
+   "line_end": 53,
+   "evidence": "        if not slicer.util.confirmYesNoDisplay(\n            \"GliomaAI-CNN requires TensorFlow. Download and install tensorflow==2.19.1 \"\n            \"and its dependencies in Slicer's shared Python environment? \"\n            \"This may update other packages and require a restart.\",",
+   "explanation": "The default model (GliomaAI-CNN, checked by default in the UI) requires TensorFlow, so most first-time users will hit this path. tensorflow==2.19.1 declares numpy and protobuf version ranges; installing it into Slicer's environment can upgrade or downgrade numpy/protobuf that Slicer and other extensions rely on, breaking them for the rest of the session. The prompt is generic and does not say which packages will change or how large the download is.",
+   "suggestion": "Avoid installing TensorFlow into Slicer's environment (e.g. ship the default model as TorchScript and run it through PyTorchUtils), or at minimum list the affected packages and sizes in the confirmation and check the resolved versions before installing.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "T1C, FLAIR and preprocessing selectors all bound to the same parameter node field `inputVolume`",
+   "file": "GliomaClassifier/Resources/UI/GliomaClassifier.ui",
+   "line_start": 348,
+   "line_end": 350,
+   "evidence": "              <property name=\"SlicerParameterName\" stdset=\"0\">\n               <string>inputVolume</string>\n              </property>",
+   "explanation": "inputSelector (line 77-79), inputSelector_1 (line 307-309) and inputSelector_2 (line 348-350) all declare SlicerParameterName `inputVolume`, while GliomaClassifierParameterNode has a single `inputVolume` field (GliomaClassifier.py:118). parameterNodeWrapper.connectGui() therefore binds all three widgets to the same value: choosing a T1C volume writes the parameter and the parameter-changed signal pushes the same node into the FLAIR selector (and into the preprocessing selector), so a user cannot keep different T1C and FLAIR volumes selected. onApplyButton_1 then reads both selectors (GliomaClassifier.py:618-619) and classifies the same volume twice as two modalities, silently producing a wrong two-channel input.",
+   "suggestion": "Give each selector its own parameter (e.g. inputVolume, t1cVolume, flairVolume) in GliomaClassifierParameterNode and the .ui file, or remove SlicerParameterName from the classification selectors.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "All preprocessing and CNN inference run synchronously on the GUI thread",
+   "file": "GliomaClassifier/GliomaClassifier.py",
+   "line_start": 591,
+   "line_end": 612,
+   "evidence": "        with slicer.util.tryWithErrorDisplay(_(\"Failed to compute results.\"), waitCursor=True):\n\n            for row in range(volumeList.count):",
+   "explanation": "onApplyButton loops over up to four volumes calling logic.process(), which performs 1 mm resampling, SynthStrip inference, a two-stage N4 correction and normalization; onApplyButton_1 (line 617) then runs TensorFlow/PyTorch 3D CNN inference and Grad-CAM. None of this is moved off the GUI thread and no progress dialog is shown, so Slicer appears frozen for many minutes per volume and users may force-quit, losing the scene. The same applies to the first-run pip installs triggered from these handlers.",
+   "suggestion": "Run the work in a slicer.util.ProgressDialog with processEvents, or in a worker thread (e.g. a CLI-style logic with a progress callback), and report progress per volume and per stage.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "torch.load without weights_only on model files",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 236,
+   "line_end": 249,
+   "evidence": "    loaded = torch.load(model_path, \n                        map_location=\"cpu\"\n                        )",
+   "explanation": "_load_pytorch_model first tries torch.jit.load and then falls back to a full pickle-based torch.load. In practice model_path only comes from model_manager.ensure_model() (SHA-256 pinned GitHub release assets) or the bundled .h5, so the content is fixed and this is not a concrete path to harm today; but the fallback executes arbitrary pickle if a model file is ever replaced or a user-supplied path is passed in, and PyTorch now recommends weights_only=True.",
+   "suggestion": "Use torch.load(model_path, map_location=\"cpu\", weights_only=True) for the state-dict/dict case and keep torch.jit.load for TorchScript.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Committed pickle-based synthstrip.1.pt is the documented upstream SynthStrip weight file",
+   "file": "THIRD_PARTY_NOTICES.md",
+   "line_start": 21,
+   "line_end": 27,
+   "evidence": "**Bundled file:**\n`GliomaClassifier/Resources/Models/synthstrip.1.pt`",
+   "explanation": "The automatic check flags a pickle-based data file in the repository. Context indicates a harmless, documented redistribution: THIRD_PARTY_NOTICES.md names the upstream source (FreeSurfer mri_synthstrip), states it is redistributed unmodified under the MIT option, and gives a SHA-256; licenses/SynthStrip-MIT.txt is included. The file is loaded by the nipreps-synthstrip CLI, not by extension code directly. I could not read the binary to verify the checksum.",
+   "suggestion": "Optionally verify the documented SHA-256 in CI so the committed weights stay pinned to the documented upstream file.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "~45 MB of model weights committed to the source repository",
+   "file": "GliomaClassifier/CMakeLists.txt",
+   "line_start": 21,
+   "line_end": 26,
+   "evidence": "    Resources/Models/proposed_model_final.h5\n    Resources/Models/synthstrip.1.pt",
+   "explanation": "The 15 MB Keras model and the 30 MB SynthStrip weights are committed and packaged with every build, while the three optional TorchScript models are correctly excluded via .gitignore and downloaded on demand. The SynthStrip weights are also obtainable from the nipreps-synthstrip package, so committing them duplicates a large binary in the extension package and in the index build cache.",
+   "suggestion": "Consider downloading the SynthStrip weights on demand (with the existing SHA-256 verification) or documenting why they must be bundled for offline use.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "heatmap_kji / xaiNode referenced outside the block that defines them",
+   "file": "GliomaClassifier/GliomaClassifier.py",
+   "line_start": 816,
+   "line_end": 818,
+   "evidence": "            if heatmap_kji is None or xaiNode is None:",
+   "explanation": "heatmap_kji and xaiNode are only assigned inside the `if ... provideXAIcheckBox.checked:` block (lines 754, 751). If the 3D-render branch is reached without that block having run (e.g. the provideXAIcheckBox attribute is absent, so the guard at line 729 is False while renderXAIin3DcheckBox exists), the user gets a NameError instead of the intended message. The normal UI flow disables 3D Render unless XAI is checked, so this is an edge case, but the guard is written as if it handled it.",
+   "suggestion": "Initialise heatmap_kji = None and xaiNode = None before the XAI block and keep the guard.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Registered sample data is generic Slicer testing data with nonexistent thumbnails",
+   "file": "GliomaClassifier/GliomaClassifier.py",
+   "line_start": 72,
+   "line_end": 87,
+   "evidence": "        thumbnailFileName=os.path.join(iconsPath, \"GliomaClassifier1.png\"),",
+   "explanation": "registerSampleData() registers \"GliomaAI1\"/\"GliomaClassifier2\" pointing at Slicer's generic SlicerTestingData releases (the SHA-256 998cb522... is Slicer's standard MRHead), not glioma MRI, and the thumbnails GliomaClassifier1.png/GliomaClassifier2.png do not exist in Resources/Icons (only GliomaClassifier.png is present). Users trying the module from Sample Data get an unrelated head MR and a missing thumbnail, and the second entry is filed under a different category name.",
+   "suggestion": "Either register a real, license-compatible glioma example (e.g. a public TCIA/BraTS case) with a proper thumbnail, or remove registerSampleData and the startupCompleted connection.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No quantitative validation of the shipped models in the README",
+   "file": "README.md",
+   "line_start": 134,
+   "line_end": 140,
+   "evidence": "- Research use only; clinical safety and diagnostic effectiveness have not been established.",
+   "explanation": "The README cites two peer-reviewed papers and clearly states research-only use, which is good practice, but it does not report the accuracy/AUC of the exact weights shipped in Resources/Models or downloaded from the v1.0.0 release, so users cannot judge model performance from the extension itself.",
+   "suggestion": "Add a short validation table (dataset, cohort size, AUC/accuracy, external test set) for the shipped weights.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The binary model files (proposed_model_final.h5, synthstrip.1.pt) could not be read, so their contents and the documented SHA-256 values could not be verified.",
+  "The GitHub release assets referenced in model_manager.py (resnet10/resnet50/densenet121 TorchScript files) and their checksums could not be downloaded or verified.",
+  "PyPI metadata for nipreps-synthstrip (whether it declares torch as a dependency and which numpy/scipy versions it requires) could not be inspected.",
+  "The exact source revision: the catalog entry uses scm_revision \"main\"; I reviewed the snapshot at commit 6ce141578c5d4eebd0b97b9fa332500b3c8f1237 provided in the prompt, not the current tip of main.",
+  "No build or runtime testing was possible; the CMake configure/package result and the module's behaviour in Slicer were not executed.",
+  "The .ui file was only partially read (lines 40-625); widget names referenced by the Python code were confirmed by search, but the full widget tree was not exhaustively reviewed."
+ ],
+ "questions_for_author": [
+  "Why do inputSelector, inputSelector_1 and inputSelector_2 all use SlicerParameterName `inputVolume`? Can T1C and FLAIR be selected independently in practice?",
+  "Can the SynthStrip dependency be installed only after an explicit confirmation dialog, and can it be prevented from resolving torch from PyPI instead of PyTorchUtils?",
+  "Is TensorFlow 2.19.1 strictly required, or could the default GliomaAI-CNN model be shipped as TorchScript so no TensorFlow install into Slicer's shared environment is needed?",
+  "What accuracy/AUC do the shipped weights achieve, and on which datasets were they validated?"
+ ]
+}

@@ -1,0 +1,123 @@
+{
+ "purpose": "GliomaAI is a 3D Slicer extension that preprocesses T1-CE or FLAIR brain MRI (optional resampling, RAS reorientation, SynthStrip skull stripping, N4 bias correction, z-score normalization) and runs pretrained CNN classifiers to estimate glioma grade (LGG vs HGG), with Grad-CAM heatmaps. It is intended for researchers, and its help text says 'For research use only.'",
+ "summary": "The code is readable, downloads models from a fixed GitHub release with SHA-256 verification, and has no network telemetry or hidden behavior. Two admission problems remain. First, the repository contains no license file, so distribution permission is unverified. Second, CMakeLists.txt lists two bundled model files (Resources/Models/...) that are absent from the provided file tree, and the CI check in build.yml would fail on them. Runtime pip installs into Slicer's shared environment (TensorFlow pin, nipreps-synthstrip) are a environment concern. Overall: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected all Python under GliomaClassifier/ and the workflow. Model downloads use a fixed URL with SHA-256 verification (model_manager.py), and no data leaves the machine except the user-triggered model download. Residual items are torch.load fallback on model files and sys.argv mutation around synthstrip, both of which are minor."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "apply_classification.py pip-installs tensorflow==2.19.1 into Slicer's shared environment after a user confirmation, and apply_skull.py pip-installs nipreps-synthstrip, which may bring torch from PyPI rather than through PyTorchUtils. Both are runtime-only and user-confirmed for TensorFlow, but the pins and PyPI torch pull warrant fixes."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "GliomaClassifier/CMakeLists.txt lines 21-26 list Resources/Models/proposed_model_final.h5 and Resources/Models/synthstrip.1.pt as MODULE_PYTHON_RESOURCES, but no Resources/Models directory appears in the file tree. The build.yml check also asserts these files exist and are non-empty. The catalog entry was provided as {} so EXTENSION_DEPENDS and revision could not be compared."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "Searched the whole repository for LICENSE or copyright text and found none. The extension bundles or downloads third-party weights (SynthStrip from FreeSurfer/nipreps and the GliomaAI models), and no terms are stated for redistribution or use."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "GliomaClassifier.py onApplyButton_1 references heatmap_kji and xaiNode in the 3D branch even when XAI was not run, which raises NameError. The startup sample-data thumbnails point to GliomaClassifier1.png and GliomaClassifier2.png, which are not in Resources/Icons. Long inference runs on the GUI thread with no progress dialog."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a help text with a research-only disclaimer and a usage link, and screenshots are included. The unit test in Testing/Python is commented out, and the only runTest depends on the missing model files. No validation data or model performance reporting is in the repo."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license file or terms for the code or the bundled/downloaded model weights",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "Repository-wide search for LICENSE, license, or Copyright returned no matches. Without explicit terms, the index cannot confirm that the extension code or the model weights (downloaded from the author's release, and SynthStrip weights) may be distributed to users.",
+   "suggestion": "Add a LICENSE file to the repo covering the code. State the terms for the three GliomaAI weight files and the SynthStrip weights, including any upstream FreeSurfer/nipreps license.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "CMake lists model resources that are not in the repository",
+   "file": "GliomaClassifier/CMakeLists.txt",
+   "line_start": 21,
+   "line_end": 26,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png\n  Resources/Models/proposed_model_final.h5\n  Resources/Models/synthstrip.1.pt",
+   "explanation": "The file tree has no Resources/Models/ directory, while the CMake resource list and the CI check in .github/workflows/build.yml (lines 21-24) both require these files to exist with non-zero size. The build or CI step will fail, and packaging will not produce a working module. Also, the .gitignore only excludes the three downloaded .pt files, not these two.",
+   "suggestion": "Either commit the two files (and document their provenance and license), or remove them from MODULE_PYTHON_RESOURCES and the CI check and download them with checksum verification as done for the classifier models.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Shared-environment pip installs: TensorFlow pin and synthstrip (possible PyPI torch pull)",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 53,
+   "line_end": 53,
+   "evidence": "slicer.util.pip_install(\"tensorflow==2.19.1\")",
+   "explanation": "Installing an exact TensorFlow version into Slicer's shared Python environment can change numpy, protobuf, and other packages Slicer depends on, which affects other extensions and users who never open the module. apply_skull.py line 29 also runs slicer.util.pip_install(\"nipreps-synthstrip\") without a pinned or torch-safe dependency set, which may pull torch from PyPI instead of the PyTorch extension. The user is asked to confirm the TensorFlow install (line 40), but not the synthstrip install.",
+   "suggestion": "Document and confirm the TensorFlow install with its side effects. Avoid PyPI torch for synthstrip (for example install with --no-deps and list the required packages, or bundle SynthStrip inference). Ask for confirmation before installing synthstrip.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "NameError in 3D XAI rendering path when XAI was not generated",
+   "file": "GliomaClassifier/GliomaClassifier.py",
+   "line_start": 816,
+   "line_end": 818,
+   "evidence": "if hasattr(self.ui, \"renderXAIin3DcheckBox\") and self.ui.renderXAIin3DcheckBox.checked:\n                  if heatmap_kji is None or xaiNode is None:",
+   "explanation": "If the XAI branch is skipped, heatmap_kji and xaiNode are never assigned, so the check raises UnboundLocalError/NameError instead of the intended RuntimeError. The 3D checkbox is disabled when XAI is off, but state can still be stale after toggling.",
+   "suggestion": "Initialize heatmap_kji = None and xaiNode = None before the XAI block.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "torch.load fallback on model files",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 247,
+   "line_end": 249,
+   "evidence": "loaded = torch.load(model_path, \n                          map_location=\"cpu\"\n                          )",
+   "explanation": "If TorchScript loading fails, torch.load unpickles the file, which can execute code from a malicious file. The model paths come from checksum-verified downloads or the bundled file, so the practical risk is low, but the fallback would apply to any path given to the function.",
+   "suggestion": "Use torch.load(..., weights_only=True) or drop the fallback and accept TorchScript only.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Sample-data thumbnails reference missing icon files",
+   "file": "GliomaClassifier/GliomaClassifier.py",
+   "line_start": 78,
+   "line_end": 94,
+   "evidence": "thumbnailFileName=os.path.join(iconsPath, \"GliomaClassifier1.png\"),",
+   "explanation": "Only Resources/Icons/GliomaClassifier.png exists in the file tree, so the sample-data registration points at missing thumbnails. This is cosmetic but shows the registration was not tested.",
+   "suggestion": "Add the thumbnails or point to the existing icon.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry (root GliomaAI.json) was given as {}, so EXTENSION_DEPENDS matching build_dependencies, the scm_revision, and the catalog category could not be verified.",
+  "The upstream source revision 6ce141578c5d4eebd0b97b9fa332500b3c8f1237 and the GitHub release assets (model URLs and SHA-256 values) were not fetched; checksums were taken from model_manager.py only.",
+  "Whether nipreps-synthstrip actually pulls torch from PyPI was not verified against its package metadata.",
+  "The binary images (icons and screenshots), the UI file, the .gitignore rest, and the sample-data nodes were not inspected in content.",
+  "No code was run; the review is static only."
+ ],
+ "questions_for_author": [
+  "Where are Resources/Models/proposed_model_final.h5 and Resources/Models/synthstrip.1.pt? Are they committed, and under what license?",
+  "What license applies to the GliomaAI code and to the model weights?",
+  "Has the TensorFlow and synthstrip install been tested in a Slicer environment with PyTorch present, and does it change numpy or torch versions?"
+ ]
+}

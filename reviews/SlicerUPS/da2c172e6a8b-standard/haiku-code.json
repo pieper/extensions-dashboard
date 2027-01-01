@@ -1,0 +1,137 @@
+{
+ "purpose": "SlicerUPS is a CLI-first Python client for DICOMweb UPS-RS (PS3.18) workitems: it searches, creates, claims, watches and cancels workitems and downloads their outputs. It also ships example scripts for a gamma-analysis performer, aimed at developers and CLI users rather than end users in the Slicer GUI.",
+ "summary": "I found no malicious or concealed behavior. Nothing runs at Slicer startup or import, no packages are installed, and network traffic goes only to a DICOMweb root the user supplies. The main defects are a server-controlled file-path construction in download_outputs, which can write outside the output folder, and weak utility: the Slicer module is hidden and has no GUI or logic, and there is no README. The catalog entry is empty in this submission, so admission requirement 3 cannot be confirmed from the material given. Overall: needs fixes.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected all slicer_ups_client modules, scripts/run_ups.py, SlicerUPS.py and hooks. No eval, pickle, subprocess, startup side effects or data sent anywhere besides the user-given DICOMweb root. One path-construction issue lets a server-supplied UID write outside the output directory (client.py:333)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "SlicerUPS.py only defines a hidden ScriptedLoadableModule; no pip installs, no sys.path or global logging changes in the Slicer-loaded module. scripts/run_ups.py inserts sys.path only when run as a script. The examples are not loaded by the module."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "CMakeLists.txt uses slicerMacroBuildScriptedModule with RESOURCES slicer_ups_client scripts hooks and EXTENSION_DEPENDS 'NA', which looks buildable. The catalog entry is shown as {} so build_dependencies and scm_revision cannot be compared, and no CI report was provided."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT text (Copyright 2026 Daniil Solgalov). Nothing bundled or downloaded, apart from optional pip packages (requests, websocket-client, PyYAML) that are not vendored."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read client.py, watcher.py, dicomweb.py, catalog.py, parameters.py and the gamma examples. Found an unvalidated path component, unquoted UIDs and AE titles in URLs, a mis-annotated helper, and stray 'pass' stubs. No tests were executed."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "SlicerUPS.py is hidden (parent.hidden = True) and exposes no widget or logic, so a Slicer user gets nothing from the module. There is no README in the file list, and the hooks/context_menu_example.py hook is a stub. Tests exist (tests/*.py) but were not run."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Server-supplied SOP Instance UID used unvalidated as a local file name (path traversal on download)",
+   "file": "slicer_ups_client/client.py",
+   "line_start": 333,
+   "line_end": 341,
+   "evidence": "path = tmp / f\"{instance_uid}.dcm\"\n                  data = self._web.request(\n                      \"GET\",\n                      f\"/studies/{item_study}/series/{series_uid}/instances/{instance_uid}\",",
+   "explanation": "instance_uid comes from the server's PerformedProcedureStep output sequence via get_string with no format check. A malicious or compromised DICOMweb server can return a value such as '../../name', and path.write_bytes writes the downloaded bytes to a location outside out_dir (including when out_dir is a user-chosen folder). The .dcm suffix limits what can be overwritten but does not prevent it. Likely fix: validate UIDs against a dotted-numeric pattern, or use Path(instance_uid).name plus a resolved-path check.",
+   "suggestion": "Validate instance_uid and series_uid (digits and dots only) before building paths and URLs, and assert that the resolved output path is inside tmp.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "major",
+   "title": "Slicer module is hidden and provides no Slicer functionality; the useful code is a standalone CLI/library",
+   "file": "SlicerUPS.py",
+   "line_start": 39,
+   "line_end": 39,
+   "evidence": "self.parent.hidden = True",
+   "explanation": "The only Slicer-facing piece is a hidden ScriptedLoadableModule with no widget or logic. Slicer users cannot discover or use the extension through the GUI. The hooks that would integrate it (hooks/qt_widget_example.py, hooks/context_menu_example.py) are examples, not wired into the module. The extension is therefore mainly a Python package that requires a separate install. The description and usage should say so, or a real module UI should be added.",
+   "suggestion": "Either add a working Slicer widget/logic (for example, a parameter-node-backed panel that calls UPSClient off the GUI thread), or document clearly that this is a CLI/library and set the category accordingly.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Identifiers interpolated into URL paths without quoting",
+   "file": "slicer_ups_client/watcher.py",
+   "line_start": 141,
+   "line_end": 144,
+   "evidence": "response = self._client.post(\n            f\"/workitems/{workitem_uid}/subscribers/{ae_title}\",\n            raw=True,",
+   "explanation": "workitem_uid and ae_title are inserted raw into the URL path. A value containing '/', '?' or '#' changes the request target. The same pattern appears in client.py get() and in download_outputs. The risk is low because the caller supplies these values, but it can produce malformed or unintended requests.",
+   "suggestion": "Validate UIDs and AE titles, or percent-encode them with urllib.parse.quote(..., safe='') before building paths.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Helper annotated to return str but returns None",
+   "file": "slicer_ups_client/gamma_performer.py",
+   "line_start": 147,
+   "line_end": 155,
+   "evidence": "def _series_for_instance(web: DicomwebClient, study: str, instance: str) -> str:\n    pass\n\n\n    rows = web.get(\n        f\"/studies/{study}/instances\", params={\"SOPInstanceUID\": instance}\n    )\n    if rows is None:\n        return None",
+   "explanation": "The signature says str, but the function returns None when the server has no rows. Callers check 'if not ref_series', so it works at runtime, but the type contract is wrong. The file path is examples/gamma_pymedphys/gamma_performer.py.",
+   "suggestion": "Change the annotation to Optional[str].",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Example hook is a non-functional placeholder",
+   "file": "hooks/context_menu_example.py",
+   "line_start": 21,
+   "line_end": 22,
+   "evidence": "uid = client.run(study_uid, code=None) if False else None\n    log.info(\"started workitem %s\", uid)",
+   "explanation": "The 'Run UPS' example never creates a workitem; the condition is always False, so the log line reports None. Anyone copying this hook gets a silent no-op.",
+   "suggestion": "Either implement the call with a real Code or mark the file clearly as a non-working template.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Runtime dependencies declared only in requirements.txt and not installed by the extension",
+   "file": "requirements.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "websocket-client>=1.5",
+   "explanation": "websocket-client is not bundled with Slicer and is imported lazily in dicomweb.py. Without it, watch falls back to polling after an exception, so the failure is silent. Nothing in CMakeLists.txt or the module installs it, and the extension does not use requirements.txt. Installing the dependency is left to the user. That is acceptable under the no-auto-install rule but should be documented.",
+   "suggestion": "Document the manual install step, or make the websocket fallback report a clear message to the user.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unused stub with stray pass statements and dead code after them",
+   "file": "SlicerUPS.py",
+   "line_start": 42,
+   "line_end": 51,
+   "evidence": "def import_outputs(paths: Iterable[str | Path]) -> list[str]:\n    pass",
+   "explanation": "import_outputs is never called from the module. Its body is preceded by a stray 'pass' and blank lines, which suggests a partially edited file. The same pattern (a 'pass' line at the start of many functions) appears across the package. This is cosmetic but makes the code harder to review and suggests the sources were not checked after editing.",
+   "suggestion": "Remove the stray pass statements and either wire import_outputs into the module or delete it.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry in the index was provided as {} here, so scm_url, scm_revision, build_dependencies and tier could not be checked against this source.",
+  "No CI or build reports were available; the CMake build and Slicer load were not verified.",
+  "tests/*.py were read only by file listing and were not executed.",
+  "The repository's README and docs were not present in the file list, so documented behavior could not be compared to the code.",
+  "Upstream dependencies (requests, websocket-client, PyYAML, pymedphys, pydicom) were not inspected.",
+  "The full watcher.py (after line 160), test_client.py and test_catalog.py were not read in full."
+ ],
+ "questions_for_author": [
+  "Should download_outputs validate UIDs from the server before using them as file names?",
+  "Is the module intended to have a GUI? If not, should the extension category and description say it is a CLI/library?",
+  "Please confirm the catalog entry's scm_revision and build_dependencies, and provide a README with usage and the manual installation steps for websocket-client."
+ ]
+}

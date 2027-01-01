@@ -1,0 +1,162 @@
+{
+ "purpose": "DebuggingTools is a developer-tool extension for 3D Slicer with three modules: a Python remote-debugger connector (PyCharm/VS Code/Visual Studio/Eclipse via pydevd or debugpy), a node Modified-event timing statistics module, and a node inspector that lists references and opens node-info dock widgets. Its audience is Slicer module developers, not clinical users.",
+ "summary": "Well-documented developer tool (BSD-3-Clause, thorough README with per-IDE setup, all Python files installed by CMake, catalog entry consistent). Two issues should be fixed: `isConnected()` silently runs `slicer.util.pip_install('debugpy')` into Slicer's shared Python environment, and it is reached merely by opening the module widget (and by the module test), so no user confirmation is involved; and `NodeInfo.onCreateVariableClicked` interpolates a MRML node name into `pythonManager().executeString(...)`, so a node name from a shared scene file becomes executable Python. Remaining items are ordinary bugs (PyCharm egg auto-detect, clearing a user-selected table node, stub tests).",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "NodeInfo/NodeInfo.py:248-250 builds Python source by string concatenation from a MRML node name and runs it via pythonManager().executeString; node names come from scene files users may share. No network transmission, no eval/pickle of files, no deletion of user data found in the three modules I read."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "PyDevRemoteDebug/PyDevRemoteDebug.py:493-498 installs debugpy from PyPI into Slicer's shared environment from isConnected(), which the widget calls on open (line 156) and the module test calls (line 685); line 589 installs 'debugpy!=1.8.16' on connect. Also sys.path.insert(0, ...) at line 490 and a startup-time slicer.nodes assignment in NodeInfo.py:32-35."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt adds all three module subdirectories; each module CMakeLists lists its .py and its Resources/Icons/*.png, and all listed files exist (verified via directory listing). Catalog entry has empty build_dependencies and CMakeLists sets no EXTENSION_DEPENDS, so they agree; scm_revision 'master' is a supported branch reference."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD-3-Clause ('Copyright (c) 2015, SlicerRT ... Redistribution and use in source and binary forms ... permitted'), permitting distribution. No bundled model weights or datasets; the only downloaded package is debugpy (MIT) from PyPI."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Modules follow ScriptedLoadableModule structure with heavy imports inside functions; but getPyCharmDebugEggPath overwrites its own computed path (lines 458-459), resetStatsDisplay wipes columns of a user-selected table node (lines 163-164), NodeModifiedStatisticsLogic.__init__ skips the base-class init, and the tests are stubs (NodeInfo test depends on a 'Selection' node; NodeModifiedStatistics has no test class)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents purpose and step-by-step setup for PyCharm, VS Code, Eclipse and Visual Studio with screenshots; modules are clearly developer-facing (no clinical claims), and the code is maintained in the SlicerRt organization at tier 5."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "debugpy is pip-installed into Slicer's shared Python environment without user confirmation, triggered by merely opening the module",
+   "file": "PyDevRemoteDebug/PyDevRemoteDebug.py",
+   "line_start": 493,
+   "line_end": 498,
+   "evidence": "    def isConnected(self):\n      if self.isDebuggerDebugpy():\n        try:\n          import debugpy\n        except ImportError:\n          slicer.util.pip_install('debugpy')",
+   "explanation": "isConnected() is called from PyDevRemoteDebugWidget.updateGUIFromLogic() (line 156), which runs in setup() whenever the user opens the 'Python debugger' module, and from PyDevRemoteDebugTest.test_PyDevRemoteDebug1 (line 685). If the selected debugger is VisualStudio/VisualStudio Code and debugpy is absent, a PyPI install is started silently into Slicer's shared site-packages, with no confirmation dialog and no progress indication; the same happens at startup via onDebuggerAutoConnect when auto-connect is enabled. A second unconfirmed install of 'debugpy!=1.8.16' occurs on Connect (line 589). This mutates the environment of every Slicer user of that installation, including users who never intend to debug.",
+   "suggestion": "Ask the user before installing (e.g. a confirmation dialog or slicer.util.confirmOkCancelDisplay), or make debugpy a declared dependency of the extension; at minimum do not install from isConnected(), which is a read-only status query called on module open and from tests.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "MRML node name is concatenated into Python source and executed via pythonManager().executeString",
+   "file": "NodeInfo/NodeInfo.py",
+   "line_start": 245,
+   "line_end": 250,
+   "evidence": "      pm.executeString(self.getNodeVariableName()+\"=slicer.mrmlScene.GetNodeByID('\"+currentNode.GetID()+\"')\")\n      pm.executeString(\"print('Created variable: \" + currentNode.GetName() + \" (\" + currentNode.GetID()\n        + \") -> \" + self.getNodeVariableName() + \"')\")",
+   "explanation": "The node name is inserted verbatim inside a single-quoted Python string literal. Node names are arbitrary data that arrive with scene files (.mrml/.mrb) a user may receive from someone else; a node named e.g. \"x'); __import__('os').system('...'); print('\" turns the 'Create variable in Python console' button into arbitrary code execution in the Slicer process. The variable-name part is sanitized by re.sub(r'\\W+','') but the print() argument is not. Exploitation needs the user to select the node and click the button, so it is not automatic, but the payload is data from a shared file rather than something the user typed.",
+   "suggestion": "Do not build Python source from node data: use pm.executeString with a fixed statement and pass the node ID via a variable, or use repr()/json escaping for the name, or simply call slicer.util.getNode(...) and print from Python instead of executeString.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "User-selected debugger directory is prepended to sys.path for the whole Slicer process",
+   "file": "PyDevRemoteDebug/PyDevRemoteDebug.py",
+   "line_start": 484,
+   "line_end": 491,
+   "evidence": "      if sys.path[0]!=pydevdPath:\n        sys.path.insert(0,pydevdPath)\n      return True",
+   "explanation": "updatePydevdPath() inserts the PyCharm/Eclipse pydevd directory at position 0 of sys.path, so any module file in that directory shadows Slicer's and the standard library's modules for the entire process, and the entry is never removed. The path is user-chosen (their IDE install), so this is expected for a debugger, but it is a process-wide side effect that persists after disconnecting.",
+   "suggestion": "Append the path instead of prepending, or remove it again when the debugger is disconnected; document the effect.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "NodeInfo mutates the global slicer module and Python console namespace at every Slicer startup",
+   "file": "NodeInfo/NodeInfo.py",
+   "line_start": 24,
+   "line_end": 35,
+   "evidence": "    slicer.app.connect(\"startupCompleted()\", self.initializeNodesObject)\n...\n      slicer.nodes = Nodes()\n      # Make the object available in the Python console\n      pm = slicer.app.pythonManager()\n      pm.executeString(\"from slicer import nodes as n\")",
+   "explanation": "Module instances are created at Slicer startup, so this hook runs for every user who has the extension installed, not only those who open the NodeInfo module: it adds a 'nodes' attribute to the slicer package and injects the short name 'n' into the Python console namespace. It is a developer convenience, but it is a global side effect on shared state that other code could collide with.",
+   "suggestion": "Register the helper only when the NodeInfo module is opened, or use a less collision-prone name and document it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "PyCharm debug-egg auto-detection computes the install path twice, discarding the pycharm.exe result",
+   "file": "PyDevRemoteDebug/PyDevRemoteDebug.py",
+   "line_start": 455,
+   "line_end": 462,
+   "evidence": "        pyCharmPath = value[:value.find(r\"\\bin\\pycharm.exe\")]\n        pyCharmPath = value[:value.find(r\"\\bin\\pycharm64.exe\")]\n        # remove leading \" character if present\n        if pyCharmPath[0] == \"\\\"\":",
+   "explanation": "The second assignment always overwrites the first, so for a registry value pointing at pycharm.exe (not pycharm64.exe) find() returns -1 and pyCharmPath becomes value[:-1], i.e. almost the whole command line; the resulting egg paths never validate and auto-detect silently fails. The code also indexes pyCharmPath[0] without checking for an empty string.",
+   "suggestion": "Use a single search that handles both executable names (e.g. take the first match of either pattern) and guard against empty results.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Reset Statistics deletes all columns of a table node the user selected as output",
+   "file": "NodeModifiedStatistics/NodeModifiedStatistics.py",
+   "line_start": 160,
+   "line_end": 164,
+   "evidence": "  def resetStatsDisplay(self):\n    for lineEdit in self.lineEdits:\n      lineEdit.setText('N/A')\n    if self.sampleList.mrmlTableNode():\n      self.sampleList.mrmlTableNode().RemoveAllColumns()",
+   "explanation": "The output table selector (lines 93-102) lets the user pick any existing vtkMRMLTableNode, and resetStatsDisplay() then calls RemoveAllColumns() on it, destroying data the module did not create. The user chose the node, so this is a usability/data-loss bug rather than a safety block, but it is silent and irreversible (no undo).",
+   "suggestion": "Only clear columns the module itself added, or restrict the selector to tables created by this module / warn before clearing.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "NodeModifiedStatistics has no test class although its CMakeLists registers a unittest; NodeInfo test depends on a 'Selection' node",
+   "file": "NodeModifiedStatistics/CMakeLists.txt",
+   "line_start": 22,
+   "line_end": 26,
+   "evidence": "if(BUILD_TESTING)\n\n  # Register the unittest subclass in the main script as a ctest.\n  # Note that the test will also be available at runtime.\n  slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "NodeModifiedStatistics.py contains no ScriptedLoadableModuleTest subclass, so the registered test provides no coverage; NodeInfo's test calls slicer.util.getNode('Selection') after slicer.mrmlScene.Clear(0) (NodeInfo.py:342,364), which raises if that node is not present, making the test fragile. The Testing/Python/CMakeLists.txt files are all commented out.",
+   "suggestion": "Add a real test for NodeModifiedStatistics (e.g. add an observer, fire Modified, check the statistics) and create the node the NodeInfo test needs instead of assuming it exists.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Deprecated 'from __main__ import ...' import pattern and missing base-class init",
+   "file": "NodeModifiedStatistics/NodeModifiedStatistics.py",
+   "line_start": 1,
+   "line_end": 8,
+   "evidence": "from __main__ import vtk, qt, ctk, slicer\nfrom slicer.ScriptedLoadableModule import *\nimport logging\n\nimport numpy as np\nimport time",
+   "explanation": "Two modules use the legacy 'from __main__ import vtk, qt, ctk, slicer' form instead of 'import vtk, qt, ctk, slicer', and NodeModifiedStatisticsLogic.__init__ (line 202) does not call ScriptedLoadableModuleLogic.__init__. Both work today but are fragile against Slicer changes.",
+   "suggestion": "Use 'import vtk, qt, ctk, slicer' and call the base-class constructor.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Large binary source-art files committed (DebuggingTools.xcf ~1 MB, PyDevRemoteDebug.xcf ~130 KB)",
+   "file": "CMakeLists.txt",
+   "line_start": 11,
+   "line_end": 12,
+   "evidence": "set(EXTENSION_ICONURL \"https://raw.githubusercontent.com/SlicerRt/SlicerDebuggingTools/master/DebuggingTools.png\")\nset(EXTENSION_SCREENSHOTURLS \"https://www.slicer.org/slicerWiki/images/f/f2/PyDevRemoteDebugSlicer.png\")",
+   "explanation": "The repository commits GIMP .xcf sources and several hundred KB of documentation screenshots. They are not installed by CMake and do not affect the build, so this is only a repository-size note, not a defect.",
+   "suggestion": "Optionally keep editable art outside the extension repository.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the exact source revision: the catalog entry pins scm_revision 'master' (a moving branch), so the reviewed content is the snapshot provided, not a resolved commit hash.",
+  "Could not inspect the upstream repository history, CI results, or whether the extension builds on each platform (no network/shell access).",
+  "Could not verify debugpy's default bind address for debugpy.listen(port) at PyDevRemoteDebug.py:596; if it binds to all interfaces rather than localhost, the debugger port would be reachable from the network. The README and code assume localhost.",
+  "Could not inspect the binary files (PNG/XCF) for embedded content.",
+  "Could not run the modules or their tests in Slicer."
+ ],
+ "questions_for_author": [
+  "Would you accept asking the user before `slicer.util.pip_install('debugpy')`, and moving that install out of `isConnected()` (which runs on module open and in tests)?",
+  "Can the 'Create variable in Python console' action avoid building Python source from the node name (e.g. pass the node ID as a variable or use repr())?",
+  "Does `debugpy.listen(self.getPortNumber())` bind only to 127.0.0.1 in the debugpy versions you support?"
+ ]
+}

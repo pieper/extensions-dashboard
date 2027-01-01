@@ -1,0 +1,137 @@
+{
+ "purpose": "A bilingual (EN/VI) brain-tumour surgery planning workstation for Slicer. It chains DWI/DTI tractography, AI tumour and skull-stripping steps, 3D scalp/skull/craniotomy modelling, SEEG trajectory planning and a Vietnamese UI, for neurosurgery research and education in Vietnam.",
+ "summary": "I found no concealed behaviour, no data transmission to third parties, and no blocking issue. The MIT licence permits distribution, and the CMake dependency list matches EXTENSION_DEPENDS. The main concerns are environment-level: a startup script (slicerrc.py) that rewrites the user's Slicer settings and mounts UI on every launch, runtime pip installs without confirmation, and a generic sys.path insert. The exec() calls run the workstation's own bundled scripts, and the directory they load from is controlled by a local env var or home-folder marker. Both are by design. Large committed assets and the unpinned `main` ref are minor. Several subsystems were not read in full.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected slicerrc.py, TramUNao.py (exec at 1608, sys.path at 32-34), 02 rebuild_viewer (L398-403), 00/01 MNI template downloads, and searches for network, subprocess, pickle, torch.load and eval. No patient data leaves the machine in the inspected code. The exec() calls load only the workstation's own scripts, from a path set by SLICER_TRACTO_DIR or a home-folder marker, which needs local write access to exploit."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "slicerrc.py (L95-97, 110-145, 216) registers the module, rewrites revisionUserSettings Modules/AdditionalPaths, and calls disable_dicom_plugin at Slicer startup. TramUNao.py:1039 runs slicer.util.pip_install('pynrrd') without a prompt. cai_dat/install_extensions.py installs torch only through PyTorchUtils, which is correct. No torch, Qt or VTK pins were found."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt EXTENSION_DEPENDS lists the same 11 extensions as the catalog build_dependencies. TramUNao/CMakeLists.txt lists all nine TramUNaoLib .py files, which exist in the file listing, and installs the four 00-03 scripts. The catalog ref is the branch 'main', which is not a pinned revision; I could not resolve it."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is MIT, copyright Son Van Bui (2026). It permits distribution. I did not check the licences of the downloaded MNI templates, HCP842 atlas or HD-BET weights, which are fetched at runtime; THIRD_PARTY_LICENSES.md was not read."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The 01 pipeline uses SlicerDMRI, UKF and BRAINSFit CLIs with cached intermediates, and surfaces CLI failures with RuntimeError. Its file-copy fallback is reasonable. Heavy work runs inside functions, and the GUI thread is blocked during long CLI runs, which is a usability point. Some logic is fragile, such as the hard-coded Vietnamese node names used to locate inputs."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README, README.vi, CONTRIBUTING, CHANGELOG, a paper, tests directory, a headless self-test (kiem_tram_u_nao.py), and the description 'Research and education use only' are present. Tier 1 is set. I did not read the README or tests in full."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Startup script rewrites shared Slicer settings and mounts UI on every launch",
+   "file": "slicerrc.py",
+   "line_start": 110,
+   "line_end": 145,
+   "evidence": "rev_settings.setValue(\"Modules/AdditionalPaths\", paths + [TRAM_U_NAO_DIR])\n    rev_settings.sync()",
+   "explanation": "Once the user has installed this .slicerrc.py, every Slicer start edits the revision settings and also removes Modules/AdditionalPaths entries from the shared Slicer.ini. It also disables the DICOMDiffusionVolumePlugin via TramUNao.disable_dicom_plugin. These changes affect Slicer for every user of that profile, including users who never open this module. The file is opt-in through cai_dat_slicerrc.bat, which was not read.",
+   "suggestion": "Document these global settings changes in the README. Offer a revert and a clear opt-out, and do not remove other extensions' AdditionalPaths entries.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Runtime pip install of pynrrd without user confirmation",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 1038,
+   "line_end": 1039,
+   "evidence": "if importlib.util.find_spec(\"nrrd\") is None:\n                slicer.util.pip_install(\"pynrrd\")",
+   "explanation": "The AI step installs a PyPI package into Slicer's shared Python environment without asking. The package is small and is triggered only by the AI step, so the impact is limited. It still runs without the confirmation the rubric asks for.",
+   "suggestion": "Ask the user before pip_install, or pin the version and mention it in the AI-step dialog.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "exec() of sibling workstation scripts chosen by env var or home marker (automatic check)",
+   "file": "02_slicer_pro_views_and_tract_dock.py",
+   "line_start": 398,
+   "line_end": 403,
+   "evidence": "exec(code, {\"__name__\": \"__main__\", \"__file__\": path})",
+   "explanation": "The same pattern appears in TramUNao/TramUNao.py:1608 and slicerrc.py:97. Each runs the workstation's own 00-03 scripts, read from the install folder or a path given by SLICER_TRACTO_DIR or ~/.slicer_tram3d_dir. These are local user-controlled paths and no remote input reaches them. It looks like a deliberate design to reload scripts, not concealment. The risk would only arise if an attacker already has write access to the user's home or environment.",
+   "suggestion": "Prefer importlib over raw exec, and validate that the path lies inside the workstation folder.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "sys.path insertion at import of TramUNao (automatic check)",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 32,
+   "line_end": 34,
+   "evidence": "if _HERE not in sys.path:\n    sys.path.insert(0, _HERE)",
+   "explanation": "This prepends the module's own folder to sys.path so TramUNaoLib imports. The folder is specific to this module, so collisions are unlikely. It is a harmless global side effect, but it is not required to be generic.",
+   "suggestion": "Use a relative import or a narrower import mechanism.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog ref is a moving branch, not a pinned revision",
+   "file": "NeuroSurgeryWorkstation.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The index will build whatever main contains at build time, so the reviewed commit (7683e11a) is not locked in. Reproducibility and review coverage suffer as a result.",
+   "suggestion": "Pin scm_revision to the reviewed commit hash.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Model and template downloads occur without a dialog",
+   "file": "00_segment_tumor_vessels_skull.py",
+   "line_start": 339,
+   "line_end": 347,
+   "evidence": "with urllib.request.urlopen(req, timeout=60) as r, open(p, \"wb\") as f:",
+   "explanation": "The MNI template is fetched from templateflow on first use. Only public atlas files are requested, and no patient identifiers are sent. The download is not announced, and the download result is not checked against a checksum.",
+   "suggestion": "Announce the download in the UI and verify a checksum.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Large binaries and generated translation files are committed",
+   "file": "viet_hoa/dau_ra/Slicer_vi.ts",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "viet_hoa/dau_ra/Slicer_vi.ts  (1808079 bytes)",
+   "explanation": "About 2 MB of screenshots and roughly 3.8 MB of .ts translation files are in the repository. These do not affect the extension build, but they add clone weight.",
+   "suggestion": "Consider release artifacts or Git LFS for large assets.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Did not read TramUNao/TramUNao.py in full (about 3600 lines), the TramUNaoLib modules (ai_tumor, surgery_3d, scene_media, measurements, ui_text), or 02 beyond the exec site.",
+  "Did not read cai_dat_slicerrc.bat, install_workstation.sh, or the disable_dicom_plugin implementation, so the startup-file install path is unverified.",
+  "Did not verify the licences of the downloaded MNI templates, the HCP842 atlas (via DIPY), or HD-BET weights; THIRD_PARTY_LICENSES.md was not read.",
+  "Could not resolve the 'main' branch to a commit, nor fetch the extension's CI or build logs.",
+  "Did not run the tests or the Slicer build; no dynamic analysis was done.",
+  "Did not read README, CHANGELOG, or paper in full to check clinical disclaimers and validation claims."
+ ],
+ "questions_for_author": [
+  "Does the .slicerrc.py installation by cai_dat_slicerrc.bat ask for consent before it edits the user's Slicer settings and startup behaviour?",
+  "Would you pin scm_revision to the reviewed commit 7683e11a?",
+  "Should pynrrd be asked for and version-pinned rather than installed silently?"
+ ]
+}

@@ -1,0 +1,151 @@
+{
+ "purpose": "GliomaAI is a 3D Slicer module that preprocesses preoperative brain MRI (T1-CE/FLAIR: RAS reorientation, SynthStrip skull stripping, N4 bias correction, z-score normalization) and runs bundled or checksum-verified CNNs to estimate LGG vs HGG glioma grade, with optional Grad-CAM. It is intended for researchers, and the README and module help state that it is research-only.",
+ "summary": "I found no malicious or concealed behavior and no data transmission. MRI processing is local, and the only network use is SHA-256-verified model downloads from the author's GitHub release. The main concerns are environmental: skull stripping runs pip_install('nipreps-synthstrip') in Slicer's shared Python environment without asking (apply_skull.py:25-29). Model loading falls back to an unrestricted torch.load. The sample-data thumbnails point to missing icon files. scm_revision is the floating 'main' branch. CI only checks syntax and file sizes, with no tests. Overall: needs fixes, none blocking. The binary weights and dependency trees were not inspected.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I read model_manager.py (SHA-256-pinned downloads), the pip install paths in apply_skull.py and apply_classification.py, and the torch.load fallback. No exfiltration or telemetry was found. The concerns are a non-weights_only torch.load fallback and an unprompted pip install. The bundled .h5 (load_model at apply_classification.py:217, which can deserialize Lambda layers) and the .pt weights could not be inspected."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "apply_skull.py:29 installs nipreps-synthstrip into the shared Slicer environment with no confirmation, while the TensorFlow path asks first (apply_classification.py:40-46). Transitive dependencies of nipreps-synthstrip and tensorflow==2.19.1 were not resolved, so possible torch/numpy/scipy changes are unverified."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "GliomaClassifier/CMakeLists.txt lists all PreProcessing/*.py modules, and the files exist in the listing. EXTENSION_DEPENDS 'PyTorch' matches build_dependencies. The scm_revision 'main' is a moving branch. The .github/workflows/build.yml check confirms the two model files are listed in CMake and are non-empty, but it does not build or load the extension."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is MIT and covers the code and project-trained models. THIRD_PARTY_NOTICES.md documents the SynthStrip weights under an MIT option, with the text in licenses/SynthStrip-MIT.txt. I found no prohibiting term."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "GliomaClassifier.py:78 and :94 reference GliomaClassifier1.png and GliomaClassifier2.png, but only Resources/Icons/GliomaClassifier.png exists. The sample-data category names differ ('GliomaAI' vs 'GliomaClassifier'). Long work (model download, inference) runs on the GUI thread with only a progress dialog for downloads. The single test (GliomaClassifier.py:1222-1239) checks the model files and a trivial preprocessing round trip."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md covers installation, usage, outputs, limitations, the research-only disclaimer, data handling, and citations. The test coverage is minimal, and the CI workflow performs only syntax compilation and file-size checks."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Skull-stripping silently pip-installs nipreps-synthstrip into the shared Slicer Python environment",
+   "file": "GliomaClassifier/PreProcessing/apply_skull.py",
+   "line_start": 25,
+   "line_end": 29,
+   "evidence": "from PreProcessing.apply_classification import ensure_torch_installed\n\n        ensure_torch_installed()\n\n        slicer.util.pip_install(\"nipreps-synthstrip\")",
+   "explanation": "When a user clicks Apply with skull stripping enabled and the package is missing, Slicer's shared environment is modified with no confirmation. This affects users who never open the module. The TensorFlow path at apply_classification.py:40-46 asks first, so the two paths are inconsistent.",
+   "suggestion": "Ask for confirmation before installing (as ensure_tensorflow_installed does), and document the packages added. Verify that the resolved dependencies do not pull torch from PyPI or downgrade bundled numpy/scipy.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Unrestricted torch.load (pickle) fallback for model files",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 240,
+   "line_end": 249,
+   "evidence": "loaded = torch.load(model_path, \n                          map_location=\"cpu\"\n                          )",
+   "explanation": "If torch.jit.load fails, the code unpickles arbitrary content with torch.load and no weights_only=True. The risk is limited because the downloads are checked against pinned SHA-256 values (model_manager.py:11-34) and the bundled weights are the author's. It would matter if a release were tampered with or a user pointed the model path at an untrusted .pt file.",
+   "suggestion": "Use torch.load(..., weights_only=True), or remove the fallback if only TorchScript models are supported.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Keras HDF5 model loaded with load_model; deserialization of custom layers not verified",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 217,
+   "line_end": 220,
+   "evidence": "model = tf.keras.models.load_model(\n        model_path,\n        compile=False\n    )",
+   "explanation": "Loading the bundled proposed_model_final.h5 through Keras can reconstruct layers from the file's config, and legacy HDF5 models may execute code in Lambda layers. The file is the author's and is bundled, so the risk is low. I could not open the binary to check for Lambda layers or custom objects.",
+   "suggestion": "Confirm the model contains no Lambda or custom layers, or load with safe_mode enabled. Publish the file's SHA-256 so users can verify it.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Bundled synthstrip.1.pt is a pickle-based checkpoint (automatic check)",
+   "file": "GliomaClassifier/Resources/Models/synthstrip.1.pt",
+   "line_start": 24,
+   "line_end": 24,
+   "evidence": "Resources/Models/synthstrip.1.pt",
+   "explanation": "PyTorch .pt files are pickle-based. THIRD_PARTY_NOTICES.md (lines 7-25) describes this file as the unmodified upstream SynthStrip v1 weight with SHA-256 37417f80... I did not read the binary or verify its hash. It looks like an ordinary redistributed weight, not deliberate concealment. Loading is done by the nipreps-synthstrip CLI, which I did not inspect.",
+   "suggestion": "Verify the hash in CMake or CI. Confirm the upstream loader uses weights_only-safe loading.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Sample-data thumbnails reference icon files that are not in the repository",
+   "file": "GliomaClassifier/GliomaClassifier.py",
+   "line_start": 78,
+   "line_end": 94,
+   "evidence": "thumbnailFileName=os.path.join(iconsPath, \"GliomaClassifier1.png\"),",
+   "explanation": "The repository contains only Resources/Icons/GliomaClassifier.png. The sample-data entries for GliomaAI1 and GliomaClassifier2 will have missing thumbnails. The two entries also use different categories ('GliomaAI' and 'GliomaClassifier'), so they will be listed separately.",
+   "suggestion": "Add the missing thumbnails or reference the existing icon, and use one category name.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog scm_revision tracks the floating main branch",
+   "file": "GliomaAI.json (catalog entry, as submitted in the PR)",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The index builds whatever is on main at build time, so users may not get the reviewed commit 6ce141578c5d4eebd0b97b9fa332500b3c8f1237. Branch references are allowed by policy, but a pinned commit would make the review reproducible. The catalog file name is inferred from the PR, not read.",
+   "suggestion": "Pin scm_revision to the reviewed commit, or document that the branch is tracked.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Exact TensorFlow pin installed into the shared environment",
+   "file": "GliomaClassifier/PreProcessing/apply_classification.py",
+   "line_start": 40,
+   "line_end": 53,
+   "evidence": "slicer.util.pip_install(\"tensorflow==2.19.1\")",
+   "explanation": "The install is gated by a user prompt, which is good. However, an exact TensorFlow pin brings its own dependency constraints and may conflict with Slicer-bundled packages. The README acknowledges that shared dependencies may change.",
+   "suggestion": "Check the resolved dependency changes on a clean Slicer install, and consider a version range.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "CI does not run tests or build the extension",
+   "file": "github/workflows/build.yml",
+   "line_start": 12,
+   "line_end": 25,
+   "evidence": "- name: Check Python syntax\n        run: python3 -m compileall -q GliomaClassifier",
+   "explanation": "The workflow only checks syntax and that the two model files are listed and non-empty. The Slicer unit test (GliomaClassifier.py:1222-1239) is not run in CI, so regressions in preprocessing or loading would not be caught.",
+   "suggestion": "Add a CI job that runs the Slicer extension build and the module test, or at least the preprocessing test with a small sample.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Binary weights were not readable: GliomaClassifier/Resources/Models/proposed_model_final.h5 (15 MB) and synthstrip.1.pt (30 MB). Neither was hash-checked, and the .h5 was not checked for Lambda layers or custom objects.",
+  "Remote model URLs and checksums for ResNet10, ResNet50, and DenseNet121 (model_manager.py) were not fetched or compared with the release assets.",
+  "The nipreps-synthstrip and tensorflow==2.19.1 dependency trees were not resolved, so whether they pull torch from PyPI or change numpy/scipy is unverified.",
+  "The upstream repository at scm_url was not accessed. The commit 6ce141578c5d4eebd0b97b9fa332500b3c8f1237 was not verified, and the catalog entry was taken from the PR description.",
+  "The UI file GliomaClassifier/Resources/UI/GliomaClassifier.ui was not read. I did not build or load the extension in Slicer, and no tests were run."
+ ],
+ "questions_for_author": [
+  "Why does the skull-stripping path install nipreps-synthstrip without the confirmation used for TensorFlow? Could you add one?",
+  "Could you pin scm_revision to a commit and confirm that the bundled synthstrip.1.pt matches SHA-256 37417f80...?",
+  "Are GliomaClassifier1.png and GliomaClassifier2.png present in the repository? The listing shows only GliomaClassifier.png.",
+  "Could the torch.load fallback use weights_only=True, or be removed now that the shipped models are TorchScript?",
+  "Does proposed_model_final.h5 contain any Lambda layers or custom objects? If so, could you document the loading risk?"
+ ]
+}

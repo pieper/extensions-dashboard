@@ -1,0 +1,166 @@
+{
+ "purpose": "A bilingual (Vietnamese/English) 9-step brain-tumour surgery planning workstation for 3D Slicer: DICOM case loading with series role tagging, AI tumour segmentation (MONAIAuto3DSeg BraTS models), RANO-style measurements, DTI/UKF tractography with HCP842 bundle extraction, virtual craniotomy, SEEG trajectory planning and 3D/STL export. Aimed at neurosurgeons and researchers preparing brain-tumour cases.",
+ "summary": "Well-documented, MIT-licensed extension with tests, CI and a paper; no telemetry, no data exfiltration, and all downloads (MNI template, HCP842 atlas, HD-BET/MONAI weights) go to documented upstream sources. PyTorch is installed through PyTorchUtils as required. Two issues need fixing: the module silently and permanently disables Slicer's DICOMDiffusionVolumePlugin in the user's global settings at module registration, and the tractography pipeline can fall back to scanning the whole DICOM database and pick another patient's DTI series when the study UID cannot be resolved. The exec() sites run the extension's own bundled scripts from disk, not untrusted input.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No telemetry, no network servers, no credential access; the only network use is documented downloads of MNI templates from templateflow S3 (01_tractography_pipeline.py:689-701) and the HCP842 atlas via dipy. The three exec() sites (TramUNao.py:1608, 02_...py:403, slicerrc.py:97) run the extension's own bundled scripts from a path derived from the module folder, not user-supplied data. The cross-patient DTI fallback is a correctness issue with clinical impact, reported under soundness."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "TramUNao.__init__ calls disable_dicom_plugin('DICOMDiffusionVolumePlugin') (TramUNao.py:748-752), which rewrites the user's global QSettings DICOM plugin array at module registration, i.e. for every user who merely has the extension installed. Otherwise clean: PyTorch goes through PyTorchUtils (cai_dat/install_extensions.py:196-213), no pins/downgrades of Slicer-bundled packages, heavy imports are inside functions."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "TramUNao/CMakeLists.txt installs TramUNao.py, all eight TramUNaoLib modules, the icon and the 00-03 scripts into TramUNaoScripts, which matches _resolve_workstation_dir() in TramUNao.py:56-67; every listed file exists. EXTENSION_DEPENDS (CMakeLists.txt:13) matches the catalog build_dependencies exactly. scm_revision is the branch 'main', which the index supports."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE.txt is MIT and THIRD_PARTY_LICENSES.md documents the bundled Slicer .ts file (BSD-style) and the runtime downloads. The MNI152NLin2009aAsym template is listed without naming its license (THIRD_PARTY_LICENSES.md:22), so users are not told the terms of a dataset the tool downloads automatically."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure follows Slicer conventions (ScriptedLoadableModule, observers removed in cleanup at TramUNao.py:1347-1362, errors surfaced via _run/errorDisplay). Two real problems: the DTI discovery fallback can select another patient's series (01_tractography_pipeline.py:282-307), and long pipelines run synchronously on the GUI thread behind a wait cursor (TramUNao.py:1559-1572)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Extensive README (EN and VI), CHANGELOG, CITATION.cff, a JOSS-style paper, unit tests under tests/, a CI workflow, and an explicit 'Research and education use only' disclaimer in CMakeLists.txt:10. Overlaps with existing modules but adds an integrated workflow."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Module registration silently and permanently disables a Slicer DICOM plugin in global settings",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 745,
+   "line_end": 752,
+   "evidence": "        # Structural GE/Siemens MR must load as scalar volumes, also without .slicerrc.py.\n        try:\n            disable_dicom_plugin(\"DICOMDiffusionVolumePlugin\")",
+   "explanation": "TramUNao.__init__ runs whenever Slicer registers the module, i.e. on every start for every user who has the extension installed, whether or not they ever open it. disable_dicom_plugin (lines 716-742) rewrites the persistent QSettings array 'DICOM/disabledPlugins', so the user's DICOM browser permanently stops offering the diffusion-volume plugin for all cases, including non-neurosurgical ones. The change is not announced and is not reverted on uninstall.",
+   "suggestion": "Ask the user once (a checkbox in the module panel or a confirmation dialog) before changing the DICOM plugin state, or scope the workaround to the module's own loading path instead of a global setting.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "DTI discovery falls back to scanning the whole DICOM database and can pick another patient's series",
+   "file": "01_tractography_pipeline.py",
+   "line_start": 282,
+   "line_end": 307,
+   "evidence": "    for pat in db.patients():\n        for stu in db.studiesForPatient(pat):\n            if target_study_uid and stu != target_study_uid:",
+   "explanation": "get_study_cache_dir (lines 181-211) returns study_uid=None whenever the T1C node has no DICOM instance UIDs or the database is closed. load_or_build_dwi then calls _discover_dti_dicom_files_from_db(target_study_uid=None), which iterates every patient in the database and returns the highest-scoring DTI series from any of them. The resulting tractography, distances and surgical plan would then be computed from a different patient's diffusion data while displayed on the current patient's T1C.",
+   "suggestion": "Refuse to run (or ask the user to pick the DTI series explicitly) when the study UID cannot be resolved, instead of falling back to a database-wide search.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "pip_install of pynrrd without asking the user",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 1030,
+   "line_end": 1040,
+   "evidence": "        if importlib.util.find_spec(\"nrrd\") is None:\n            slicer.util.pip_install(\"pynrrd\")",
+   "explanation": "Pressing the AI step installs pynrrd into Slicer's shared Python environment with no confirmation. It is a small pure-Python package and is not installed at import or startup, so the impact is limited, but it is still an unannounced modification of the shared environment; the same function also triggers MONAIAuto3DSeg's setupPythonRequirements() (a large MONAI download) without a prompt.",
+   "suggestion": "Show a confirmation dialog naming the packages and their size before installing, as other Slicer extensions do.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path.insert of the module folder at import time",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 32,
+   "line_end": 34,
+   "evidence": "_HERE = os.path.dirname(os.path.abspath(__file__))\nif _HERE not in sys.path:\n    sys.path.insert(0, _HERE)",
+   "explanation": "The module prepends its own directory to sys.path at import, which is the usual pattern for scripted modules with a helper package and is scoped to the extension folder, but it does make any file in that folder importable under a generic name for the rest of the session. 02_slicer_pro_views_and_tract_dock.py:74-78 does the same for the parent folder.",
+   "suggestion": "Prefer a package-relative import (or append rather than insert) so the extension folder cannot shadow other modules.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long pipelines run synchronously on the GUI thread",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 1559,
+   "line_end": 1572,
+   "evidence": "        qt.QApplication.setOverrideCursor(qt.Qt.WaitCursor)\n        try:\n            return action()",
+   "explanation": "_run_legacy execs scripts 00-03 (registration, UKF tractography, MNI BSpline, craniotomy meshing) inside a wait-cursor block on the main thread; the status text itself says it 'may take a few minutes'. Slicer appears frozen, cannot be cancelled, and on Windows may be reported as not responding. The AI step and HD-BET do run in background processes, so the pattern exists in the codebase.",
+   "suggestion": "Run the 00-03 pipelines in a worker (slicer.util.createProgressDialog plus a CLI or a PythonSlicer subprocess) and report progress.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Output subfolder is deleted recursively on every tractography run",
+   "file": "01_tractography_pipeline.py",
+   "line_start": 1135,
+   "line_end": 1138,
+   "evidence": "    bundles_dir = os.path.join(OUT_DIR, \"tractography_bundles\")\n    if os.path.exists(bundles_dir):\n        shutil.rmtree(bundles_dir, ignore_errors=True)",
+   "explanation": "The folder is inside the module's own output directory (SLICER_OUTPUT_DIR, default ~/SlicerBrainTumor3D_out), so this is the module cleaning up its own artefacts rather than user data; still, anything a user saved there by hand is removed without warning.",
+   "suggestion": "Write into a per-run subfolder or only remove the .vtp files the pipeline itself wrote.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "License of the auto-downloaded MNI template is not stated",
+   "file": "THIRD_PARTY_LICENSES.md",
+   "line_start": 22,
+   "line_end": 22,
+   "evidence": "6. **MNI152NLin2009aAsym template** — downloaded on demand from TemplateFlow (<https://www.templateflow.org/>)",
+   "explanation": "The tool downloads this template automatically on first tractography run (01_tractography_pipeline.py:689-701) but the third-party notice names no license for it, unlike the HCP842 atlas which is marked CC BY 4.0. MNI templates are commonly distributed under non-commercial terms, which users of a surgical planning tool should be told about.",
+   "suggestion": "State the template's license (and any non-commercial restriction) next to the entry, as is done for the HCP842 atlas.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "exec() of bundled scripts: harmless, not a hidden payload",
+   "file": "TramUNao/TramUNao.py",
+   "line_start": 1605,
+   "line_end": 1608,
+   "evidence": "            with open(path, encoding=\"utf-8\") as fh:\n                code = compile(fh.read(), path, \"exec\")\n            exec(code, {\"__name__\": \"__main__\", \"__file__\": path})",
+   "explanation": "The three flagged exec sites (TramUNao.py:1608, 02_slicer_pro_views_and_tract_dock.py:403, slicerrc.py:97) all read a fixed file name from the extension's own install folder and run it as __main__; no user data, downloaded content or network input reaches exec. The pattern is a code smell (importlib would be cleaner) but not concealed behaviour.",
+   "suggestion": "Use importlib.util.spec_from_file_location, as 02_slicer_pro_views_and_tract_dock.py:456 already does for script 03.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Large text assets committed (Vietnamese translation .ts files)",
+   "file": "viet_hoa/goc/Slicer_vi_upstream.ts",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "viet_hoa/goc/Slicer_vi_upstream.ts (1.9 MB) and viet_hoa/dau_ra/Slicer_vi.ts (1.8 MB) are committed text files, plus ~2 MB of screenshots. They are not installed by CMake and do not affect the build, so this is only a repository-size note.",
+   "suggestion": "Consider fetching the upstream .ts at build time or moving the translation work to its own repository.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "TramUNao/TramUNao.py beyond lines 1-120, 700-760, 1000-1120, 1320-1420 and 1540-1700 (about 3,600 lines total) — the AI job, measurement and export steps were not read line by line",
+  "02_slicer_pro_views_and_tract_dock.py beyond lines 1-160, 340-460 (about 4,460 lines total)",
+  "00_segment_tumor_vessels_skull.py (60 KB) was only searched for network and file-deletion calls, not read",
+  "TramUNao/TramUNaoLib/surgery_3d.py, measurements.py, series_roles.py, ui_text.py, ui_text_en.py were not read",
+  "The 1.9 MB Vietnamese .ts files and the JSON translation chunks were not reviewed for content",
+  "The binary assets (screenshots, PayPal/VietQR images, module icon) were not inspected",
+  "The CI workflow, tests and the paper were not executed or read in full",
+  "The exact commit 7683e11aec02835a434322dd5b7c075754f6caa7 could not be resolved or diffed against a previous review baseline; the catalog entry pins the moving branch 'main'",
+  "Whether the referenced upstream model weights (MONAI BraTS, HD-BET) and the MNI template carry non-commercial terms was not verified against their upstream license pages"
+ ],
+ "questions_for_author": [
+  "Why must DICOMDiffusionVolumePlugin be disabled globally at module registration rather than only while this module loads a case?",
+  "What should happen when the T1C volume has no DICOM study UID — should the tractography pipeline refuse to run rather than search the whole DICOM database?",
+  "Which license applies to the MNI152NLin2009aAsym template downloaded from TemplateFlow, and is it compatible with the intended clinical/research distribution?"
+ ]
+}

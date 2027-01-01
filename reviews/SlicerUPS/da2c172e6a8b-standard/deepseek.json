@@ -1,0 +1,192 @@
+{
+ "purpose": "SlicerUPS is a CLI-first Python client for DICOMweb UPS-RS (PS3.18 §11): it creates, searches, watches, cancels and downloads results of DICOM \"unified procedure step\" workitems against a user-supplied DICOMweb origin, plus a small Slicer bridge that loads downloaded DICOM into the MRML scene. It targets sites that dispatch AI/analysis jobs (e.g. a gamma-analysis performer) through a PACS task queue rather than a Slicer GUI.",
+ "summary": "Well-structured, honest code: pure-Python core with no Qt/Slicer imports, all heavy imports (requests, websocket-client, PyYAML) deferred, no import-time side effects, no pip installs in code, no telemetry, no eval/pickle, yaml.safe_load only, and network traffic goes only to the root URL the user passes. MIT license present; no third-party binaries or model weights committed. Weaknesses are ordinary bugs and usability: the \"auto\" watch mode does not fall back to polling when the Subscribe POST returns an HTTP error, --timeout is ineffective on the WebSocket path, subscriptions are never closed, and the module is hidden with no GUI and no Slicer-side test. Nothing malicious or concealed; the .coderabbit.yaml is ordinary AI-reviewer config with no instructions to approve or skip checks.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No telemetry, no eval/exec/pickle, yaml.safe_load only, and every request goes to the user-supplied --root URL (dicomweb.py:38-95). The one hardening gap is that server-supplied SOP Instance UIDs are used unvalidated as both a URL path segment and a filename in download_outputs (client.py:333-341)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "slicer_ups_client imports only stdlib at module level; requests/websocket/PyYAML are imported inside functions (dicomweb.py:42,113; catalog.py:40). No pip_install, no sys.path or logging changes at import, no monkey-patching; SlicerUPS.py only registers a hidden module."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "CMakeLists.txt builds one scripted module with RESOURCES covering slicer_ups_client/scripts/hooks and EXTENSION_DEPENDS \"NA\" matches the entry (no PyTorch or other dependency). Minor gaps: tests/ is not installed or wired into CTest, and RESOURCES lists directories whose install behaviour I could not verify."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "MIT LICENSE at repo root permits redistribution; no third-party code, model weights or datasets are committed (demo data is only referenced by URL/Zenodo record in examples/gamma_pymedphys/README.md:94-105)."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows Slicer conventions and the DICOM JSON handling is careful, but several ordinary bugs: auto watch mode does not fall back to polling on a DicomwebError from the Subscribe POST (watcher.py:189-198), --timeout is not honoured while a WebSocket is open (watcher.py:82-84), subscriptions are never closed (watcher.py:169-172), and search ignores --body-part (run_ups.py:94)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md is thorough with CLI examples, a catalog format and a runnable performer demo, and there are real unit tests (tests/test_client.py, test_catalog.py, test_parameters.py). But the module is hidden with no widget (SlicerUPS.py:37-39), nothing in Slicer calls import_outputs, there is no Slicer-side test or sample data, and no clinical-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Server-supplied SOP Instance UID used unvalidated as a filename and URL path segment",
+   "file": "slicer_ups_client/client.py",
+   "line_start": 330,
+   "line_end": 341,
+   "evidence": "                instance_uid = get_string(sop, REFERENCED_SOP_INSTANCE_UID)\n                if not (item_study and series_uid and instance_uid):\n                    continue\n                path = tmp / f\"{instance_uid}.dcm\"",
+   "explanation": "download_outputs takes the SOP Instance UID straight from the origin's DICOM JSON and uses it both as a path component (`tmp / f\"{instance_uid}.dcm\"`) and inside the WADO-RS URL. A hostile or compromised origin could return a UID such as '../../x' and cause a .dcm file to be written outside the chosen --out directory, or inject '/', '?' or '#' into the request path. The same pattern appears in examples/gamma_pymedphys/gamma_performer.py:337-338. Impact is limited (attacker-chosen name, .dcm suffix, requires a malicious origin), so this is hardening rather than a block; note also that files with an existing name in a user-chosen --out folder are silently overwritten.",
+   "suggestion": "Validate the UID against the DICOM UID character set (digits and dots) before using it, and percent-encode UIDs interpolated into request paths.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "watch mode 'auto' does not fall back to polling when the Subscribe POST returns an HTTP error",
+   "file": "slicer_ups_client/watcher.py",
+   "line_start": 189,
+   "line_end": 198,
+   "evidence": "            except RuntimeError:\n                if mode == \"websocket\":\n                    raise",
+   "explanation": "subscribe() calls self._client.post(...), which raises DicomwebError (a plain Exception, dicomweb.py:20) on any non-2xx. watch() only catches RuntimeError, so an origin that refuses the subscription POST with 4xx/5xx makes `run --watch-mode auto` and `watch --watch-mode auto` abort instead of polling - contradicting the docstring at watcher.py:129-131 and the README claim that the client 'transparently falls back to polling'. The workitem has already been created at that point, so the user is left with a queued task and a traceback.",
+   "suggestion": "Catch DicomwebError (or Exception) around subscribe() in auto mode and fall through to _watch_poll, keeping the hard failure only for mode='websocket'.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "--timeout is not honoured while a WebSocket channel is open",
+   "file": "slicer_ups_client/watcher.py",
+   "line_start": 82,
+   "line_end": 84,
+   "evidence": "    def recv(self, timeout: Optional[float] = None) -> WorkitemEvent | None:\n        while True:\n            frame = self._ws.recv()",
+   "explanation": "Subscription.recv ignores its timeout argument and calls the blocking ws.recv(); _watch_ws only checks the deadline between frames (watcher.py:203-205). With the default --watch-mode auto against an origin that does open a channel but never sends a terminal event, `run --timeout 60` blocks indefinitely instead of raising TimeoutError.",
+   "suggestion": "Pass the remaining time to the socket (websocket-client supports a timeout on recv) or use a settimeout on the connection, and re-check the deadline.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Subscriptions are never closed, so the WebSocket and the server-side subscription leak",
+   "file": "slicer_ups_client/watcher.py",
+   "line_start": 169,
+   "line_end": 172,
+   "evidence": "        sub = Subscription(self._client, workitem_uid, ae_title, ws)\n        with self._lock:\n            self._shared[key] = sub\n        return sub",
+   "explanation": "Subscription.close() (which closes the socket and DELETEs /workitems/{uid}/subscribers/{ae}) is never called by watch()/_watch_ws(), and the entry stays in Watcher._shared forever. A long-running process (the CLI loop, or a future GUI) accumulates open sockets and leaves subscriptions registered on the origin for every workitem it ever watched.",
+   "suggestion": "Close the subscription in a finally block in _watch_ws (or when a terminal state is reached) and drop it from _shared.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "NUMERIC parameter decoding can abort the whole workitem decode on malformed server data",
+   "file": "slicer_ups_client/parameters.py",
+   "line_start": 112,
+   "line_end": 114,
+   "evidence": "    elif value_type == \"NUMERIC\":\n        raw = get_string(item, NUMERIC_VALUE)\n        value = float(raw) if raw is not None else None",
+   "explanation": "float(raw) raises ValueError for a non-numeric DS value returned by the origin; decode_parameters has no guard, so _to_workitem fails and the caller cannot even read the workitem state. The CLI then reports a traceback rather than a usable error.",
+   "suggestion": "Wrap the conversion and fall back to None (or the raw string) with a logged warning.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "search verb ignores --body-part",
+   "file": "scripts/run_ups.py",
+   "line_start": 93,
+   "line_end": 94,
+   "evidence": "    if args.verb == \"search\":\n        for item in client.search({\"Modality\": args.modality} if args.modality else {}):",
+   "explanation": "The search subparser defines --body-part (run_ups.py:45) but the filter dict only ever contains Modality, so the documented '--modality / --body-part filters' (README.md:42-44) silently drops the body part.",
+   "suggestion": "Add the body-part key to the filter dict, or remove the option.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Context-menu hook example is a non-functional placeholder",
+   "file": "hooks/context_menu_example.py",
+   "line_start": 21,
+   "line_end": 22,
+   "evidence": "    uid = client.run(study_uid, code=None) if False else None  # placeholder\n    log.info(\"started workitem %s\", uid)",
+   "explanation": "The example advertised in hooks/README.md as 'a Subject Hierarchy context-menu item that runs a workitem for the selected study' never runs anything (the call is behind `if False`) and would pass code=None if it did. A user copying it gets a no-op. It is clearly labelled as an example, so this is informational.",
+   "suggestion": "Either implement the call with a real Code or mark the file as a skeleton in its first line.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "info",
+   "title": "README tells users to pip_install packages Slicer already bundles, via an API name I could not confirm",
+   "file": "README.md",
+   "line_start": 213,
+   "line_end": 220,
+   "evidence": "3D Slicer's embedded Python does **not** read `requirements.txt`\nautomatically. On the CLI use your own venv\n(`pip install -r requirements.txt`); inside Slicer install the dependencies\nper-node:\n\n```python\nslicer.packaging.pip_install(\"requests PyYAML websocket-client\")",
+   "explanation": "This is documentation, not code, and nothing installs at import. Two points: `requests` is bundled with Slicer, so a pip install into Slicer's environment can upgrade/replace the bundled copy that other extensions rely on; and the documented Slicer API is `slicer.util.pip_install` - I could not verify that `slicer.packaging.pip_install` exists in the targeted Slicer version.",
+   "suggestion": "Recommend installing only the optional packages (websocket-client, PyYAML) and use the documented slicer.util.pip_install, or state that requests is already bundled.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Unit tests are not installed or run by the extension build",
+   "file": "CMakeLists.txt",
+   "line_start": 25,
+   "line_end": 30,
+   "evidence": "slicerMacroBuildScriptedModule(\n  NAME ${MODULE_NAME}\n  SCRIPTS SlicerUPS.py\n  RESOURCES slicer_ups_client scripts hooks\n  WITH_GENERIC_TESTS\n)",
+   "explanation": "tests/ is not in RESOURCES and WITH_GENERIC_TESTS only adds the generic 'module loads' test, so the 40+ pytest cases in tests/ never run in the extension build or in the Slicer test suite. The tests also need pytest, which is not declared anywhere.",
+   "suggestion": "Add a CTest that runs the pytest suite (or document how to run it) so regressions are caught by the extension build.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "RESOURCES lists directories; verify the installed package contains the core module",
+   "file": "CMakeLists.txt",
+   "line_start": 28,
+   "line_end": 28,
+   "evidence": "  RESOURCES slicer_ups_client scripts hooks",
+   "explanation": "slicerMacroBuildScriptedModule's RESOURCES handling is normally file-oriented; if it uses install(FILES ...), passing directories would either fail the install or omit the core package, in which case the documented `from slicer_ups_client import ...` usage inside Slicer would not work from the installed extension. SlicerUPS.py itself does not import the package, so the module would still load - the failure would be silent. I could not verify the macro's behaviour here.",
+   "suggestion": "Confirm from a built package that lib/Slicer-*/qt-scripted-modules/ contains slicer_ups_client/, scripts/ and hooks/, or list the files explicitly.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Extension is hidden with no GUI, no Slicer-side test and no clinical-use disclaimer",
+   "file": "SlicerUPS.py",
+   "line_start": 37,
+   "line_end": 39,
+   "evidence": "        # CLI-only for now: keep out of the GUI module list. Flip to False and\n        # add a Widget when a GUI lands.\n        self.parent.hidden = True",
+   "explanation": "A user who installs the extension sees nothing in the module list; the only Slicer-facing function, import_outputs (SlicerUPS.py:42), is called by nothing in the repository, and the hooks are examples. For a tool that can queue and cancel clinical imaging tasks and download result objects, README.md also carries no research/clinical-use disclaimer and no statement about validating results before clinical use.",
+   "suggestion": "Add a short 'Status: alpha, not for clinical use' note to README.md and, when a widget lands, unhide the module; consider a Slicer-side smoke test for import_outputs.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The full Extensions Index catalog entry: only scm_url and scm_revision were provided, so $schema, category, description, icon URL and build_dependencies could not be verified (the automated hint about a missing EXTENSION_ICONURL could not be confirmed or refuted).",
+  "Whether the referenced commit da2c172e6a8b3d3ad127629cc12c55f1f36cd564 exists and matches the files shown - no git or network access.",
+  "Whether slicerMacroBuildScriptedModule installs directory-valued RESOURCES entries, and therefore whether the installed extension actually contains slicer_ups_client/.",
+  "Whether `slicer.packaging.pip_install` exists in the targeted Slicer version, and whether websocket-client is bundled with Slicer as dicomweb.py:8-9 claims.",
+  "Contents of the binary files SlicerUPS.png and demo.png (only sizes inspected).",
+  "Whether the extension builds or its tests pass in CI - no build or test execution was possible.",
+  "Runtime behaviour against a real UPS-RS origin (dcm4chee-arc, Clarus) was not exercised."
+ ],
+ "questions_for_author": [
+  "Does a built package contain slicer_ups_client/, scripts/ and hooks/ under the module directory, so that `from slicer_ups_client import ...` works inside Slicer?",
+  "Should `--watch-mode auto` fall back to polling when the Subscribe POST itself returns an HTTP error (currently DicomwebError escapes watch())?",
+  "Should --timeout apply to the WebSocket path, where ws.recv() currently blocks indefinitely?",
+  "Is `slicer.packaging.pip_install` the intended API, or should the README use `slicer.util.pip_install` and avoid reinstalling the bundled `requests`?",
+  "Would you add a short 'alpha / not for clinical use' disclaimer to README.md?"
+ ]
+}

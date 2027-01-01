@@ -1,0 +1,151 @@
+{
+ "purpose": "SlicerShoulderSeg runs AI pre-labelling for shoulder MRI (consensus of several external segmentation models, protocol rule checks, and optional refinement). It is for researchers who want draft 20-label shoulder masks that an expert then reviews.",
+ "summary": "The Slicer modules are mostly well-scoped. Model weights are not bundled, non-commercial licences are surfaced, outputs are labelled as AI pre-labels, and cloud LLM and remote modes are off by default. Three issues need attention. The standalone installer imports and runs code from the latest GitHub release zip with no integrity check. The optional remote server is unauthenticated when no token is set, and it uses plain HTTP. The LLM and model identifiers look unverified. I read the catalog entry, the module runtime, the installer, models, LLM, remote, settings and server code, but not the orchestrator or most of the library, so coverage is partial.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected install_shoulderseg.py (download and import of the latest release zip with no hash check), monailabel/server.py (optional unauthenticated POST endpoint), ShoulderSegLib/llm.py and settings.py (opt-in cloud transmission, key storage), and ModelInstaller/ModelInstaller.py. No concealed or malicious behaviour found. Concerns are supply-chain trust and exposure when the optional server is deployed without a token."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No package installation happens at import or startup. Installs run only on a button click (ModelInstaller.installPackages, installer.install_python_packages). Those installs are unpinned and could touch Slicer's own Python if use_slicer_python is set. Modules do not silence global warnings or bring their own Qt or VTK."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs ShoulderSegLib, Resources and orchestrator via install(DIRECTORY ...). Every module CMakeLists uses slicerMacroBuildScriptedModule with listed scripts. EXTENSION_DEPENDS 'NA' matches build_dependencies []. scm_revision is the branch 'main', not a pinned commit. EXTENSION_README_FILE points to README.md, which is absent from the provided file list."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is Apache-2.0 (verified header) and matches EXTENSION_LICENSE. No weights are bundled. ShoulderSegLib/models.py lists non-commercial terms for MRAnnotator, SegmentAnyBone, nnInteractive and TotalSegmentator task 857, and the ModelInstaller warns users about these. Users should be told these weights cannot be used commercially."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Consensus.py and runtime.py run the orchestrator as a QProcess, show progress and errors, and write to a temp work folder. The code has ordinary gaps: shutil.rmtree on a work dir, and _FileDropFilter installed globally on the main window. I did not read the orchestrator, so I cannot rate the core numerical pipeline."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Clear clinical disclaimers appear in the UI and outputs. The repository has Testing/Python tests, a Protocol directory and screenshots. I could not find a README in the listed files. The LLM provider table uses model names such as 'gpt-6.2-sol' and 'claude-opus-5-6' (llm.py lines 80 and 101), which may be invalid and would fail at runtime."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Installer downloads the latest release zip and imports its code with no integrity check",
+   "file": "install_shoulderseg.py",
+   "line_start": 69,
+   "line_end": 89,
+   "evidence": "    with urlopen(RELEASES_API, timeout=60) as response:\n        payload = json.loads(response.read().decode(\"utf-8\"))",
+   "explanation": "When the script is not beside the extension, it fetches the 'latest' GitHub release zip or zipball, extracts it, and then imports ShoulderSegLib from it (lines 201-202 call _add_lib and then import). No checksum or signature is verified, so whatever is in that release runs inside Slicer. The risk is limited to the author's own repository, but a compromised release or a redirect would run arbitrary code.",
+   "suggestion": "Pin a release version and verify a published SHA-256, or require a user confirmation that shows the download URL before extracting and importing anything.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Remote consensus server accepts patient uploads with no auth when no token is set",
+   "file": "monailabel/server.py",
+   "line_start": 35,
+   "line_end": 39,
+   "evidence": "def _authorized(handler: BaseHTTPRequestHandler) -> bool:\n    if not TOKEN:\n        return True",
+   "explanation": "If SHOULDERSEG_REMOTE_TOKEN is empty, any client can reach /shoulderseg/consensus and upload up to 512 MB of image data. Once SHOULDERSEG_REMOTE_EXECUTE=1 is set, the server runs inference on it. HOST comes from SHOULDERSEG_REMOTE_HOST (line 30), so it can be bound to 0.0.0.0 over plain HTTP. Patient images could then be exposed or abused. The default bind is 127.0.0.1, which limits the risk.",
+   "suggestion": "Refuse to start when HOST is not loopback and no token is set, and document the HTTPS or reverse-proxy requirement for any remote deployment.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Cloud LLM path sends structured mask geometry off the machine after opt-in",
+   "file": "ShoulderSegLib/llm.py",
+   "line_start": 167,
+   "line_end": 171,
+   "evidence": "\"warning\": (\n            \"LLM refinement is off by default. The primary option is a cloud provider with your own API key. \"\n            \"With a cloud provider, only the structured text summary leaves this computer, unless you turn on \"",
+   "explanation": "When LLM refinement is enabled with a cloud provider, the mask summary is sent, including per-structure centroids and extents in RAS mm, and the protocol text. It is disclosed and opt-in, and MRI pixels are not sent. The user should still know that geometry derived from patient data leaves the machine.",
+   "suggestion": "Keep the disclosure, and show the exact payload that will be transmitted before the first cloud call.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "LLM API key stored in plain Slicer settings",
+   "file": "ShoulderSegLib/settings.py",
+   "line_start": 232,
+   "line_end": 240,
+   "evidence": "    settings = qt.QSettings()\n    settings.setValue(SETTINGS_PREFIX + key, value)\n    return True",
+   "explanation": "The API key is saved as plain text in QSettings. The config file is chmod 600, but the key is not treated as a secret in the Slicer settings store, so anyone who can read the user's Slicer configuration can read it.",
+   "suggestion": "Use the OS keyring, or document that the key is stored unencrypted.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Package install can target Slicer's own Python and is unpinned",
+   "file": "ShoulderSegLib/settings.py",
+   "line_start": 172,
+   "line_end": 178,
+   "evidence": "    if settings.get(\"use_slicer_python\"):\n        try:\n            import slicer\n\n            return str(Path(slicer.app.slicerHome) / \"bin\" / \"PythonSlicer\")",
+   "explanation": "When use_slicer_python is set, the pip button in ModelInstaller (installer.install_python_packages running 'pip install numpy nibabel scipy SimpleITK') targets Slicer's Python. Unpinned installs may change the numpy, scipy or SimpleITK versions Slicer bundles. This is user-triggered, not automatic.",
+   "suggestion": "Refuse the pip action when the target is Slicer's own interpreter, or restrict it to constraints that match Slicer's bundled versions.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "LLM model identifiers look unverified",
+   "file": "ShoulderSegLib/llm.py",
+   "line_start": 76,
+   "line_end": 81,
+   "evidence": "        \"base_url\": \"https://api.openai.com/v1\",\n        \"model\": \"gpt-6.2-sol\",",
+   "explanation": "Default model names such as 'gpt-6.2-sol', 'grok-4.7', 'claude-opus-5-6' and 'gemini-helium' may not exist. Calls would fail with HTTP errors, and the user would only see a generic LLM error. These are not a safety issue, but they break the optional feature out of the box.",
+   "suggestion": "Use documented model identifiers, or make the model field mandatory with no default.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks a moving branch and the README is not in the listed files",
+   "file": "extensions-index/SlicerShoulderSeg.json",
+   "line_start": 6,
+   "line_end": 6,
+   "evidence": "  \"scm_revision\": \"main\",",
+   "explanation": "The index will build whatever is on main at build time, so the reviewed source can change without a catalog update. CMakeLists.txt line 15 sets EXTENSION_README_FILE to README.md, but no README.md appears in the provided file list.",
+   "suggestion": "Pin scm_revision to the reviewed commit, and confirm that README.md exists in that commit.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Many source files start with a stray 'pass' statement",
+   "file": "Consensus/Consensus.py",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "pass\n\n\n\n\nfrom __future__ import annotations",
+   "explanation": "Many files begin with a bare 'pass', which is a no-op. It looks like an artifact of generation or editing and has no behavioural effect. I flag it because automated checks may report it, and I did not find any concealed behaviour around it.",
+   "suggestion": "Remove the stray 'pass' lines.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "ShoulderSegLib/geometry_io.py, rules_check.py, cross_series.py, scapula_fragments.py, muscle_corrector.py, the stage4 modules and the orchestrator/shoulder_consensus.py script (about 32 KB) were not read, so the core pipeline and its subprocess handling are unverified.",
+  "Consensus/shoulderseg/ShoulderSegSubjectHierarchyPlugin.py, MONAILabelExchange.py, ShoulderProtocol.py and ShoulderRefine.py were not read, so their observer cleanup and network behaviour are unverified.",
+  "The scm_url at the pinned revision was not fetched. The 'main' branch cannot be resolved to a commit, so the reviewed source is unknown.",
+  "No build, test or Slicer load was run. Test files were listed but not read.",
+  "The upstream model licences and weights (MRAnnotator, TotalSegmentator, MuscleMap, ARM Lab) were not checked against their sources.",
+  "The README was not available to review."
+ ],
+ "questions_for_author": [
+  "Is the release zip fetched by install_shoulderseg.py signed or hashed? If not, will you pin a version and publish checksums?",
+  "Should monailabel/server.py refuse to start on a non-loopback host without SHOULDERSEG_REMOTE_TOKEN?",
+  "Which LLM model IDs have you actually tested against each provider?",
+  "Is README.md present at the commit you want indexed, and can scm_revision be pinned to a commit?"
+ ]
+}

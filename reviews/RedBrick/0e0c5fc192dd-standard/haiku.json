@@ -1,0 +1,125 @@
+{
+ "purpose": "RedBrick is a Slicer module that opens RedBrick 'View in external editor' task.json exports from a local workspace folder, lets an annotator edit segmentation labels in Slicer's Segment Editor, and exports the masks and updated task.json back into the same task folder for import into RedBrick. It is for RedBrick annotators who want Slicer's segmentation tools, and it makes no login, API, or upload calls.",
+ "summary": "I found no malicious or concealed behavior and no network or telemetry code in the module. Checked-file paths are validated with local_path, NIfTI masks are loaded with np.load(allow_pickle=False) and json.loads, and export uses staged temp files with rollback. Remaining issues are soft: the catalog pins scm_revision to the branch 'main' rather than a commit, the CMake subdirectory install of RedBrickLib is not verified, and there are no tests. The extension is MIT licensed. I could not run anything, and I did not verify the source at the given commit or the release.json hashes.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read RedBrick/RedBrick.py, RedBrickLib/annotations.py and scene.py in full. Searches found no network, subprocess, eval/exec, or pip calls. Path inputs go through local_path with is_relative_to checks, and recovery uses allow_pickle=False. Overwrites apply only to the task's own task.json and labels files, with backups and rollback."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "The module imports only qt, slicer, vtkSegmentationCorePython, numpy and pydicom (the last two bundled with Slicer). It installs no packages, sets no global logging or warnings, and changes no sys.path or environment variables. CheckoutScene is imported lazily inside functions."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt and RedBrick/CMakeLists.txt list RedBrick.py and the three RedBrickLib files, and EXTENSION_DEPENDS 'NA' matches build_dependencies []. The catalog entry uses scm_revision 'main', a moving branch, so the reviewed commit 0e0c5fc is not what the index builds. Whether slicerMacroBuildScriptedModule installs the RedBrickLib subdirectory correctly was not verified."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the MIT License (copyright RedBrick AI Private Limited, 2021) and README.md states MIT. The module bundles no third-party code or models. The screenshots are synthetic phantoms, and the README says so."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Export and recovery are carefully staged with rollback. Soundness issues: DICOM series loading and volume loading run on the GUI thread without progress. The recovery prompt's 'No' branch silently deletes the crash backup. _dicom_uid catches only InvalidDicomError and AttributeError, so other read errors may escape."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md gives a clear workflow, file format, crash recovery and retention description, and RELEASING.md covers packaging. It notes that RedBrick access is needed and that there is no login. There are no automated tests or sample data in the repository, and the tier is 1."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks the moving 'main' branch instead of a pinned commit",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",\n  \"scm_url\": \"https://github.com/redbrick-ai/SlicerRedBrick.git\",",
+   "explanation": "The index builds whatever is on main at build time, so the code users get can differ from the commit that was reviewed (0e0c5fc1...). release.json also records a different sourceCommit (85b2bb1...), which suggests the reviewed snapshot is not the same as the mirror's history. Branch refs are allowed by policy, but a pinned commit would make review and rebuilds reproducible.",
+   "suggestion": "Pin scm_revision to the reviewed commit hash and update it on each release.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Subdirectory Python package install not verified",
+   "file": "RedBrick/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 7,
+   "evidence": "  RedBrickLib/__init__.py\n  RedBrickLib/annotations.py\n  RedBrickLib/scene.py",
+   "explanation": "The main module imports RedBrickLib.annotations and RedBrickLib.scene by absolute name, and the library files live in a subdirectory. The files are listed, but I could not confirm that slicerMacroBuildScriptedModule installs them under the package path, so the module could fail at load time if it does not.",
+   "suggestion": "Confirm with a catalog build that the installed extension contains qt-scripted-modules/RedBrickLib/*.py, or document that it was tested.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Declining recovery discards the backup with no second confirmation",
+   "file": "RedBrick/RedBrick.py",
+   "line_start": 327,
+   "line_end": 336,
+   "evidence": "if slicer.util.confirmYesNoDisplay(\n                \"Recover locally backed-up label changes for this task? \"\n                \"Choose No to discard the recovery backup.\"\n            ):",
+   "explanation": "Answering No, including by accident or by dismissing the dialog, runs clearRecovery(), which deletes the only copy of edits made since the last export. The prompt does state this, but a single click removes the backup.",
+   "suggestion": "Add a second confirmation before deleting the recovery snapshot, or keep the snapshot until the next successful export.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Heavy image loading runs on the GUI thread without progress",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 185,
+   "line_end": 225,
+   "evidence": "volume = self._track(slicer.util.loadVolume(str(paths[0])))",
+   "explanation": "CheckoutScene loads every series, runs DICOM import and copies, and decompresses label masks synchronously when a task is opened. Large CT/MRI series can freeze Slicer for a long time with no progress feedback.",
+   "suggestion": "Show a progress or busy indicator during openCheckout, or document the expected load time.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "DICOM UID probe catches only a narrow set of read errors",
+   "file": "RedBrick/RedBrickLib/scene.py",
+   "line_start": 173,
+   "line_end": 183,
+   "evidence": "except (pydicom.errors.InvalidDicomError, AttributeError):\n                return None",
+   "explanation": "A file that is unreadable or raises another pydicom/IO error propagates out of CheckoutScene. The error is then reported through openCheckout's status, which is acceptable, but the behavior for malformed DICOM input is unclear and untested.",
+   "suggestion": "Narrow or document which exceptions mean 'not DICOM', and add tests for malformed input.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests or sample checkout in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "# RedBrick local editor for 3D Slicer",
+   "explanation": "The repository has no tests for the task_to_scene, local_path, encode_masks or export/recovery logic, which are the riskiest parts. Maintainers cannot check regressions without a live RedBrick export.",
+   "suggestion": "Add unit tests for annotations.py (pure Python) and a small synthetic checkout for integration tests.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The source at commit 0e0c5fc and the 'main' branch were not fetched. I reviewed only the files in the submission snapshot.",
+  "The release.json SHA-256 hashes were not recomputed, and the sourceCommit 85b2bb1 was not resolved.",
+  "The referenced release/package.py, slicer-release.yml and the RedBrick mirror were not available in this snapshot.",
+  "No CI or catalog build results were available. I did not confirm that the extension builds or loads in Slicer 5.13 (revision 34879).",
+  "The PNG screenshots and icon were not inspected beyond their listed sizes.",
+  "slicerMacroBuildScriptedModule's install behavior for subdirectory scripts was not verified against Slicer's CMake macros.",
+  "Nothing was executed."
+ ],
+ "questions_for_author": [
+  "Should scm_revision be pinned to a commit (0e0c5fc...) instead of 'main'? How does this relate to the release.json sourceCommit 85b2bb1...?",
+  "Does the catalog build install RedBrickLib/ correctly under qt-scripted-modules?",
+  "Is discarding the recovery backup on 'No' intended to be a single click?"
+ ]
+}
