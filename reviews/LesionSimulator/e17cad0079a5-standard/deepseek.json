@@ -1,0 +1,306 @@
+{
+ "purpose": "LesionSimulator (MS-MIST) simulates Multiple Sclerosis lesion patterns in healthy-subject brain MRI: it registers the input to MNI152 space, assembles a lesion mask from a bundled statistical lesion database for a requested lesion load, and deforms T1/T2/FLAIR/PD/DTI-FA/DTI-ADC volumes, optionally producing longitudinal follow-up series. It targets neuroimaging researchers who need synthetic MS datasets for segmentation and validation work.",
+ "summary": "No malicious or concealed behaviour found: no pip installs, no sys.path or global side effects, no telemetry, no eval/exec/pickle, no shell execution (the DEL_CMD/MOVE_CMD macros in MSLongitudinalExams.cxx are defined but never used). Code is Apache-2.0 and the catalog entry is usable. Main problems are soundness: the module resamples the user's own input volume nodes in place (the \"cloned\" copies are created and never used), everything runs synchronously on the GUI thread with wait_for_completion=True, and bare `except:` blocks plus unchecked CLI results hide failures. Licensing of the bundled MNI152 template and the lesion label database is undocumented. Also a committed .pyc, ~60 MB of committed NIfTI data, a malformed CLI XML tag, and a Python-2-only test.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for pip/subprocess/socket/urllib/eval/exec/pickle/system()/popen: the only network use is a test-time download of a sample FA volume from slicer.kitware.com (MSLesionSimulator.py:986-995); no user data leaves the machine, no code is downloaded or executed, no files are deleted. The DEL_CMD/MOVE_CMD macros in MSLongitudinalExams.cxx:36-42 are never used, so there is no command-injection path."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No package installation, no sys.path changes, no environment variables, no monkey-patching; requirements.txt (mkdocstrings) is only consumed by .readthedocs.yaml for the docs build. Heavy work is delegated to Slicer's own brainsfit/brainsresample CLIs and the extension's own CLIs, which are built against Slicer's ITK."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs MSLesionSimulator.py plus the globbed Resources tree and builds the four CLIs; catalog build_dependencies is empty and no EXTENSION_DEPENDS is declared, which is consistent. Defects are hygiene-level: a committed .pyc, ~2200 committed NIfTI files (~60 MB), a malformed tag in GenerateMask.xml:21, and boilerplate CLI tests that cannot pass."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "The extension code is Apache-2.0 (LICENSE, per-file headers), but the bundled MNI152_T1_1mm templates and the 2200-file lesion label database derived from manual MS lesion mark-ups are redistributed with no license, attribution or provenance statement anywhere in the repo (MSLesionSimulator/CMakeLists.txt:9-14, docs/index.md:143). docs/index.md:167 also points at the LICENSE of a different repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read MSLesionSimulator.py in full plus the four .cxx/.xml pairs. The module overwrites the user's input volume nodes in place while the clones it creates are unused (lines 463-510), runs every CLI synchronously on the GUI thread (828, 853, 866, 877, 898, 925, 950), and wraps each step in bare `except:` that only logs (e.g. 642-643), so failures are invisible to the user. The registered unittest uses Python-2-only urllib.urlretrieve."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "There is a real mkdocs documentation site with parameter descriptions, screenshots and a peer-reviewed paper citation (docs/index.md, README.md:11), which is good. But there is no tutorial or sample dataset, no research/clinical-use disclaimer, and the only automated test is broken, so users have little to verify behaviour against."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "User's input volume nodes are resampled in place; the protective clones are created but never used",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 463,
+   "line_end": 470,
+   "evidence": "            clonedT2Volume = volumesLogic.CloneVolume(slicer.mrmlScene, inputT2Volume, \"Cloned T2\")\n\n            self.conformInputSpace(referenceVolume, inputT2Volume, inputT2Volume, regT2toRefTransform, numberOfThreads)",
+   "explanation": "conformInputSpace is called with inputT2Volume as both moving and result node, so the user's own loaded T2 node is overwritten with a resampled version. The same pattern repeats for FLAIR (478-480), PD (488-490), FA (498-500) and ADC (508-510). The cloned* nodes are never used for anything except being removed at the end (782-806), which shows the intent was to keep the originals. Because 'Return output data in the original space' defaults to unchecked (line 166), the inverse transform at 730-770 is skipped and the user's input volumes stay permanently resampled into T1 space in the scene; unsaved work is lost and the user is never warned.",
+   "suggestion": "Write the conformed data into the cloned node (or a new node) and use that downstream, leaving the user's input nodes untouched; if in-place modification is intended, warn the user explicitly.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Entire pipeline runs synchronously on the GUI thread with no progress or cancel",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 828,
+   "line_end": 828,
+   "evidence": "    slicer.cli.run(slicer.modules.brainsfit, None, regParams, wait_for_completion=True)",
+   "explanation": "onApplyButton (line 336) calls logic.run() directly from the Qt slot, and every CLI invocation uses wait_for_completion=True (828, 853, 866, 877, 898, 925, 950). A full run performs a BSpline registration plus a GenerateMask loop that reads hundreds of NIfTI files (GenerateMask.cxx:95-173, whose own TODO notes it is slow), so Slicer's UI freezes for many minutes with no progress bar and no way to cancel. Users will assume Slicer has hung.",
+   "suggestion": "Run the pipeline in a slicer.util.ProgressDialog / background thread (or a CLI-driven workflow) and report per-step progress with a cancel option.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Bare except blocks and unchecked CLI results hide all failures from the user",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 641,
+   "line_end": 643,
+   "evidence": "            self.doSimulateLesions(inputT1Volume, \"T1\", lesionMapT1, inputT1Volume, Sigma[\"T1\"], variability)\n          except:\n            logging.info(\"Exception caught when trying to apply lesion deformation in T1 volume.\")",
+   "explanation": "Every processing step is wrapped in a bare `except:` that only writes to the log (471-512, 638-724, 732-770, 780-808), and the return value of slicer.cli.run is never inspected (doGenerateMask/doFilterMask/doSimulateLesions/applyRegistrationTransform/doLongitudinalExams). A failed registration, a missing template or a crashed CLI therefore produces a silently wrong or empty result while the module still reports 'Processing completed' (810-811). Bare except also swallows KeyboardInterrupt/SystemExit.",
+   "suggestion": "Catch specific exceptions, check the CLI return node status, and surface failures with slicer.util.errorDisplay or a raised error instead of logging.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Registered unittest uses Python-2-only urllib API over plain HTTP and cannot pass",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 986,
+   "line_end": 995,
+   "evidence": "      import urllib\n      downloads = (\n          ('http://slicer.kitware.com/midas3/download?items=5767', 'FA.nrrd', slicer.util.loadVolume),\n          )",
+   "explanation": "urllib.urlretrieve does not exist in Python 3, so the test raises AttributeError on any current Slicer. MSLesionSimulator/CMakeLists.txt:38 registers this class via slicer_add_python_unittest, so the extension's only automated test is a guaranteed failure, and the download is over plain HTTP. The test also never exercises the simulation itself.",
+   "suggestion": "Use slicer.util.downloadFile / urllib.request over https, and add a test that actually runs the logic on a small volume.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Default longitudinal output folder is an unexpanded Windows variable",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 253,
+   "line_end": 257,
+   "evidence": "      if platform.system() == \"Windows\":\n        home = expanduser(\"%userprofile%\")\n      else:\n        home = expanduser(\"~\")",
+   "explanation": "os.path.expanduser does not expand environment variables, so on Windows the directory button is initialised to the literal string '%userprofile%', a relative path that does not exist. If the user enables longitudinal simulation without changing the folder, MSLongitudinalExams fails to write its outputs.",
+   "suggestion": "Use os.path.expandvars(os.path.expanduser('~')) or a Qt standard location.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Longitudinal outputs default to the user's home directory with fixed filenames that overwrite silently",
+   "file": "MSLongitudinalExams/MSLongitudinalExams.cxx",
+   "line_start": 368,
+   "line_end": 370,
+   "evidence": "            stringstream outputTimePoint;\n            outputTimePoint<<outputFolder<<PATH_SEPARATOR;\n            outputTimePoint<<\"vol\"<<imageModality<<\"_TimePoint_\"<<t<<\".nii.gz\";",
+   "explanation": "Combined with the home-directory default above, a user who ticks 'Simulate Longitudinal Exams?' and presses Apply writes volT1_TimePoint_1.nii.gz etc. straight into their home folder, silently overwriting any file of the same name from a previous run. Writing into a user-chosen folder is acceptable, but the default should not be the home directory and existing files should not be clobbered without notice.",
+   "suggestion": "Default to a dedicated subfolder and refuse or ask before overwriting existing files.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Template load result is not checked",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 533,
+   "line_end": 536,
+   "evidence": "        (readSuccess, MNINode)=slicer.util.loadVolume(databasePath + \"\\\\MNI152_T1_1mm.nii.gz\",{},True)\n      else:\n        (readSuccess,MNINode)=slicer.util.loadVolume(databasePath + \"/MNI152_T1_1mm.nii.gz\",{},True)",
+   "explanation": "readSuccess is assigned and never used. If the resource is missing (e.g. an install-layout problem) MNINode is None and the failure surfaces much later as an obscure crash inside registration or mask generation rather than as a clear message.",
+   "suggestion": "Check readSuccess/MNINode and raise a user-visible error naming the missing file.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "No parameter node: settings are not persisted or scriptable",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 357,
+   "line_end": 358,
+   "evidence": "  def onApplyButton(self):\n    logic = MSLesionSimulatorLogic()",
+   "explanation": "All parameters are read straight from widgets in onApplyButton and no vtkMRMLScriptedModuleNode is used, so a configured simulation cannot be saved with the scene, restored, or driven from a script. This is a Slicer convention gap that makes reproducible research use harder.",
+   "suggestion": "Add a parameter node (getParameterNode/setParameterNode) and read/write widget values from it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "FA and ADC selectors are not connected to onSelect, so Apply can stay disabled",
+   "file": "MSLesionSimulator/MSLesionSimulator.py",
+   "line_start": 337,
+   "line_end": 340,
+   "evidence": "    self.inputT1Selector.connect(\"currentNodeChanged(vtkMRMLNode*)\", self.onSelect)\n    self.inputT2Selector.connect(\"currentNodeChanged(vtkMRMLNode*)\", self.onSelect)\n    self.inputFLAIRSelector.connect(\"currentNodeChanged(vtkMRMLNode*)\", self.onSelect)\n    self.inputPDSelector.connect(\"currentNodeChanged(vtkMRMLNode*)\", self.onSelect)",
+   "explanation": "onSelect (351-355) only enables Apply when T1/T2/FLAIR/PD is set, and the FA/ADC selectors never trigger it. A user who loads only a DTI-FA map cannot run the module even though the logic supports it (lines 493-512, 665-678).",
+   "suggestion": "Connect inputFASelector and inputADCSelector to onSelect and include them in the enable condition.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Deformation map buffer is allocated but never initialised",
+   "file": "DeformImage/DeformImage.cxx",
+   "line_start": 137,
+   "line_end": 142,
+   "evidence": "      CastImageType::Pointer lesionMaskDeformationMapDCLevel = CastImageType::New();\n      lesionMaskDeformationMapDCLevel->CopyInformation(lesionMask->GetOutput());\n      lesionMaskDeformationMapDCLevel->SetRegions(lesionMask->GetOutput()->GetBufferedRegion());\n      lesionMaskDeformationMapDCLevel->SetSpacing(lesionMask->GetOutput()->GetSpacing());\n      lesionMaskDeformationMapDCLevel->SetOrigin(lesionMask->GetOutput()->GetOrigin());",
+   "explanation": "Allocate() is called without FillBuffer(0), and the accumulation loop (176-185) only writes voxels belonging to a lesion. If the lesion mask is empty (nLesion == 0, e.g. after FilterMask removed everything) the uninitialised buffer is written out as the deformation map, giving non-deterministic output. The same pattern exists in MSLongitudinalExams.cxx:149-154.",
+   "suggestion": "Call FillBuffer(0) after Allocate() in both CLIs.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Compiled Python bytecode committed to the repository",
+   "file": "MSLesionSimulator/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 7,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )",
+   "explanation": "MSLesionSimulator/MSLesionSimulator.pyc is committed although only the .py is installed, so the .pyc is dead weight that can drift from the source and cannot be audited as text by reviewers. It is not imported by the build, so this looks like an accidental commit rather than anything concealed.",
+   "suggestion": "Remove the .pyc and add *.pyc / __pycache__ to .gitignore.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "~60 MB of NIfTI data committed instead of downloaded on demand",
+   "file": "MSLesionSimulator/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 14,
+   "evidence": "file(GLOB MSSimulator_50_100_DATA RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\" \"Resources/MSlesion_database/labels-database/50-100/*.nii.gz\")\nfile(GLOB MSSimulator_100_500_DATA RELATIVE \"${CMAKE_CURRENT_SOURCE_DIR}\" \"Resources/MSlesion_database/labels-database/100-500/*.nii.gz\")",
+   "explanation": "2229 files (five label-size folders plus two MNI152 templates) are committed to git and shipped in every extension package. This bloats the repository and every user's download for data that is only needed when the module is actually run; Slicer's ExternalData mechanism or a first-use download would be the usual approach.",
+   "suggestion": "Move the database to ExternalData or a versioned download with a checksum, keeping only the small templates in the package.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Malformed XML tag in GenerateMask CLI description",
+   "file": "GenerateMask/GenerateMask.xml",
+   "line_start": 21,
+   "line_end": 21,
+   "evidence": "    <image type=\"label\">>",
+   "explanation": "The stray '>' becomes a text node inside the <image> element. Depending on the SlicerExecutionModel parser this either produces a warning or mis-parses the output image parameter, which would break the GenerateMask CLI that the whole simulation depends on.",
+   "suggestion": "Remove the extra '>'.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Boilerplate CLI tests cannot pass for these modules",
+   "file": "DeformImage/Testing/Cxx/CMakeLists.txt",
+   "line_start": 16,
+   "line_end": 20,
+   "evidence": "  ExternalData_add_test(${CLP}Data NAME ${testname} COMMAND ${SEM_LAUNCH_COMMAND} $<TARGET_FILE:${CLP}Test>\n    --compare DATA{${BASELINE}/${CLP}Test.nhdr,${CLP}Test.raw}\n    ${TEMP}/${CLP}Test.nhdr\n    ModuleEntryPoint\n    --sigma 2.5 DATA{${INPUT}/CTHeadAxial.nhdr,CTHeadAxial.raw.gz} ${TEMP}/${CLP}Test.nhdr\n    )",
+   "explanation": "These are the unmodified SlicerExecutionModel template tests: they feed a CT head volume with --sigma to DeformImage (which requires lesionLabel and imageModality), GenerateMask (which requires lesionLoad and databasePath) and FilterMask (which requires inputMask). The tests therefore fail or error out, and the .md5 ExternalData stubs mean the baseline data is not even present in the checkout.",
+   "suggestion": "Replace with tests that supply the required parameters, or remove the generated tests until real ones exist.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "Bundled MNI152 template and lesion label database have no stated license or provenance",
+   "file": "docs/index.md",
+   "line_start": 143,
+   "line_end": 143,
+   "evidence": "T1 weighted MRI brain in axial orientation (provided by the ICBM-MNI152 non linear brain template)",
+   "explanation": "The extension redistributes MNI152_T1_1mm.nii.gz / MNI152_T1_1mm_brain.nii.gz and 2229 lesion label maps derived from manual MS lesion mark-ups (MSLesionSimulator/CMakeLists.txt:9-14). Neither the repository LICENSE (Apache-2.0, which covers only the authors' code) nor the docs state the terms under which the MNI152 template or the lesion database may be redistributed, nor where the lesion mark-ups came from or whether the source subjects consented to redistribution. Users and the index therefore cannot verify that the bundled data may be shipped.",
+   "suggestion": "Add a NOTICE/third-party section stating the MNI152 template's license and citation, and the origin and redistribution terms of the lesion database.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Documentation license link points at a different repository",
+   "file": "docs/index.md",
+   "line_start": 167,
+   "line_end": 167,
+   "evidence": "This project is under Apache version 2.0 license and following details are given at the [LICENSE](https://github.com/CSIM-Toolkits/SlicerDiffusionComplexityMap/blob/main/LICENSE) file in the project repository.",
+   "explanation": "The link goes to SlicerDiffusionComplexityMap, not this repository, so the documented license reference is wrong. The actual LICENSE file in this repo is Apache-2.0, so this is a documentation error rather than a licensing conflict.",
+   "suggestion": "Point the link at this repository's LICENSE file.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "CLI XML license fields are empty or nonstandard",
+   "file": "GenerateMask/GenerateMask.xml",
+   "line_start": 8,
+   "line_end": 8,
+   "evidence": "  <license/>",
+   "explanation": "GenerateMask declares no license while the other CLIs declare <license>Slicer</license>, which is not a real license name. The C++ sources are Apache-2.0, so this is inconsistent metadata rather than a permission problem.",
+   "suggestion": "Use 'Apache-2.0' consistently in all four XML files.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No tutorial, sample data, or research-use disclaimer",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 5,
+   "evidence": "This extension is focused on providing brain lesion simulation approaches on biomedical images. More details can be found on the [documentation page](https://slicer-lesionsimulatorextension.readthedocs.io/en/latest/).",
+   "explanation": "The docs describe every parameter and show result screenshots, but there is no step-by-step tutorial, no bundled sample MRI to try the module on, and no statement that the simulated lesions are synthetic and not for clinical use. A new user has to supply their own healthy-subject multimodal MRI before they can see anything work.",
+   "suggestion": "Add a short tutorial with a downloadable sample dataset and a clear 'research use only, synthetic data' disclaimer.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Unused shell command macros in MSLongitudinalExams",
+   "file": "MSLongitudinalExams/MSLongitudinalExams.cxx",
+   "line_start": 36,
+   "line_end": 42,
+   "evidence": "#define DEL_CMD \"del /Q \"\n#define MOVE_CMD \"move \"\n#else\n#define PATH_SEPARATOR \"/\"\n#define PATH_SEPARATOR_CHAR '/'\n#define DEL_CMD \"rm -f \"",
+   "explanation": "DEL_CMD and MOVE_CMD are defined but never referenced anywhere in the file (searched: no system()/popen call), so there is no command execution or file deletion path today. They are leftovers from a template and should be removed so they cannot be wired up later by accident.",
+   "suggestion": "Delete the unused DEL_CMD/MOVE_CMD macros.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Extension description contains an empty DOI placeholder",
+   "file": "CMakeLists.txt",
+   "line_start": 12,
+   "line_end": 12,
+   "evidence": "set(EXTENSION_DESCRIPTION \"This extension offer a set of tools for brain lesion simulation, based on MRI images. At moment, the modules MS Lesion Simulator and MS Longitudinal Lesion Simulator are available, where it can simulate both baseline scan lesion volumes (given a lesion load) and longitudinal image simulations, respectively. In summary, a statistical lesion database is generated based on a set of manual lesion mark-ups, being non-linear registered to MNI152 space (isotropic 1mm of voxel resolution). Using a small set of parameters (lesion load, lesion homogeneity, lesion intensity indenpendence and lesion variability), it is possible to generate a broad range of MS lesions patterns in multimodal MRI imaging techniques (at moment, T1, T2, T2-FLAIR, PD, DTI-FA and DTI-ADC images are provided). For more details about this project, please see the original paper (DOI: ) and the wiki page.\")",
+   "explanation": "The catalog description ends with '(DOI: )' with no DOI, while README.md:11 and docs/index.md:8 give the correct DOI 10.1088/2057-1976/ab08fc. This is cosmetic metadata only.",
+   "suggestion": "Fill in the DOI or drop the placeholder.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The committed MSLesionSimulator.pyc could not be read as text, so its bytecode was not compared against MSLesionSimulator.py; it is not installed by CMake, so it does not affect runtime behaviour.",
+  "The 2229 .nii.gz files (lesion database and MNI152 templates) were listed but their contents were not inspected; I could not verify that the label maps are what they claim to be, nor their provenance.",
+  "I could not build the extension or run the CLIs, so the CMake/ITK configuration and the actual simulation output were not verified.",
+  "The catalog entry pins scm_revision 'main' (a moving branch); I reviewed the snapshot provided at commit e17cad0079a5d01f2540df6439eb91cecbbfef35 and cannot confirm what the branch tip contains.",
+  "The referenced paper (DOI 10.1088/2057-1976/ab08fc) and the Slicer wiki page were not fetched, so the claimed validation of the lesion model was not assessed."
+ ],
+ "questions_for_author": [
+  "What are the license and provenance of the bundled MNI152_T1_1mm templates and of the lesion label database (source subjects, consent, redistribution terms)?",
+  "Was the in-place resampling of the user's input volume nodes (MSLesionSimulator.py:463-510) intentional, given that the cloned nodes are created and then discarded?",
+  "Can the pipeline be moved off the GUI thread with progress reporting, and can CLI failures be surfaced to the user instead of being logged by bare except blocks?",
+  "Can the committed MSLesionSimulator.pyc and the ~60 MB of NIfTI data be removed from the repository (ExternalData or on-demand download)?"
+ ]
+}

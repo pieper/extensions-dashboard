@@ -1,0 +1,137 @@
+{
+ "purpose": "KidneyStoneCalculator is a Slicer scripted module that segments kidney stones from a cropped CT volume by thresholding, reports per-stone volumes, and estimates lithotripsy time from laser settings and a lookup table. It is intended for urologists and clinical researchers planning laser lithotripsy.",
+ "summary": "I found no malicious or concealed behavior. The code makes no network calls outside a test-only data download, executes no downloaded code, and does not touch the shared Python environment. The main concerns are soundness and documentation. The code has risky reference handling (UnRegister calls on nodes it just created), the unit test asserts a trivially true condition, and the clinical time estimates have no cited source or validation. The repository also has no LICENSE file and no clinical-use disclaimer, and the Slicer License claim appears only in prose. None of these blocks use, but they should be fixed before broad clinical distribution.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read KidneyStoneCalculator.py in full. Network access is limited to the test's SampleData.downloadFromURL (line 550-553). No eval, exec, pickle, subprocess, or package installs were found, and no user data leaves the machine. The plain-HTTP test URL is a minor hygiene issue."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Only ctk/qt/vtk/slicer are imported, and those are provided by Slicer. No pip installs, no sys.path changes, no global logging or warnings changes, and no monkey-patching were found in the module or CMake files."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "Root CMakeLists.txt and KidneyStoneCalculator/CMakeLists.txt are consistent with EXTENSION_DEPENDS \"NA\" and build_dependencies []. The script is installed via MODULE_PYTHON_SCRIPTS. The resource icon path was listed but not opened, so it was not verified. The s4ext scmrevision (84e6424) differs from the catalog's master branch; the s4ext is legacy metadata and is not used by the catalog."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "README.md line 5 and the module helpText (line 31) state 'Licensed under the Slicer License', which is permissive. No LICENSE file was present in the listed repository files, so the terms exist only in prose. Authors should add a LICENSE file."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read the full module. Line 411 and line 423 call UnRegister on nodes returned by GetNodesByClass and AddNewNodeByClass, which is a reference-count hack that can cause use-after-free or leaks. The code also has an inconsistent assert and a silent fall-through on invalid input (lines 353 and 402, with no return on line 353). applyButton.enabled is assigned a node rather than a bool (line 297). Debug prints are left in (lines 303, 330, 417). The test at line 558 asserts assertIsNotNone on a bool, which is always true."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "The module outputs clinically-facing time estimates (lines 94-136) from hard-coded vpp constants with no cited source, validation, or provenance in the repo. There is no clinical-use disclaimer. The test is weak, and the Testing/Python CMake registration is commented out (Testing/Python/CMakeLists.txt line 2). The README gives a usable step-by-step guide and a wiki link."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test downloads sample data over plain HTTP (mechanical flag)",
+   "file": "KidneyStoneCalculator/KidneyStoneCalculator.py",
+   "line_start": 550,
+   "line_end": 553,
+   "evidence": "SampleData.downloadFromURL(\n        nodeNames='FA',\n        fileNames='FA.nrrd',\n        uris='http://slicer.kitware.com/midas3/download?items=5767')",
+   "explanation": "The data comes over unencrypted HTTP, so the downloaded file could be tampered with. This only runs in the unit test, not in normal module use, and the impact is limited to the test environment. It looks like a careless legacy URL, not a deliberate act.",
+   "suggestion": "Use the https URL, or a SampleData registration with https and checksum.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Manual UnRegister calls on nodes the code just created or fetched",
+   "file": "KidneyStoneCalculator/KidneyStoneCalculator.py",
+   "line_start": 422,
+   "line_end": 423,
+   "evidence": "SegmentationNode = slicer.mrmlScene.AddNewNodeByClass(\"vtkMRMLSegmentationNode\")\n        SegmentationNode.UnRegister(slicer.mrmlScene)",
+   "explanation": "Calling UnRegister on objects owned by the scene and Python wrappers can drop a reference the scene still holds, causing crashes or use-after-free when the scene is later cleared or the node is accessed. The same pattern appears at lines 359, 411, and 460. It is a latent stability risk rather than data loss.",
+   "suggestion": "Remove the UnRegister calls. Use the returned node directly, and rely on the Python wrappers for reference counting.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Weak, always-true unit test",
+   "file": "KidneyStoneCalculator/KidneyStoneCalculator.py",
+   "line_start": 556,
+   "line_end": 558,
+   "evidence": "volumeNode = slicer.util.getNode(pattern=\"FA\")\n      logic = KidneyStoneCalculatorLogic()\n      self.assertIsNotNone( logic.hasImageData(volumeNode) )",
+   "explanation": "hasImageData returns a bool, and False is not None, so the assertion passes regardless of the result. The test exercises no segmentation, threshold, or time calculation.",
+   "suggestion": "Assert True on hasImageData, and add tests of run() with a synthetic volume and known volumes and times. Enable the Testing/Python CMake registration.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "major",
+   "title": "Clinical time estimates have no cited source, validation, or disclaimer",
+   "file": "KidneyStoneCalculator/KidneyStoneCalculator.py",
+   "line_start": 94,
+   "line_end": 96,
+   "evidence": "self.TLS_per_min_2=\\\n      {\"TFL (High Peak Power)\": {\"272\": {\"Hard Stone\": {\"0.15\": {\"vpp\": 0.007655, \"f\":  [i for i in range(5,105,5)]},",
+   "explanation": "The operative-time estimates depend on hard-coded vpp constants (volume per pulse) for each laser, fiber, and stone type. Nothing in the repo cites their origin or validation. Surgeons could rely on these numbers for scheduling without knowing the uncertainty. There is no statement that the output is not for clinical decisions.",
+   "suggestion": "Document the source and validation of the vpp table, and add a research-use-only disclaimer in the module help and README.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "No LICENSE file; license stated only in prose",
+   "file": "README.md",
+   "line_start": 5,
+   "line_end": 5,
+   "evidence": "It's Licensed under the [Slicer License](https://github.com/Slicer/Slicer/blob/master/License.txt).",
+   "explanation": "The Slicer License is permissive and allows distribution. However, the repository has no LICENSE file, so the terms are stated only in documentation and a reviewer cannot confirm them from the repo itself.",
+   "suggestion": "Add a LICENSE file containing the Slicer License text.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Invalid input reported but processing continues",
+   "file": "KidneyStoneCalculator/KidneyStoneCalculator.py",
+   "line_start": 352,
+   "line_end": 353,
+   "evidence": "if not self.isValidInputData(inputVolume):\n        slicer.util.errorDisplay('Input volume error.')",
+   "explanation": "setpreviewShow3D shows an error but does not return, so execution continues with a None node and raises an exception later. The run() method at line 401-403 returns correctly, so the two paths behave differently.",
+   "suggestion": "Add return False after errorDisplay.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Debug prints and minor UI bugs",
+   "file": "KidneyStoneCalculator/KidneyStoneCalculator.py",
+   "line_start": 297,
+   "line_end": 303,
+   "evidence": "self.applyButton.enabled = self.inputSelector.currentNode() #and self.outputSelector.currentNode()\n\n      if self.inputSelector.currentNode():",
+   "explanation": "Node objects are assigned to a boolean property and the code has leftover print statements (lines 303, 330, 417, 425). These are harmless but untidy, and they write to the Python console during normal use.",
+   "suggestion": "Use bool(...) and replace print with logging.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The remote repository at scm_revision master was not fetched; the reviewed content is the file listing and contents provided.",
+  "The Resources/Icons/KidneyStoneCalculator.png file and the Testing/Python file were listed but not opened.",
+  "The test data (FA.nrrd from Midas item 5767) was not downloaded or inspected.",
+  "Slicer API behavior (UnRegister semantics, ctkRangeWidget, ctkComboBox addItem with int data) was not verified against a running Slicer.",
+  "The screenshot and icon binaries were not inspected.",
+  "No CI or build reports were available, so the build and load status is unverified."
+ ],
+ "questions_for_author": [
+  "Where do the vpp and frequency values in TLS_per_min_2 come from, and have they been validated against clinical data?",
+  "Will you add a LICENSE file and a research-use-only disclaimer?",
+  "Can the unit test be changed to assert a real segmentation and time result on a fixed dataset?"
+ ]
+}

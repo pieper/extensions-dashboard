@@ -1,0 +1,151 @@
+{
+ "purpose": "SlicerKonfAI is a 3D Slicer module (category Pipelines) that runs \"KonfAI Apps\" — packaged deep-learning workflows for segmentation, synthetic CT and registration — on volumes in the scene, downloading apps/weights from Hugging Face or local folders, with reference-based evaluation, uncertainty estimation, and local or remote GPU execution. It also exposes a Python facade (KonfAILib) that sister extensions (ImpactSynth, ImpactReg) build on.",
+ "summary": "Well-structured, documented extension (Apache-2.0, tutorial, screenshots, API-contract tests). No concealed behavior, no telemetry, no data sent off-machine without the user's explicit action. Two environment problems stand out: `install_konfai()` runs at module `enter()` and pip-installs `konfai-apps` (pinned to latest PyPI) plus a list of packages including numpy, and the repair path force-reinstalls with `--no-deps` then unpinned `numpy`/`requests`/`tqdm` — this can downgrade/upgrade packages Slicer bundles. PyTorch itself is correctly delegated to SlicerPyTorch. The `eval(ok)` flagged by the scanner is a harmless (if sloppy) bool parse of an internal parameter, not a code-execution path. Packaging is mostly complete but `Icons/studio.png` and the `task_*.png` icons are used by the code yet not installed by CMake.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected dependencies.py, servers.py, core_widget.py, platform_utils.py, selection.py, inference.py, qa.py: no telemetry, no data exfiltration, no eval/exec of external data, no archive extraction. The flagged `eval(ok)` (app_template.py:200) only parses an internal 'True'/'False' parameter string. Minor: `shutil.rmtree(app.get_name())` in selection.py:378 deletes a path derived from the app object rather than a validated absolute folder."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "core_widget.py:697-701 calls install_torch()/install_konfai() on every module enter; dependencies.py:112/128 pip-install `konfai-apps==<latest>` and dependencies.py:153-156 force-reinstall with `--no-deps` followed by unpinned `tqdm numpy ruamel.yaml psutil tensorboard lxml h5py nvidia-ml-py requests huggingface_hub`, which can upgrade/downgrade packages Slicer bundles. PyTorch is correctly delegated to SlicerPyTorch (dependencies.py:49-70)."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "KonfAI/CMakeLists.txt lists all Python modules and .ui files, but the code loads Icons/studio.png (core_widget.py:136) and Icons/task_*.png (helpers.py:79) which are not in MODULE_PYTHON_RESOURCES, so those icons are missing in an installed build. EXTENSION_DEPENDS is 'NA' and build_dependencies is empty, consistent with the entry; the catalog entry pins scm_revision 'main' rather than the reviewed commit."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the full Apache License 2.0 and every source file carries the Apache-2.0 SPDX header; the extension only downloads third-party apps/weights from Hugging Face at the user's request, and the README documents the app sources. No bundled binaries or model weights in the repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure follows ScriptedLoadableModule conventions, heavy imports are inside functions, work runs in a QProcess off the GUI thread, observers are removed in cleanup. But `register_apps` uses `self.KonfAICoreWidget.layout()` (core_widget.py:445,449) where no such attribute exists, and `on_run_button` swallows exceptions with only `print(e)` (app_template.py:269-272), so failures are invisible to the user."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README and TUTORIAL.md give a step-by-step walkthrough with screenshots and videos, the module help text explains the workflow, and Testing/Python/KonfAIApiContractTest.py plus the in-module unittest cover the public API. Model provenance is documented via Hugging Face cards and the cited arXiv paper."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Module enter() pip-installs konfai-apps and a list of packages including numpy into Slicer's Python",
+   "file": "KonfAI/KonfAILib/logic/dependencies.py",
+   "line_start": 132,
+   "line_end": 156,
+   "evidence": "    if not install_package(\"konfai-apps\", \"KonfAI\"):\n        return False\n...\n            slicer.util.pip_install(f\"--upgrade --force-reinstall --no-deps konfai-apps=={latest}\")\n            slicer.util.pip_install(\n                \"tqdm numpy ruamel.yaml psutil tensorboard lxml h5py nvidia-ml-py requests huggingface_hub\"\n            )",
+   "explanation": "core_widget.py:697-701 calls install_konfai() every time the module is entered, and install_package pins `konfai-apps==<latest PyPI version>` (line 112/128). The repair path additionally force-reinstalls konfai-apps with --no-deps and then installs unpinned `numpy`, `requests`, `tqdm`, etc., which can upgrade or downgrade packages Slicer bundles and break other extensions or Slicer itself. The user is asked for consent, but the consent text does not say that Slicer's own numpy/requests may be replaced.",
+   "suggestion": "Install only `konfai-apps` (let its own metadata resolve dependencies), avoid the unpinned numpy/requests reinstall, and state in the consent dialog which Slicer-bundled packages may be affected. Consider checking for an existing compatible install before offering an upgrade on every enter().",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Icons used by the code are not installed by CMake",
+   "file": "KonfAI/CMakeLists.txt",
+   "line_start": 40,
+   "line_end": 45,
+   "evidence": "  Resources/Icons/download.png\n  Resources/Icons/folder.png\n  Resources/Icons/gear.png\n  Resources/Icons/${MODULE_NAME}.png\n  Resources/Icons/refresh.png",
+   "explanation": "core_widget.py:136 loads `resource_path(\"Icons/studio.png\")` and helpers.py:79 loads `resource_path(f\"Icons/task_{name}.png\")`, but neither studio.png nor the four task_*.png files are listed in MODULE_PYTHON_RESOURCES, so in an installed (non-source) build those icons resolve to non-existent paths and the Studio button / app task icons render blank.",
+   "suggestion": "Add Resources/Icons/studio.png and Resources/Icons/task_app.png, task_segmentation.png, task_registration.png, task_synthesis.png to MODULE_PYTHON_RESOURCES.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "register_apps references a non-existent self.KonfAICoreWidget attribute",
+   "file": "KonfAI/KonfAILib/widgets/core_widget.py",
+   "line_start": 445,
+   "line_end": 449,
+   "evidence": "            self.KonfAICoreWidget.layout().insertWidget(1, tab_widget)\n        else:\n            # Single app case: directly insert widget into layout\n            app = apps[0]\n            self.KonfAICoreWidget.layout().insertWidget(1, app)",
+   "explanation": "KonfAICoreWidget has no attribute `KonfAICoreWidget` (the .ui widget is only reachable through `self.ui`/`self.layout()`), so register_apps raises AttributeError. KonfAI.py:162 calls register_apps([prediction_widget]) during setup, so the app panel is never inserted and the module's main UI fails to build; the same call is the documented entry point for sister extensions (README lines 172-181).",
+   "suggestion": "Use `self.layout().insertWidget(1, ...)` (or the stored ui_widget) instead of `self.KonfAICoreWidget.layout()`.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Run failures are swallowed with print() instead of being shown to the user",
+   "file": "KonfAI/KonfAILib/widgets/app_template.py",
+   "line_start": 267,
+   "line_end": 272,
+   "evidence": "            try:\n                function(remote_server, device)\n            except Exception as e:\n                # Log the exception for debugging and reset running state\n                print(e)\n                self.set_running(False)",
+   "explanation": "Any exception raised while preparing a run (e.g. missing input node, sitk write failure, konfai import error) is only printed to the Python console; the GUI log panel and the user see nothing and the progress bar stays at 0. Users cannot tell why Run did nothing.",
+   "suggestion": "Forward the exception to the log panel and/or slicer.util.errorDisplay with the traceback.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "eval() on an internal parameter string",
+   "file": "KonfAI/KonfAILib/widgets/app_template.py",
+   "line_start": 197,
+   "line_end": 202,
+   "evidence": "            name, host, port, ok = self._parameter_node.GetParameter(\"RemoteServer\").split(\"|\")\n            return RemoteServer(name, host, port) if host != \"None\" else None, eval(ok)",
+   "explanation": "The flagged eval() only evaluates the 'ok' field of the module's own parameter node, which the code writes as 'True'/'False' (core_widget.py:349, 378; app_template.py:242). It is not reachable from files users share or from network data, so it is not a code-execution path — but it is unnecessary and would become dangerous if the parameter format ever changed.",
+   "suggestion": "Replace with `ok == \"True\"`.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "App folder deletion uses a path derived from the app object",
+   "file": "KonfAI/KonfAILib/widgets/panels/selection.py",
+   "line_start": 375,
+   "line_end": 383,
+   "evidence": "        if chk.isChecked():\n            if isinstance(app, LocalAppRepositoryFromDirectory):\n                try:\n                    shutil.rmtree(app.get_name())",
+   "explanation": "The 'Also delete the folder from disk' option removes `app.get_name()` relative to the process working directory rather than the absolute folder the user picked when adding the app. If the name is relative (or the CWD differs), the wrong directory could be removed; the user is warned, but the target is not shown before deletion.",
+   "suggestion": "Delete the absolute app directory (e.g. `app._app_directory / app._app_name`), show that path in the confirmation dialog, and refuse paths outside the user's chosen parent.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry tracks the moving 'main' branch",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The catalog entry uses scm_revision 'main' while this review covers commit 67776b1a948593e52745d21ae718b86bc20cce13; the approval therefore covers only the reviewed source, and later commits are unreviewed. Branch references are supported by policy, so this is informational.",
+   "suggestion": "Optionally pin a tag or commit for reproducible builds.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer for AI outputs",
+   "file": "README.md",
+   "line_start": 10,
+   "line_end": 10,
+   "evidence": "**SlicerKonfAI** runs **KonfAI Apps** inside 3D Slicer: published deep learning workflows for **segmentation**, **synthetic CT** and **registration**, packaged with their weights and their inference, evaluation and uncertainty configurations.",
+   "explanation": "The module produces segmentations and synthetic CT from deep-learning models but neither the README nor the module help text states that results are for research use and must not be used for clinical decisions without validation.",
+   "suggestion": "Add a short research-use-only disclaimer to the README and the module help text.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The external `konfai-apps`, `konfai`, `konfai-studio` and `huggingface_hub` packages (PyPI) and the Hugging Face app repositories/weights were not available for inspection; their dependency metadata (whether they pull torch or pin Slicer-bundled packages) is unknown.",
+  "The three MP4 videos and the PNG/JPG screenshots were not readable (binary/large).",
+  "The .ui files were only partially inspected (widget names in KonfAICore.ui); the other five .ui files were not read in full.",
+  "The `konfai-studio` local web server on 127.0.0.1:8730 and the `claude` CLI it launches were not inspected; only the launcher code in core_widget.py was reviewed.",
+  "No build or runtime test was performed; the register_apps AttributeError and the missing icons are from static reading only.",
+  "The exact commit 67776b1a948593e52745d21ae718b86bc20cce13 could not be verified against the repository; the files reviewed are those provided."
+ ],
+ "questions_for_author": [
+  "Why does install_konfai() run on every module enter() and pin konfai-apps to the latest PyPI version, and why does the repair path reinstall unpinned numpy/requests/tqdm into Slicer's Python?",
+  "Is `self.KonfAICoreWidget.layout()` in register_apps intentional, or should it be `self.layout()`? As written, KonfAI.py setup() would raise AttributeError.",
+  "Should studio.png and the task_*.png icons be added to MODULE_PYTHON_RESOURCES so they exist in an installed build?",
+  "What does the `claude` CLI launched by KonfAI Studio do with the user's data, and is that disclosed to the user before the Studio server starts?"
+ ]
+}

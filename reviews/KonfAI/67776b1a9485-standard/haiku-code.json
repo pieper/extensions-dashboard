@@ -1,0 +1,124 @@
+{
+ "purpose": "SlicerKonfAI is a 3D Slicer module that runs KonfAI Apps (segmentation, synthetic CT, registration, evaluation and uncertainty) on volumes in the scene. It fetches apps from Hugging Face or local folders and can run them locally or on a remote KonfAI server, for researchers and clinical-research users of Slicer.",
+ "summary": "The module is a readable Slicer wrapper that shells out to the konfai-apps CLI, with no telemetry seen and remote tokens kept in keyring. However, selection.py:396-461 and app_template.py:200 contain a code-execution path: `eval(ok)` runs on a value read from the scene's parameter node, so a crafted shared scene can run Python when the module is opened. The Apache-2.0 license is present. Other issues are runtime pip installs of konfai-apps/konfai-studio, an optional rmtree of a local app folder whose path is unverified, and a missing studio.png in the CMake resource list. The extension needs fixes before it is offered to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "I read app_template.py get_remote_server, which calls eval() on the fourth '|' field of the RemoteServer parameter-node string. That string lives in the MRML scene and is therefore loaded from user-shared .mrb files. Selection panel populate_apps calls get_remote_server on first enter. I also checked for eval/exec/pickle/torch.load/shell=True across the repository and found only this eval. Other safety items (pip installs, Studio local server, PyPI queries) are lower severity."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "dependencies.py installs konfai-apps via pip at runtime on module enter (install_package, with a user prompt) and force-reinstalls it with --no-deps, then installs unpinned tqdm/numpy/ruamel.yaml/psutil/tensorboard/lxml/h5py/requests/huggingface_hub (lines 152-156). I could not verify whether konfai-apps pulls torch from PyPI. PyTorch is correctly required via SlicerPyTorch (install_torch, dependencies.py:49-70)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "I compared KonfAI/CMakeLists.txt MODULE_PYTHON_SCRIPTS with the file list and every listed Python file exists. MODULE_PYTHON_RESOURCES omits Icons/studio.png, which core_widget.py:136 loads via resource_path. EXTENSION_DEPENDS is \"NA\" and there is no catalog entry to compare. The catalog entry was not provided, so I could not check its revision or build_dependencies."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the Apache License 2.0 text at the repository root, which permits distribution. I did not inspect the licenses of the Hugging Face app models (for example VBoussot/TotalSegmentator-KonfAI), which the module downloads on demand; those terms are unverified."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Inference and evaluation are run in a QProcess off the GUI thread and report progress. Errors are surfaced to the log. Problems found: the eval() bug above; selection.py:378 runs shutil.rmtree(app.get_name()) on a name string, not a verified absolute path, behind an opt-in checkbox; and inference.py:1001-1011 and the extra-output handling have unguarded loops."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a helpText, acknowledgement with citation, tutorial screenshots, and a contract test (KonfAIApiContractTest.py) that mostly checks imports and signatures rather than behaviour. No README or clinical-use disclaimer was in the file list. It overlaps with the KonfAI CLI and Studio by design."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "eval() on a scene-stored parameter string executes arbitrary Python when a shared scene is opened",
+   "file": "KonfAI/KonfAILib/widgets/app_template.py",
+   "line_start": 197,
+   "line_end": 202,
+   "evidence": "def get_remote_server(self) -> tuple[RemoteServer | None, bool]:\n        if self._parameter_node is not None and self._parameter_node.GetParameter(\"RemoteServer\") != \"None|True\":\n            name, host, port, ok = self._parameter_node.GetParameter(\"RemoteServer\").split(\"|\")\n            return RemoteServer(name, host, port) if host != \"None\" else None, eval(ok)",
+   "explanation": "The RemoteServer parameter is a string stored in the MRML parameter node, so it persists in .mrb scene files that users share. A crafted value whose last '|' field is a Python expression (for example __import__('os').system(...)) is passed to eval() when get_remote_server runs. That happens from selection.py populate_apps (via AppTemplate.enter) and from on_run_button, so simply opening the KonfAI module in a malicious scene can run code with the user's privileges. The legitimate values are only 'True' or 'False'. Replace eval(ok) with a comparison such as ok == 'True'.",
+   "suggestion": "Replace eval(ok) with `ok.strip().lower() == \"true\"`, validate the remaining fields, and add a test for a malicious RemoteServer parameter value.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Unauthenticated localhost POST /api/quit on the Studio server",
+   "file": "KonfAI/KonfAILib/widgets/core_widget.py",
+   "line_start": 180,
+   "line_end": 183,
+   "evidence": "urllib.request.urlopen(\n                urllib.request.Request(\"http://127.0.0.1:8730/api/quit\", method=\"POST\"), timeout=3",
+   "explanation": "The Studio server on 127.0.0.1:8730 is stopped by a POST with no token. Any local process, and possibly a browser page via a cross-site POST, can stop it. The impact is a denial of service on a local tool and no data exposure.",
+   "suggestion": "Document the endpoint's trust model, or require a per-session token from the Studio server.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Runtime pip installs of konfai-apps and unpinned dependencies into Slicer's Python",
+   "file": "KonfAI/KonfAILib/logic/dependencies.py",
+   "line_start": 152,
+   "line_end": 156,
+   "evidence": "slicer.util.pip_install(f\"--upgrade --force-reinstall --no-deps konfai-apps=={latest}\")\n            slicer.util.pip_install(\n                \"tqdm numpy ruamel.yaml psutil tensorboard lxml h5py nvidia-ml-py requests huggingface_hub\"",
+   "explanation": "Packages are installed into Slicer's shared environment on module enter, after a user prompt. konfai-apps is force-reinstalled, and unpinned packages are installed, including numpy and requests, which Slicer bundles. Depending on the konfai-apps dependency tree, this can pull a torch from PyPI instead of through SlicerPyTorch. I could not verify the konfai-apps dependency metadata.",
+   "suggestion": "Confirm that konfai-apps does not declare torch. Install only what is missing, respect Slicer-bundled versions with constraints, and avoid --force-reinstall of shared packages.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Deleting a local app folder uses the raw app name instead of its verified path",
+   "file": "KonfAI/KonfAILib/widgets/panels/selection.py",
+   "line_start": 375,
+   "line_end": 378,
+   "evidence": "if chk.isChecked():\n              if isinstance(app, LocalAppRepositoryFromDirectory):\n                  try:\n                      shutil.rmtree(app.get_name())",
+   "explanation": "The delete is opt-in through a checkbox, but it calls rmtree on app.get_name(). If that value is a relative name, the deletion targets a folder relative to the working directory, not the app's actual folder. Unverified because the repository code is not in the review. Deleting the wrong user directory would be destructive.",
+   "suggestion": "Delete the folder the app object actually resolved (for example its stored path), confirm the resolved path is inside the chosen parent, and show that path in the confirmation dialog.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "studio.png referenced in code but not listed in CMake resources",
+   "file": "KonfAI/KonfAILib/widgets/core_widget.py",
+   "line_start": 136,
+   "line_end": 136,
+   "evidence": "self.ui.studioButton.setIcon(QIcon(resource_path(\"Icons/studio.png\")))",
+   "explanation": "KonfAI/CMakeLists.txt lists only download, folder, gear, KonfAI.png and refresh under MODULE_PYTHON_RESOURCES. Without studio.png in the install list the Studio button icon will be missing in installed builds. The code still runs.",
+   "suggestion": "Add Resources/Icons/studio.png to MODULE_PYTHON_RESOURCES if the file exists.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Tests are mostly import and signature checks; no README or clinical disclaimer",
+   "file": "KonfAI/Testing/Python/KonfAIApiContractTest.py",
+   "line_start": 47,
+   "line_end": 60,
+   "evidence": "class KonfAIApiContractTest(unittest.TestCase):\n    def test_public_imports(self):",
+   "explanation": "The tests do not exercise inference, evaluation or remote behaviour. The repository file list shows no README. Medical-imaging tools typically need a research-use disclaimer and documentation.",
+   "suggestion": "Add a README with installation, the supported apps, and a research-use disclaimer. Add a smoke test on sample data if feasible.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry (JSON), so scm_url, scm_revision, build_dependencies and EXTENSION_DEPENDS matching were not checked.",
+  "The upstream konfai and konfai-apps packages, including their dependency metadata (torch, network calls, telemetry) and their licenses.",
+  "Hugging Face app models and their licenses.",
+  "The full selection.py beyond line 560 and the remainder of inference.py past the lines I read; the Studio server and the PyPI/HF network paths were only read, not traced further.",
+  "The Icons and UI .ui files and the screenshot binaries were not inspected.",
+  "No build, install or run was performed; all findings come from reading the repository files."
+ ],
+ "questions_for_author": [
+  "Why is eval() used for the fourth RemoteServer field, and can it be replaced with a string comparison?",
+  "Does konfai-apps or konfai declare torch as a dependency? If so, how is it prevented from being installed from PyPI?",
+  "What does LocalAppRepositoryFromDirectory.get_name() return? Is it an absolute path?"
+ ]
+}

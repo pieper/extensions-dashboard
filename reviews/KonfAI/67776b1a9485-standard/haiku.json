@@ -1,0 +1,141 @@
+{
+ "purpose": "SlicerKonfAI is a Slicer module that runs KonfAI Apps (segmentation, synthetic CT, registration) from Hugging Face or local folders on the scene's volumes, with evaluation, uncertainty estimation, and local or remote GPU execution. It is aimed at medical-imaging researchers who want to run pretrained KonfAI pipelines inside Slicer.",
+ "summary": "The repo is a clean Apache-2.0 scripted module with CMake that lists all the Python files I checked. The main blocker is `get_remote_server()` in app_template.py, which calls `eval()` on a value read from the scene's parameter node. A crafted or shared MRML scene could then run arbitrary Python when the module is opened. Secondary concerns: unpinned package installs that can change Slicer's shared Python environment, a bearer token sent over plain HTTP by default, and a Studio server that outlives Slicer. I could not read the konfai/konfai-apps runtime, which loads model checkpoints, so that part is unverified.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "Inspected app_template.py get_remote_server(), which runs eval() on the fourth field of a parameter-node string that is saved with the MRML scene. Also inspected core_widget.py (Studio launcher, detached server on 127.0.0.1:8730), servers.py (keyring/token handling) and the cli_args path. The eval path is reachable from opening a shared scene and is a blocking safety issue until replaced with a boolean parse."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Inspected dependencies.py install_konfai() and install_package(). The repair path runs an unpinned pip install of numpy, requests, tqdm, ruamel.yaml, tensorboard and others into Slicer's shared Python. servers.py and core_widget.py install keyring and konfai-studio silently or on a prompt. Installs are mostly user-prompted, but they can change packages Slicer bundles."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "Checked CMakeLists.txt and KonfAI/CMakeLists.txt: every Python file under KonfAILib is listed and EXTENSION_DEPENDS is NA, matching the empty build_dependencies. core_widget.py loads Icons/studio.png and helpers.py loads task_*.png, but neither appears in MODULE_PYTHON_RESOURCES, so those icons may not be installed. The submitted tree was not built."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the full Apache License 2.0 text, and source headers say Apache-2.0. I did not check the licenses of the Hugging Face model weights that the default apps download, nor the README and TUTORIAL terms."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected process.py, app_template.py, qa.py and selection.py. Long runs go through QProcess with progress parsing, and failures are reported to the log. The eval() misuse is covered under safety. Minor issues: the remote token is passed as a --token argv entry (visible to other local users), and the remote_server.py keyring key is not tied to the scene."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Checked the README/TUTORIAL file list, the tutorial screenshots, and KonfAIApiContractTest.py as referenced from CMake (its contents were not included). Usage docs and screenshots exist. Test coverage is a single API-facade test. I did not read the README content, so clinical disclaimers and model validation are unverified."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "eval() on a scene-stored parameter string enables code execution when a shared scene is opened",
+   "file": "KonfAI/KonfAILib/widgets/app_template.py",
+   "line_start": 198,
+   "line_end": 200,
+   "evidence": "if self._parameter_node is not None and self._parameter_node.GetParameter(\"RemoteServer\") != \"None|True\":\n    name, host, port, ok = self._parameter_node.GetParameter(\"RemoteServer\").split(\"|\")\n    return RemoteServer(name, host, port) if host != \"None\" else None, eval(ok)",
+   "explanation": "GetParameter(\"RemoteServer\") reads a string from the module's parameter node. That node is part of the MRML scene, so it is saved in .mrb files and can be supplied by anyone who shares a scene. split(\"|\") accepts any fourth field, and eval(ok) executes it. get_remote_server() runs from AppTemplateWidget.on_run_button and from KonfAIAppSelectionPanel.on_app_selected (selection.py line 267, reached from the enter() path). A user who opens a crafted scene and then opens the KonfAI module would run attacker-chosen Python in Slicer. The code only needs to compare against the strings \"True\"/\"False\".",
+   "suggestion": "Replace eval(ok) with an explicit parse, e.g. ok == \"True\", and validate that name/host/port are well formed. Do not eval any value read from the scene.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip install of shared dependencies during konfai-apps repair",
+   "file": "KonfAI/KonfAILib/logic/dependencies.py",
+   "line_start": 154,
+   "line_end": 156,
+   "evidence": "slicer.util.pip_install(\n    \"tqdm numpy ruamel.yaml psutil tensorboard lxml h5py nvidia-ml-py requests huggingface_hub\"\n)",
+   "explanation": "This runs after the user confirms a repair. It installs unpinned versions of packages that Slicer bundles (numpy, requests) and other shared libraries into Slicer's own Python. That can change or downgrade what other extensions and Slicer itself rely on. The same applies to install_package, which pins only the konfai-apps version and not its runtime dependencies.",
+   "suggestion": "Install only what is missing and never upgrade Slicer-bundled packages. Or use the SlicerPyTorch/NNUNet-style approach and constrain dependencies with the versions Slicer ships.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "keyring is installed silently at runtime in two places",
+   "file": "KonfAI/KonfAILib/logic/servers.py",
+   "line_start": 58,
+   "line_end": 62,
+   "evidence": "try:\n    import keyring\nexcept ImportError:\n    slicer.util.pip_install(\"keyring\")",
+   "explanation": "RemoteServer.__init__ installs keyring without asking the user. dialogs/remote_server.py lines 150-154 do the same. The install is not a large download and is not user-visible, but it still changes the shared environment without consent.",
+   "suggestion": "Ask the user before installing, or declare keyring as a dependency alongside konfai-apps.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Bearer token sent over plain HTTP by default and passed on the command line",
+   "file": "KonfAI/KonfAILib/logic/servers.py",
+   "line_start": 55,
+   "line_end": 57,
+   "evidence": "stored = stored_servers().get(name, {}) if https is None else {}\nself.https = bool(stored.get(\"https\", False)) if https is None else https",
+   "explanation": "HTTPS defaults to False, so the Authorization: Bearer token and the image data travel unencrypted unless the user ticks HTTPS. cli_args() also passes the token as an argv entry (`--token`), where other local users can see it in the process list. Both are user-configured, so this is a weakness rather than a backdoor.",
+   "suggestion": "Default to HTTPS for non-loopback hosts and warn when a token is used over HTTP. Pass the token through an environment variable or a file with restricted permissions.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Detached Studio server on loopback outlives Slicer; auto-installs konfai-studio",
+   "file": "KonfAI/KonfAILib/widgets/core_widget.py",
+   "line_start": 300,
+   "line_end": 307,
+   "evidence": "subprocess.Popen(  # noqa: S603 - launching the user's own CLI, detached on purpose\n    [executable],\n    env=self._studio_env(executable),",
+   "explanation": "After the user confirms, the module starts konfai-studio, which listens on 127.0.0.1:8730 and keeps running after Slicer exits. The prompt discloses this, and the listener is bound to loopback. Its lifecycle and authentication were not checked. The Install path also runs pip_install('konfai-studio') after a prompt.",
+   "suggestion": "Confirm the Studio server's authentication and bind address, and document how to stop it.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Model checkpoints from Hugging Face are deserialized by konfai-apps (not verified)",
+   "file": "KonfAI/KonfAI.py",
+   "line_start": 152,
+   "line_end": 161,
+   "evidence": "\"VBoussot/ImpactSynth\",\n\"VBoussot/MRSegmentator-KonfAI\",\n\"VBoussot/TotalSegmentator-KonfAI\",",
+   "explanation": "The default apps come from a single author's Hugging Face repositories, and each app ships .pt weights and YAML configs that konfai-apps loads and runs. The weights are probably loaded with torch.load, which is pickle-based. I did not inspect konfai-apps, so I cannot say whether this is a concrete risk. The user must trust those repos.",
+   "suggestion": "Document the trust model for app repositories, and pin revisions or verify checksums for defaults.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Icons loaded at runtime may be missing from the CMake resource list",
+   "file": "KonfAI/CMakeLists.txt",
+   "line_start": 32,
+   "line_end": 45,
+   "evidence": "Resources/Icons/download.png\nResources/Icons/folder.png\nResources/Icons/gear.png\nResources/Icons/${MODULE_NAME}.png\nResources/Icons/refresh.png",
+   "explanation": "core_widget.py loads Icons/studio.png, and helpers.py loads Icons/task_<name>.png. Neither file is in this list, so a CMake install may omit them, and the UI would show blank icons. I could not confirm the file contents of Resources/Icons.",
+   "suggestion": "Add studio.png and the task_*.png icons to MODULE_PYTHON_RESOURCES.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "konfai and konfai-apps source (the app runtime, model loading, and the app.json handling that runs the YAML pipelines). Their safety properties are unverified.",
+  "KonfAI/KonfAILib/widgets/panels/selection.py beyond the first ~400 lines, including the add/remove local app code and the HF download path.",
+  "KonfAI/KonfAILib/widgets/panels/inference.py beyond line 400, including the parameter-override dialog.",
+  "The contents of KonfAI/Testing/Python (KonfAIApiContractTest.py) and the Resources/UI files.",
+  "README.md and TUTORIAL.md content: clinical-use disclaimer, model provenance and licensing of the downloaded weights.",
+  "The screenshot videos, which were not readable.",
+  "Whether Resources/Icons/studio.png and task_*.png exist in the repo.",
+  "The source repository at the pinned commit. The catalog uses scm_revision \"main\", so I could not confirm the exact revision reviewed.",
+  "No build, install, or run was attempted."
+ ],
+ "questions_for_author": [
+  "Why does get_remote_server() use eval(ok) rather than a comparison with \"True\"? Could the RemoteServer parameter be written into a scene by any path other than the module itself?",
+  "Does the repair path (dependencies.py line 154) need to upgrade numpy, requests and the other listed packages, or can it install only what is missing?",
+  "Should the default for HTTPS be on for remote servers, and should the token be passed without argv?",
+  "Are studio.png and the task_*.png icons included in the build?"
+ ]
+}
