@@ -1,0 +1,124 @@
+{
+ "purpose": "EasyClip is a Slicer scripted module that clips one or more 3D surface models with user-placed planes defined by the slice views, and can save and reload those plane matrices for reuse on other models. It is aimed at orthodontic and craniofacial researchers working with surface models.",
+ "summary": "The code is small, with no network access, package installation, or startup side effects in the shipped module, and the Apache-2.0 license is clear. The main concern is readPlaneFunction, which unpickles a user-selected file, and this is the rubric's literal example of unsafe deserialization. A Python 2 `unicode` reference in byteify can raise NameError under Python 3 during landmark handling. The module's own help text says it is alpha and 'can't be used for the moment'. The catalog entry tracks the branch `master`, so the reviewed commit is not pinned. I inspected the full EasyClip.py, the catalog entry, and the CMake files, but not the .ui file or the remote repository.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "EasyClip/EasyClip.py:541 calls `pickle.load(fileObj)` on a file the user picks for a plane reload, so a shared plane file can run arbitrary code on load. The eval at line 56 uses a hardcoded module name and is harmless. The HTTP download at line 591 is only in the self-test at lines 589-601. I inspected all of EasyClip.py and the CMake files."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I found no pip installs, no import-time package changes, no sys.path edits, and no global warning or logging changes in EasyClip.py or the CMake files. Module imports are limited to vtk, qt, ctk, slicer, numpy, pickle, and json."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "EasyClip/CMakeLists.txt installs EasyClip.py, Resources/Icons/EasyClip.png, and Resources/UI/EasyClip.ui, and the icon file exists in the listing. The catalog uses scm_revision 'master', a moving branch, so the reviewed commit is not pinned. The catalog's 'Shape Analysis' category differs from the module's 'Surface Models'. I did not verify the remote revision."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full Apache License 2.0 text, which permits redistribution. The README points to it. No bundled third-party models or data are shipped."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "EasyClip/EasyClip.py:568 uses `unicode`, which does not exist in Python 3, in byteify, and decodeJSON (line 560) calls it on every landmark description. Line 541 also opens files without `with`. UndoButtonClicked (lines 228-233) uses self.modelIDdict, which is never initialized in setup. The clipping logic runs on the GUI thread with no progress reporting."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "The help text at EasyClip.py:24-25 says 'This is an alpha version of the module. It can't be used for the moment.' The only test (lines 583-651) is a manual download-based smoke test, and the generic tests are commented out in EasyClip/Testing/Python/CMakeLists.txt. The README is 317 bytes and has no tutorial or sample data."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "Plane reload unpickles a user-selected file, which allows code execution from shared plane files",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 535,
+   "line_end": 541,
+   "evidence": "    def readPlaneFunction(self):\n        filename = qt.QFileDialog.getOpenFileName(self.interface.parent, \"Open file\")\n        ...\n            tempDictionary = pickle.load(fileObj)",
+   "explanation": "pickle.load executes arbitrary code embedded in the file. The module's stated workflow is that planes 'can be saved to be reused', so users are expected to open plane files that others send them. A crafted file would run with the user's privileges as soon as it is opened. The file should instead be stored as JSON or another data-only format, or the loader should check its structure before use.",
+   "suggestion": "Replace pickle with json for save and load, and validate the loaded structure (4x4 numeric lists under the keys Red, Yellow, Green). Use a `with` block when opening files.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Python 2 `unicode` name in byteify breaks landmark JSON decoding under Python 3",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 557,
+   "line_end": 571,
+   "evidence": "        elif isinstance(input, unicode):\n            return input.encode('utf-8')",
+   "explanation": "Slicer runs on Python 3, where `unicode` is undefined. decodeJSON calls byteify on every parsed value, so any string inside a landmarkDescription (for example 'landmarkLabel') reaches this branch and raises NameError. That aborts enter() (line 175), clipping's unprojectLandmarks (line 512), and the other callers. The bug was most likely left from porting Python 2 code.",
+   "suggestion": "Remove byteify. json.loads already returns str on Python 3.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Undo can reference an attribute that is never initialized",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 231,
+   "line_end": 233,
+   "evidence": "        for key,value in self.modelIDdict.items():\n            fidList = slicer.mrmlScene.GetNodeByID(key)\n            fidList.SetAttribute(\"connectedModelID\", value)",
+   "explanation": "self.modelIDdict is set only in ClippingButtonClicked (line 340), not in setup(). Undo is disabled until clipping runs, so this is unlikely to fail in practice, but it is fragile. The Undo path also writes to nodes that may have been removed since clipping.",
+   "suggestion": "Initialize self.modelIDdict in setup() alongside the other dictionaries, and check node existence before SetAttribute.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Automatic check: eval of a module path and plain-HTTP test download",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 55,
+   "line_end": 56,
+   "evidence": "        moduleName = 'EasyClip'\n        scriptedModulesPath = eval('slicer.modules.%s.path' % moduleName.lower())",
+   "explanation": "The eval input is a hardcoded string with no user input, so it is a harmless but unnecessary use that looks like a copy-paste pattern. It is not a code-injection path. The plain-HTTP download at line 591 (http://slicer.kitware.com/midas3/download?items=167065) runs only in the self-test, which downloads an unauthenticated model over HTTP with no checksum. This is not reached during normal module use.",
+   "suggestion": "Use getattr(slicer.modules, moduleName.lower()).path, and switch the test download to HTTPS with a checksum.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "major",
+   "title": "Module self-describes as alpha and unusable",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 19,
+   "line_end": 26,
+   "evidence": "        This is an alpha version of the module.\n        It can't be used for the moment.",
+   "explanation": "The module is published with a help text that says it cannot be used, and the catalog tier is 3 (community supported). Users who read the help will be discouraged from using it, and the catalog listing overstates its maturity.",
+   "suggestion": "Either update the help text and tier to match the module's actual state, or fix the known bugs before publishing.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog tracks a moving branch rather than a pinned revision",
+   "file": "EasyClip.json",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "  \"scm_revision\": \"master\",",
+   "explanation": "The entry points to the master branch, so the code that users install can change without a catalog update. The reviewed commit in the task header (a3fe2ed6...) is not what the index will build. This is a reproducibility issue, not a blocker.",
+   "suggestion": "Pin scm_revision to a reviewed commit hash.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "EasyClip/Resources/UI/EasyClip.ui (layout only; widget objectNames used by logic.get were not cross-checked).",
+  "The remote repository at scm_revision 'master' and whether it matches commit a3fe2ed6773a7212bf1c40cd198cace22a3c7e1b.",
+  "Whether the Slicer build of the catalog entry (build_dependencies empty, no PyTorch or pip usage) loads in current Slicer; I did not run it.",
+  "Whether the remote model URL http://slicer.kitware.com/midas3/... still serves the file, and its content.",
+  "Whether the plane-reload pickle issue is reachable in practice; this depends on how users share plane files.",
+  "No CI results or test runs were available."
+ ],
+ "questions_for_author": [
+  "Can the plane save/load format be changed from pickle to JSON, so that shared plane files are data-only?",
+  "Is the module intended for production use, given the help text that says it cannot be used yet?",
+  "Which commit should the catalog pin to?"
+ ]
+}

@@ -1,0 +1,97 @@
+{
+ "purpose": "Simulates respiratory lung motion, cardiac heart motion, or both from a chest CT in 3D Slicer, and exports Slicer models to OpenUSD for NVIDIA Omniverse, using the MONAI-Physio package. It is intended for imaging and simulation researchers with a CUDA GPU.",
+ "summary": "I found no malicious or concealed behavior. Network access and installs happen only after explicit user confirmation, the sys.path change is guarded and benign, and the code is Apache-2.0. The main concern is the environment: setup can replace PyTorch through a pip fallback on download.pytorch.org with exact version pins, and the catalog points at a moving branch (`main`) rather than a pinned revision. Licensing of the downloaded NV-Segment-CTMR and TotalSegmentator models is non-commercial, and the README states this. I did not run anything, and I did not read the full worker scripts or the docs.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected MONAIPhysioExportUSD.py, helper.py, runtime.py, MONAIPhysioSimulation.py and the worker subprocess calls. Installs and downloads require a user click and confirmation dialog; the TotalSegmentator license number is passed via environment variable, not the command line. No eval, pickle or obfuscation seen. Residual risk is from downloaded binary wheels and models that I could not audit."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "runtime.py install_torch replaces Slicer's torch with exact pins (e.g. `f\"torch=={version}\"`) and, when PyTorchUtils is absent, falls back to `pip_install` with `--extra-index-url https://download.pytorch.org/whl/{backend}`. This is the pattern the index policy asks to avoid outside the PyTorch extension. The action is user-initiated and confirmed, but it still alters Slicer's shared environment. The sys.path append in MONAIPhysioSimulation.py is guarded and benign."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMake lists every MONAIPhysioLib file imported by the modules (MONAIPhysioExportUSD/CMakeLists.txt lines 5-16). MONAIPhysioSimulation imports MONAIPhysioLib from the sibling module and has no explicit dependency declared on it. The catalog entry uses scm_revision \"main\" and build_dependencies [] even though the code uses PyTorchUtils optionally. The entry was not fetched, so the revision was not verified."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE.txt is Apache 2.0 and NOTICE.txt is present. The README (lines 22-26, 232, 303) states that NV-Segment-CTMR weights are non-commercial research only and that TotalSegmentator heartchambers_highres needs a free academic, non-commercial license. These are disclosed, and the extension does not bundle those weights. I did not check the licenses of the pinned monai-physio package or the torch-scatter release wheel."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Code uses worker subprocesses with PROGRESS parsing, cancel handling, temp-dir cleanup, error dialogs and a parameter-node-like QSettings approach. Observers are removed in cleanup(). Some paths are heuristic (e.g. totalsegmentator_license_set reads config.json). I did not trace every worker path."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The README (about 430 lines), docs/VALIDATION.md and a Slicer-driven validation script (tools/slicer_validation.py) plus unit tests in tests/ are present. Clinical use is marked as research in the LICENSE Slicer text. Tier 1 is appropriate for an experimental, GPU-dependent tool."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "PyTorch installed by pip from download.pytorch.org with exact pins when PyTorch extension is absent",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 208,
+   "line_end": 215,
+   "evidence": "index = [\"--extra-index-url\", f\"https://download.pytorch.org/whl/{backend}\"]\n        local = [f\"torch=={version}+{backend}\", f\"torchvision=={torchvision}+{backend}\"]\n        for extra in (forced, []):\n            slicer.util.pip_install([*local, *index, *extra])",
+   "explanation": "Without the PyTorch extension, the setup button force-reinstalls torch and torchvision from a PyTorch index with exact pins into Slicer's shared Python, and then with --no-deps. This affects every Slicer extension in that installation. The user does confirm first (runtime.py lines 339-345), so this is not a covert action, but it is the pattern the index policy requires changes for.",
+   "suggestion": "Require the PyTorch extension (add PyTorchUtils to build_dependencies and EXTENSION_DEPENDS) and remove the raw pip/index fallback. Or state clearly in the dialog that Slicer's shared PyTorch will be replaced.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks branch 'main' and does not declare PyTorchUtils",
+   "file": "ExtensionsIndex/MONAIPhysio.json",
+   "line_start": 1,
+   "line_end": 10,
+   "evidence": "\"build_dependencies\": [],\n  \"scm_revision\": \"main\",",
+   "explanation": "A moving branch means the indexed build is not a reviewed revision, and the entry's build_dependencies do not reflect the optional PyTorchUtils use in runtime.py. Users building from the index get whatever main contains at build time.",
+   "suggestion": "Pin scm_revision to the reviewed commit (2d7130b7...). Add PyTorchUtils to build_dependencies if it is intended to be required.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path appended at module import",
+   "file": "MONAIPhysioSimulation/MONAIPhysioSimulation.py",
+   "line_start": 26,
+   "line_end": 28,
+   "evidence": "_SIBLING = Path(__file__).resolve().parent.parent / \"MONAIPhysioExportUSD\"\nif _SIBLING.is_dir() and str(_SIBLING) not in sys.path:\n    sys.path.append(str(_SIBLING))",
+   "explanation": "This is the mechanical check flagged. The path is specific to this extension, appended (not prepended), and guarded, so it cannot shadow other packages. It is a benign, necessary change for the shared MONAIPhysioLib import, and it is not concealed.",
+   "suggestion": "Optional: document the side effect, or install MONAIPhysioLib as a package to avoid the sys.path change.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "TotalSegmentator license number sent to TotalSegmentator backend",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/cardiac_simulation_worker.py",
+   "line_start": 185,
+   "line_end": 193,
+   "evidence": "segmenter.set_has_academic_license(\n            True, license_number=os.environ.get(LICENSE_ENVIRONMENT)\n        )",
+   "explanation": "The user-entered license key is sent over the network to TotalSegmentator's license check and may be stored in ~/.totalsegmentator/config.json. The field is optional and its purpose is explained in the UI tooltip and README, so this is disclosed and opt-in. It is noted because the tooltip says 'It is not saved by this module'.",
+   "suggestion": "Mention the network transmission of the key in the module help text.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "I did not resolve the scm_url or verify commit 2d7130b7 or the 'main' branch contents beyond the supplied files.",
+  "I did not read the full export_worker.py, respiratory_simulation_worker.py, combined_simulation_worker.py, or cardiac_simulation_worker.py bodies; only excerpts.",
+  "I did not verify the external torch-scatter release wheel, the sample-data checksums, the monai-physio package on PyPI, or its license.",
+  "I did not check the PyTorchUtils extension path or CI results.",
+  "The docs (VALIDATION.md, PUBLISH_GITHUB.md, SLICER_SUBMISSION.md) and the binary icon/screenshot assets were not read."
+ ],
+ "questions_for_author": [
+  "Why is scm_revision 'main' in the catalog entry rather than a pinned, reviewed commit?",
+  "Should PyTorchUtils be a declared build dependency, and is the raw pip fallback for PyTorch still needed?",
+  "Does the 'Nothing else is downloaded or sent' claim in the help text account for the TotalSegmentator license check and Hugging Face downloads?"
+ ]
+}

@@ -1,0 +1,150 @@
+{
+ "purpose": "MHubRunner lets a Slicer user browse the MHub.ai model catalog, pull model Docker images, run them on a selected volume (exported to DICOM in a temp folder), and load the resulting DICOM SEG/JSON/CSV outputs back into the scene with run manifests. It targets researchers who want containerized medical-imaging AI models inside 3D Slicer.",
+ "summary": "Reviewed the catalog entry, CMake files, LICENSE, README, the model-handler package and the main 5,274-line module. Safety looks reasonable: no pip installs, no eval/pickle, Docker runs with `--network=none`, subprocess calls use argument lists, and manifest/output path handling is carefully confined to the run directory. Main issues are packaging/hygiene: a committed `__pycache__/*.pyc`, committed `.DS_Store` files, sample-data registration referencing icons that are not shipped, and a `shell=True` file-open helper. MIT license permits distribution; model weights are pulled as Docker images from MHub.ai with per-model license display. No malicious or reviewer-targeted content found.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "No pip installs, no eval/exec/pickle, no telemetry; the only network call is a GET to https://mhub.ai/api/v2/models/detailed (MHubRunner.py:3458-3461) and Docker runs with --network=none (line 4666). Minor: openFile uses subprocess.run(['start','','file'], shell=True) (line 4492) and the module logs sys.path at debug level (line 521)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No package installation anywhere; heavy imports (requests, subprocess, pydicom, shutil) are inside functions. The only global side effect is a module-level logger handler added in _ensureLoggerConfigured (lines 1158-1166), which is scoped to this module's logger."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists lists all imported Python files including the generated build_info.py, and EXTENSION_DEPENDS matches build_dependencies (QuantitativeReporting). However a compiled MHubRunner/__pycache__/MRunner2.cpython-39.pyc and two .DS_Store files are committed, and registerSampleData references Resources/Icons/MHubRunner1.png and MHubRunner2.png which are not in the repository."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "MIT LICENSE (Copyright 2025 Leonard Nürnberg) permits redistribution of the extension. Model weights are not bundled; they are pulled as Docker images from MHub.ai and per-model model/weights licenses are shown in the UI (MHubRunner.py:3387-3403, 934-950)."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions with logic/widget separation, observers, and a parameter node; long Docker work runs through a QTimer-polled ProgressObserver. Minor issues: openFile's shell=True invocation, a leftover unused MHubRunnerParameterNode docstring/fields from the template, and sample-data registration pointing at missing thumbnails."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README documents requirements, usage steps and a UI screenshot, there are six registered Python unit tests under Testing/Python, and the module shows model licenses, GPU requirements and a clinical-use caution ('validate results independently before using them in research or clinical workflows')."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Compiled bytecode committed to the repository",
+   "file": "gitignore",
+   "line_start": 1,
+   "line_end": 3,
+   "evidence": "__pycache__/\n*.py[cod]\nnotes.md",
+   "explanation": "MHubRunner/__pycache__/MRunner2.cpython-39.pyc is committed even though .gitignore lists `__pycache__/` and `*.py[cod]`. It is stale bytecode for a module name (MRunner2) that no longer exists, so it is dead weight in the source tree and in the extension package; it is not imported by anything (CMakeLists only installs the listed .py files). Looks like an accidental commit, not concealment.",
+   "suggestion": "Remove MHubRunner/__pycache__/ from the repository (git rm -r --cached) and keep the existing .gitignore rule.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "macOS .DS_Store files committed",
+   "file": "DS_Store",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": ".DS_Store  (8196 bytes, binary)",
+   "explanation": "Two Finder metadata files (.DS_Store at the root and MHubRunner/.DS_Store) are committed. They carry no code but add noise and can leak local file names/paths of the author's machine.",
+   "suggestion": "Delete both .DS_Store files and add `.DS_Store` to .gitignore.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Sample data registration references icons that are not shipped",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 221,
+   "line_end": 221,
+   "evidence": "thumbnailFileName=os.path.join(iconsPath, 'MHubRunner1.png'),",
+   "explanation": "registerSampleData() registers two sample datasets with thumbnailFileName pointing at Resources/Icons/MHubRunner1.png and MHubRunner2.png, but the Resources/Icons listing contains no such files (only MHubRunner_icon_*, MRunner_*, Name.png and hi_* icons). The Sample Data module will therefore show missing thumbnails, and the registration is leftover template code that is unrelated to the extension's function.",
+   "suggestion": "Either ship the thumbnails or remove registerSampleData() and the startupCompleted connection at line 175.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "File-open helper uses shell=True",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 4491,
+   "line_end": 4492,
+   "evidence": "if sys.platform.startswith('win'):\n            subprocess.run(['start', '', file_path], shell=True)",
+   "explanation": "openFile() builds a shell command string for Windows: subprocess.run(['start', '', file_path], shell=True). With shell=True the list is joined into a command line, so a path containing shell metacharacters (e.g. `&`, `|`) would be interpreted by cmd.exe. The path comes from the run output directory the user chose, so the practical risk is low, but it is an avoidable injection surface. The method currently appears unused (the only call site is commented out at line 2546).",
+   "suggestion": "Use os.startfile(file_path) on Windows, or qt.QDesktopServices.openUrl(qt.QUrl.fromLocalFile(file_path)) as already done in _openOutputFolder (line 2622).",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Debug log writes the full Python sys.path",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 521,
+   "line_end": 521,
+   "evidence": "logger.debug(\"Python sys.path: %s\", sys.path)",
+   "explanation": "At debug log level the widget logs `logger.debug(\"Python sys.path: %s\", sys.path)`. This is only visible when the user selects DEBUG in the module's log-level combo box, and it stays in the local Slicer log; it is not transmitted anywhere. Informational only.",
+   "suggestion": "Drop the line or reduce it to the number of entries.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Automatic catalog fetch to mhub.ai on module open",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 3458,
+   "line_end": 3458,
+   "evidence": "MHUBAI_API_ENDPOINT_MODELS = \"https://mhub.ai/api/v2/models/detailed\"",
+   "explanation": "Opening the module triggers a background GET to https://mhub.ai/api/v2/models/detailed to populate the model table. Only the request itself leaves the machine (no image data, no identifiers, no telemetry); the model list is required for the module to function and the destination is documented in the README. Worth noting for users on restricted networks, but not a data-exposure issue.",
+   "suggestion": "Optionally mention the catalog endpoint in the README privacy/requirements section.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Leftover template parameter node and TODOs",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 262,
+   "line_end": 263,
+   "evidence": "inputVolume: vtkMRMLScalarVolumeNode\n    imageThreshold: Annotated[float, WithinRange(-100, 500)] = 100",
+   "explanation": "MHubRunnerParameterNode still carries the ScriptedLoadableModule template fields (imageThreshold, invertThreshold, thresholdedVolume, invertedVolume) and docstring describing thresholding, none of which the module uses. Harmless but confusing for maintainers; the module also keeps large blocks of commented-out SSH/zip experiment code (lines ~2886-3150, 4513-4557).",
+   "suggestion": "Trim the unused parameter-node fields and dead commented code.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog entry uses a moving branch revision",
+   "file": "MHubRunner/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The catalog entry sets scm_revision to \"main\" rather than a fixed commit, so the reviewed source (commit 3a06d789da065807440c688abd2be75450d58fb2) is not what the index will necessarily build later. Branch references are supported by policy, but pinning would make future reviews reproducible.",
+   "suggestion": "Consider pinning scm_revision to a release tag or commit.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The committed binary MHubRunner/__pycache__/MRunner2.cpython-39.pyc was not decompiled; I only verified it is not referenced by CMakeLists or imported by any module.",
+  "The two .ui files (MHubRunner.ui, MHubRunnerSettings.ui) and the 27 icon PNGs were not inspected in detail.",
+  "The six test files other than GPURequirementsTest.py (ContainerLifecycleTest, ModelAvailabilityTest, ModelOutputHandlersTest, ModelOutputRuntimeTest, RunManifestTest) were not read.",
+  "Large parts of MHubRunner.py (roughly lines 600-1400, 1620-2600, 2900-3150, 4260-4400) were only skimmed via targeted searches, not read line by line.",
+  "The MHub.ai API response schema and the per-model Docker images/licenses were not fetched or verified; model provenance and validation claims could not be checked.",
+  "Whether the extension actually builds and passes its tests in the Slicer extension factory was not verified (no build/CI evidence available)."
+ ],
+ "questions_for_author": [
+  "Could you remove the committed MHubRunner/__pycache__/MRunner2.cpython-39.pyc and the two .DS_Store files?",
+  "registerSampleData() points at Resources/Icons/MHubRunner1.png and MHubRunner2.png, which are not in the repository — should the sample data registration be removed or the thumbnails added?",
+  "openFile() uses subprocess.run(['start', '', file_path], shell=True) on Windows; could this be replaced with os.startfile or QDesktopServices.openUrl?"
+ ]
+}

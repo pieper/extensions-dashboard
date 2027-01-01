@@ -1,0 +1,111 @@
+{
+ "purpose": "MHubRunner is a 3D Slicer scripted extension that lists containerized MHub.ai models, pulls their Docker images, runs them on a Slicer-exported input volume, and reloads the outputs (DICOM SEG, JSON/CSV tables, and some markups) into the scene. It is aimed at researchers and developers who already run Docker and want MHub models inside Slicer.",
+ "summary": "I found no malicious or concealed behavior and no blocking issue. Docker runs use `--network=none` with a read-only input mount, the module installs no Python packages, and the destructive paths I checked act only on module-owned temporary folders. The main issues are a committed CPython 3.9 bytecode file and a `scm_revision` of `main`, which is not pinned. I did not read all of the 5,274-line `MHubRunner.py`, so the rating is limited to the parts I inspected.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "I read the Docker run command (MHubRunner.py ~4655-4674), which uses `--network=none` and mounts the input read-only. I checked the `shutil.rmtree` calls (2765, 5268), which target the module's own temp folders, and the `os.remove` in addFilesToDatabase (4906), which only runs for operation=='move', a value never passed (4159 uses 'copy'). The only network call is a GET to the public model catalog (3461) with no identifiers sent. I did not find eval, exec, pickle, or download-and-run code in the parts I read."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "A search of MHubRunner.py for pip_install, torch, sys.path, and environment writes found no package installs or global side effects. The only sys.path use is a debug log at line 521. The module uses `requests`, which Slicer already bundles, and `_build_subprocess_env` is only used for per-call environments. I did not read the full import section."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "MHubRunner/CMakeLists.txt lists all the Python files I checked, including handlers/gc_grt123_lung_cancer.py and the MHubRunnerLib build_info.py generated from its .in template. EXTENSION_DEPENDS (QuantitativeReporting) matches build_dependencies in the catalog entry. The file list includes MHubRunner/__pycache__/MRunner2.cpython-39.pyc, a compiled bytecode file that should not be committed. scm_revision is the branch name `main`, so the build is not pinned to a reviewed commit."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT license (Copyright 2025 Leonard Nürnberg) that permits redistribution. The README says model licenses are shown per model in the UI, and the code includes commercial-use and license-summary logic. Each model's own terms are not bundled and are not covered by this extension's license."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The output-handling code is defensive. Manifest paths are normalized, symlinks are rejected, and paths are checked with commonpath (base.py, run_manifest.py). Docker stop and force-remove are handled on cancel and timeout (4686-4725). The `_formatDockerVersion` regex at line 931 has no ambiguous nested repetition, so the static-analysis flag is a false positive. Minor issues: `openFile` (4487-4496) uses `shell=True` on Windows but is never called (the only call site, 2546, is commented out), and `mhubai/{model.name}:latest` uses a mutable tag (4670)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "The README explains requirements (Docker, GPU), usage steps, and result loading, and it includes a development-status and validation disclaimer. There are six Slicer unit tests under MHubRunner/Testing/Python, and the handler and GPU-rule modules have focused tests. I did not verify CI results or the test contents beyond the names and one file."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Compiled CPython 3.9 bytecode is committed to the repository",
+   "file": "MHubRunner/__pycache__/MRunner2.cpython-39.pyc",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "MHubRunner/__pycache__/MRunner2.cpython-39.pyc  (54101 bytes, binary)",
+   "explanation": "A stale, binary, Python-3.9-specific bytecode file named for a module (`MRunner2`) that is not in the file list does nothing at load time, since Slicer uses its own interpreter and the `.py` sources are what CMake installs. It still adds an opaque binary to the source tree, which the index rubric says should not be committed, and it could confuse reviewers. The name `MRunner2` does not match any source file, so it looks like a leftover from an earlier build, not a deliberate payload. I did not decompile it.",
+   "suggestion": "Remove the file and add `__pycache__/` to .gitignore (the existing .gitignore is only 32 bytes).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks the moving branch `main` rather than a reviewed commit",
+   "file": "SlicerMHubRunner catalog entry",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The index builds whatever is on `main` at build time, so the code users receive can change without a catalog update. The source I reviewed was commit 3a06d789da065807440c688abd2be75450d58fb2, and I could not verify that this commit is the current tip of `main`. Branch references are allowed, but this makes the reviewed source and the built source possibly different.",
+   "suggestion": "Pin `scm_revision` to a tagged release or a specific commit hash that has been reviewed.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unused `openFile` uses shell=True on Windows",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 4487,
+   "line_end": 4496,
+   "evidence": "subprocess.run(['start', '', file_path], shell=True)",
+   "explanation": "`file_path` is passed to a shell. If a caller ever passes a path containing shell metacharacters, it could inject commands. The only call site I found (line 2546) is commented out, so there is no current path to harm. The risk is latent, not active.",
+   "suggestion": "Remove the dead method, or use `os.startfile(file_path)` on Windows instead of shell=True.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Static-analysis regex flag at line 931 is a false positive",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 931,
+   "line_end": 931,
+   "evidence": "match = re.search(r\"\\bv?(\\d+(?:\\.\\d+)+(?:[-+][0-9A-Za-z.-]+)?)\\b\", version_text or \"\")",
+   "explanation": "The `(\\d+(?:\\.\\d+)+...)` pattern requires a literal dot between digit groups, so the repetitions cannot overlap in more than one way and backtracking stays linear on the short `docker --version` output. No denial-of-service path exists.",
+   "suggestion": "None required.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Mutable `latest` Docker tag is used for model execution",
+   "file": "MHubRunner/MHubRunner.py",
+   "line_start": 4670,
+   "line_end": 4670,
+   "evidence": "f\"mhubai/{model.name}:latest\",",
+   "explanation": "A run uses whatever image is tagged `latest` at run time, so results can change without the user choosing a new version. The run manifest does record `imageDigest`, which partly mitigates this for provenance. This is a reproducibility concern, not a safety one.",
+   "suggestion": "Consider resolving and recording the digest before the run and running by digest.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The full 5,274-line MHubRunner/MHubRunner.py. I read only the parts shown in the search hits (Docker run, file deletion, openFile, model list, version parsing).",
+  "Contents of MHubRunner/__pycache__/MRunner2.cpython-39.pyc. I did not decompile it, and I did not confirm what it was compiled from.",
+  "The six unit test files under MHubRunner/Testing/Python and any CI results (lint.yml was not read).",
+  "The MHub model images pulled from Docker Hub, their licenses and weights licenses, and the upstream QuantitativeReporting extension.",
+  "Whether commit 3a06d789 is the current tip of `main`, and whether the entry builds on Slicer's nightly platforms. I could not access CDash or run a build.",
+  "ProgressObserver, the DICOM SEG loading path, and the Output-pane manifest handling beyond the helpers in run_manifest.py and base.py."
+ ],
+ "questions_for_author": [
+  "Why is `MRunner2.cpython-39.pyc` in the repository, and is there a source file it was compiled from?",
+  "Should the catalog entry pin `scm_revision` to a release tag or a reviewed commit rather than `main`?",
+  "Is `openFile` still needed? It appears to be called nowhere (the one call is commented out at line 2546)."
+ ]
+}

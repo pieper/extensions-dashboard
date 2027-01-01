@@ -1,0 +1,137 @@
+{
+ "purpose": "Two 3D Slicer scripted modules for the Simulation category: one exports visible surface models (or voxel tetrahedra/hexahedra) to OpenUSD for NVIDIA Omniverse, the other predicts respiratory lung motion, cardiac heart motion, or both from one chest CT using MONAI-Physio pretrained networks, writing surfaces, an optional 4D-CT and an animated USD. Aimed at researchers with a CUDA GPU who want physiological motion and USD assets from Slicer.",
+ "summary": "Well-engineered, documented extension with no data exfiltration, no telemetry, no eval/pickle of user data, and all downloads behind explicit confirmation dialogs. The blocking issue is dependency handling: PyTorch is installed outside the Slicer PyTorch extension (pip with download.pytorch.org index URLs, exact torch pins, --force-reinstall, and direct light-the-torch invocation), and PyTorchUtils is not declared in build_dependencies/EXTENSION_DEPENDS, which the index policy explicitly requires changes for. torch-scatter binary wheels from data.pyg.org and from the project's own GitHub release are also installed into Slicer's Python. The flagged sys.path.append at import is scoped and harmless. Licensing (Apache-2.0 + NOTICE + retained Slicer license) is fine; non-commercial terms of downloaded weights are disclosed.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected runtime.py, helper.py, all four workers, snapshot.py, worker_main.py and both module files: no telemetry, no network upload of images or identifiers, no eval/exec of file content, subprocess calls use argument lists (no shell), and every download (PyPI, download.pytorch.org, data.pyg.org, GitHub release, Hugging Face via monai-physio) is preceded by a confirmation dialog. The only safety-adjacent items are third-party binary wheels installed into Slicer's Python and an existing output file being replaced at a user-chosen path."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "runtime.py installs PyTorch itself with pip_install, --extra-index-url https://download.pytorch.org/whl/<backend>, exact pins (torch==2.14.1+cu132) and --force-reinstall, and calls light_the_torch directly via slicer.util._executePythonModule, instead of going through the PyTorch extension; torch-scatter wheels are pulled from data.pyg.org and from the project's own GitHub release. This changes Slicer's shared Python for every user who runs setup, contrary to the index policy."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "CMakeLists.txt installs every Python file the modules import (MONAIPhysioLib/*.py in MONAIPhysioExportUSD/CMakeLists.txt lines 5-16) and both modules are added from the top-level CMakeLists.txt; but EXTENSION_DEPENDS is \"NA\" and build_dependencies is empty while runtime.py optionally imports PyTorchUtils and installs PyTorch itself, so the PyTorch extension dependency the policy requires is undeclared."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is Apache-2.0, NOTICE.txt records the Slicer template adaptation and that MONAI-Physio is an external dependency, and LICENSES/Slicer.txt retains the Slicer license. Non-commercial/research-only terms of the downloaded NV-Segment-CTMR and TotalSegmentator weights and the commercial Simpleware option are disclosed in the module helpText and tooltips."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows Slicer conventions (ScriptedLoadableModule/Widget/Test, heavy imports inside functions and inside worker processes, QProcess worker with progress parsing, observers removed in cleanup, results loaded as sequences, errors shown to the user). Weak points: multi-GB pip installs and sample downloads run synchronously on the GUI thread, and the exporter always passes overwrite=True so an existing file at the chosen output path is replaced without a further prompt."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Extensive helpText with hardware, memory, download and license requirements, README.md, docs/VALIDATION.md, a tools/slicer_validation.py end-to-end harness, unit tests under tests/, registered Sample Data entries with SHA256 checksums, and clear statements that the simulations need a CUDA GPU and that the heart model was built from Simpleware segmentations (approximate with other segmenters)."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "PyTorch installed outside the Slicer PyTorch extension (pip index URLs, exact pins, force-reinstall, direct light-the-torch)",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 212,
+   "line_end": 215,
+   "evidence": "        index = [\"--extra-index-url\", f\"https://download.pytorch.org/whl/{backend}\"]\n        local = [f\"torch=={version}+{backend}\", f\"torchvision=={torchvision}+{backend}\"]\n        for extra in (forced, []):\n            slicer.util.pip_install([*local, *index, *extra])",
+   "explanation": "When the user clicks 'Set up MONAI-Physio in Slicer...', runtime.install_torch replaces Slicer's PyTorch. If PyTorchUtils is importable it still bypasses PyTorchUtils' own install logic: it calls the private logic._installLightTheTorch() and then runs light_the_torch itself through slicer.util._executePythonModule with --force-reinstall --no-cache-dir --no-deps. If PyTorchUtils is not installed it falls back to slicer.util.pip_install with an exact pin and --extra-index-url https://download.pytorch.org/whl/<backend>. The index policy explicitly requires changes for 'PyTorch installed other than through the Slicer PyTorch extension ... pip_install(\"torch\"), direct use of light-the-torch, PyTorch index URLs, exact torch pins'. Consequences for users who never open the module: a forced reinstall of torch/torchvision in Slicer's shared Python can break other extensions that depend on a different build, and --extra-index-url lets PyPI packages shadow the PyTorch index (dependency confusion). Mitigations present: explicit confirmYesNoDisplay before replacing PyTorch, a guard refusing to replace torch when it is already imported, and bundled_constraints() pinning numpy/vtk/itk/SimpleITK/torch to the installed versions.",
+   "suggestion": "Declare PyTorchUtils in build_dependencies and EXTENSION_DEPENDS and install PyTorch only through PyTorchUtils (its public API, letting it choose the wheel index), removing the pip_install/--extra-index-url/light-the-torch fallback and the exact torch pins.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "PyTorch extension dependency not declared in EXTENSION_DEPENDS / build_dependencies",
+   "file": "CMakeLists.txt",
+   "line_start": 12,
+   "line_end": 12,
+   "evidence": "set(EXTENSION_DEPENDS \"NA\")",
+   "explanation": "The top-level CMakeLists.txt sets EXTENSION_DEPENDS to \"NA\" and the catalog entry has an empty build_dependencies, yet runtime.py imports PyTorchUtils and installs PyTorch itself. Per the index policy PyTorchUtils must be listed in both build_dependencies and EXTENSION_DEPENDS so the PyTorch extension is available and the dependency is visible to users and the build system. As submitted, the extension silently takes over PyTorch management instead of delegating it.",
+   "suggestion": "Set EXTENSION_DEPENDS to PyTorch (and add PyTorch to build_dependencies in the catalog entry), then rely on PyTorchUtils for the PyTorch install.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "torch-scatter binary wheels installed from data.pyg.org and from the project's own GitHub release",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 142,
+   "line_end": 147,
+   "evidence": "        if backend in TORCH_SCATTER_WHEELS.get(minor, ()) or release is None:\n            slicer.util.pip_install([\n                \"torch-scatter\", \"--only-binary\", \"torch-scatter\",\n                \"-f\", f\"https://data.pyg.org/whl/torch-{minor}.0+{backend}.html\",",
+   "explanation": "install_torch_scatter installs a compiled torch-scatter wheel into Slicer's Python either from PyTorch Geometric's wheel index (data.pyg.org) or, on Windows/CPython 3.12, from a wheel hosted on this project's GitHub 'Data' release (runtime.py lines 101-115, 142-150). These are third-party binaries installed into the shared Slicer environment; the GitHub-release wheel is built and published by the extension author and is not covered by any checksum or signature check in the code. It is user-confirmed as part of setup, but it is an additional binary dependency that can break other extensions' PyTorch stack.",
+   "suggestion": "Prefer installing torch-scatter through the PyTorch extension's mechanism, or at minimum verify a published SHA256 for the self-hosted wheel and state the source in the confirmation dialog.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "sys.path.append of a sibling module directory at import (automatic check)",
+   "file": "MONAIPhysioSimulation/MONAIPhysioSimulation.py",
+   "line_start": 26,
+   "line_end": 28,
+   "evidence": "_SIBLING = Path(__file__).resolve().parent.parent / \"MONAIPhysioExportUSD\"\nif _SIBLING.is_dir() and str(_SIBLING) not in sys.path:\n    sys.path.append(str(_SIBLING))",
+   "explanation": "MONAIPhysioSimulation.py appends <repo>/MONAIPhysioExportUSD to sys.path at module import so the shared MONAIPhysioLib can be found from a source checkout. The path is specific (not a generic name), guarded by is_dir() and a duplicate check, and in an installed extension both modules share one directory so the branch is not taken. It is a module-level global side effect but looks like a deliberate, harmless source-checkout convenience, not concealment.",
+   "suggestion": "Optionally move this into the module's setup()/logic or use an explicit importlib fallback so importing the module has no sys.path side effect.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Multi-GB package installation runs synchronously on the GUI thread",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/runtime.py",
+   "line_start": 364,
+   "line_end": 366,
+   "evidence": "        ):\n            return False\n        install_monai_physio(path, slicer.util.pip_install)\n    return True",
+   "explanation": "The setup button calls ensure_native_dependencies directly from the widget slot; that function runs pip_install for PyTorch, torch-scatter and MONAI-Physio (several GB) inside the Slicer process without a worker thread or progress bar, so Slicer appears frozen for the whole download/install. The same applies to the blocking SampleData downloads wrapped only in a WaitCursor. Users may think Slicer has hung and kill it mid-install.",
+   "suggestion": "Run the setup in a QProcess/worker (as the export and simulation workers already do) and stream progress into the module log.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Exporter always overwrites an existing file at the chosen output path",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/helper.py",
+   "line_start": 291,
+   "line_end": 294,
+   "evidence": "            arguments = self.logic.worker_arguments(\n                snapshots, output, True, self.colors,\n                self.mesh_type, self.resolution,\n            )",
+   "explanation": "MONAIPhysioHelper.run passes overwrite=True unconditionally, so export_snapshots replaces any existing file at the user-chosen output path (and AutoRun re-writes it on every change). This is documented in the run() docstring and the path is user-chosen, so it is a usability point rather than a safety issue, but a user who points the output at an existing USD asset loses it without a further prompt.",
+   "suggestion": "Ask once (or warn in the log) when the target file already exists and was not written by this module.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "GPU probe and child-process launches use constant code and argument lists",
+   "file": "MONAIPhysioExportUSD/MONAIPhysioLib/respiratory_simulation_worker.py",
+   "line_start": 599,
+   "line_end": 605,
+   "evidence": "    import subprocess\n\n    try:\n        result = subprocess.run(\n            [sys.executable, \"-c\", _GPU_PROBE], capture_output=True, text=True,\n            timeout=300,\n        )",
+   "explanation": "respiratory_simulation_worker.gpu_status runs a hard-coded _GPU_PROBE string with sys.executable -c, and fit_in_child_process re-launches the worker script with an argument list; no user-controlled text is interpolated into code or a shell. The TotalSegmentator license number is passed to the worker through an environment variable rather than the command line, as documented. No injection path found.",
+   "suggestion": "No change needed.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The external monai-physio package (2026.12.0) itself: its declared requirements (whether it pulls torch from PyPI when torch is absent), its DownloadData URLs, and whether it uses torch.load/pickle on downloaded weights — not available in this repository.",
+  "The actual license terms of the downloaded model weights (physicsnemo MGN lung/heart models, NV-Segment-CTMR from Hugging Face, TotalSegmentator heartchambers_highres) — only the extension's own descriptions of them were read.",
+  "README.md, docs/VALIDATION.md, docs/SLICER_SUBMISSION.md and docs/PUBLISH_GITHUB.md were not read in full; utility was judged from helpText, file layout and the tests/tools present.",
+  "The tests under tests/ and tools/slicer_validation.py were read only partially and not executed; no build or Slicer run was performed.",
+  "The catalog entry pins scm_revision \"main\" (a moving branch); the commit 2d7130b7c591adfb490529d74f4b63dc77975dde named in the review header could not be resolved or compared against the files inspected.",
+  "combined_simulation_worker.py was read only through line 200 of 703; its composition math and USD writing were not verified."
+ ],
+ "questions_for_author": [
+  "Can PyTorch be installed exclusively through the PyTorch extension (PyTorchUtils) with PyTorchUtils declared in build_dependencies and EXTENSION_DEPENDS, instead of pip_install with download.pytorch.org index URLs and exact torch pins?",
+  "If torch is not installed and the user leaves the PyTorch choice at 'Not installed (pip default)', does installing monai-physio's requirements pull torch from PyPI? If so, how is that avoided?",
+  "Can the self-hosted torch-scatter wheel on the 'Data' GitHub release be published with a SHA256 that the installer verifies?"
+ ]
+}
