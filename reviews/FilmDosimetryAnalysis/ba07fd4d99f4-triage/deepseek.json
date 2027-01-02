@@ -1,0 +1,254 @@
+{
+ "purpose": "FilmDosimetryAnalysis is a 3D Slicer slicelet for 2D film-based radiotherapy dosimetry: it calibrates radiochromic film scans against known doses, applies the calibration to an experimental film, registers the film to a plan dose slice, and computes gamma dose comparison and line profiles. It targets medical-physics users commissioning and verifying radiotherapy treatments.",
+ "summary": "No malicious or network behavior: no pip installs, downloads, eval/exec, pickle or telemetry; all file writes go to user-chosen or temporary folders. The blocking issue is licensing: no LICENSE file and no license statement anywhere in the repository, so distribution permission is not established. Soundness has real problems: the BRAINSFit registration loop gives up after ~2 s and applies the transform regardless of completion, the code uses the removed `vtkMRMLAnnotationROINode` API (Slicer 5.x), and `logging` is used without import in LineProfileLogic. Packaging is mostly fine (all Python files installed, EXTENSION_DEPENDS matches), with a stale `cmake_minimum_required(VERSION 2.8.9)` and large committed binaries. No tests of substance.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched the whole tree for pip_install/subprocess/urllib/requests/socket/eval/exec/pickle/torch/download and found none; the only URLs are documentation links in CMakeLists.txt and README.md. The only destructive operations are scene-node removals (FilmDosimetryAnalysisLogic.py:216, 309, 336, 558-559) and file writes into user-chosen or temporary folders (FilmDosimetryAnalysisLogic.py:139, 167, 367; FilmDosimetryAnalysis.py:1824-1834)."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "No package installation, no sys.path or environment changes, no PyTorch. However the widget setup assigns global attributes on the slicer module (`slicer.test = self`, `slicer.filmDosimetrySliceletInstance = slicelet`) and the module imports numpy/SimpleITK/DataProbeLib at import time (FilmDosimetryAnalysis.py:2-12, FilmDosimetryAnalysisLogic.py:1-12)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "FilmDosimetryAnalysis/CMakeLists.txt installs all four Python files that exist and the icon; EXTENSION_DEPENDS \"SlicerRT\" matches build_dependencies [\"SlicerRT\"]; Testing/CMakeLists.txt and Testing/Python/CMakeLists.txt exist. Issues are the stale `cmake_minimum_required(VERSION 2.8.9)` and large committed binaries (8 MB .xcf, 370 KB logo, 260 KB flowchart)."
+  },
+  "license": {
+   "rating": "blocking",
+   "rationale": "The repository listing contains no LICENSE/COPYING file, and the fully-read README.md (6 lines) and both CMakeLists.txt files contain no license or terms statement; the Python files start directly with imports (FilmDosimetryAnalysis.py:1-13, FilmDosimetryAnalysisLogic.py:1-13, LineProfileLogic.py:1-7). Distribution permission is therefore not established."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Read FilmDosimetryAnalysis.py (all 2015 lines in parts) and both logic files. The registration wait loop proceeds after ~20 short delays regardless of CLI status, `slicer.vtkMRMLAnnotationROINode` is used although the Annotations module was removed in Slicer 5.x, and LineProfileLogic.py:61 calls `logging.warning` without importing logging."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md links to Slicer wiki documentation and the module has a clear step-by-step slicelet UI, but the registered unittest does nothing (FilmDosimetryAnalysis.py:1998-2001), the self-test uses hardcoded d:/data paths (line 1853), and there is no bundled sample data or clinical-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "license",
+   "severity": "blocking",
+   "title": "No license or terms anywhere in the repository",
+   "file": "README.md",
+   "line_start": 1,
+   "line_end": 4,
+   "evidence": "# FilmDosimetryAnalysis\n3D Slicer extension containing a slicelet called Film Dosimetry Analysis. It is a 2D dosimetry tool used in commissioning new radiation techniques and to validate the accuracy of radiation treatment by enabling visual comparison of the planned dose to the delivered dose\n\nDocumentation is available on [this page](https://www.slicer.org/wiki/Documentation/Nightly/Modules/FilmDosimetry) of the 3D Slicer user documentation.",
+   "explanation": "The repository listing has no LICENSE/COPYING file, README.md has no license section, and the Python and CMake files carry no license header (FilmDosimetryAnalysis.py:1-13, FilmDosimetryAnalysisLogic.py:1-13, LineProfileLogic.py:1-7, CMakeLists.txt:1-31). Without terms, neither the extension nor the bundled logo/flowchart images may be redistributed through the extension catalog, which is one of the three admission requirements.",
+   "suggestion": "Add a LICENSE file (any OSI-approved or otherwise permissive license is acceptable) and reference it from README.md and the module acknowledgementText.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Registration loop gives up after ~2 s and applies the transform anyway",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 841,
+   "line_end": 851,
+   "evidence": "    cliBrainsFitRigidNode = slicer.cli.run(slicer.modules.brainsfit, None, parametersRigid)\n    waitCount = 0\n    while cliBrainsFitRigidNode.GetStatusString() != 'Completed' and waitCount < 20:\n      self.delayDisplay( \"Register experimental film to dose using rigid registration... %d\" % waitCount )\n      waitCount += 1",
+   "explanation": "delayDisplay defaults to a very short delay, so the loop exits after roughly two seconds whether or not BRAINSFit finished. The code then logs the status and immediately attaches the (possibly still identity/partial) output transform to the calibrated film (line 851) and continues to gamma comparison. The user gets a gamma result computed from an unregistered film without any error, which is exactly the kind of silent wrong answer that matters for a dosimetry tool.",
+   "suggestion": "Use slicer.cli.runSync or observe the CLI node's StatusModifiedEvent, and abort with a user-visible error if the status is not Completed.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Uses removed vtkMRMLAnnotationROINode API (Annotations module)",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 523,
+   "line_end": 525,
+   "evidence": "    roiNode = slicer.vtkMRMLAnnotationROINode()\n    roiNode.SetName(\"CropPlanDoseVolumeROI\")\n    slicer.mrmlScene.AddNode(roiNode)",
+   "explanation": "The Annotations module and its vtkMRMLAnnotation* node classes were removed from Slicer in 5.0 (replaced by Markups). On a current Slicer this raises AttributeError inside cropPlanDoseVolumeToSlice, so step 4 (registration) and therefore steps 5 and T1 cannot run at all. The module also still declares \"Annotations\" in parent.dependencies (FilmDosimetryAnalysis.py:1933). I could not run Slicer to confirm the exact version, so this is based on the known Slicer 5.x API removal.",
+   "suggestion": "Replace the annotation ROI with vtkMRMLMarkupsROINode (and the ruler with vtkMRMLMarkupsLineNode), and update parent.dependencies accordingly.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "logging used without import in LineProfileLogic",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/LineProfileLogic.py",
+   "line_start": 58,
+   "line_end": 61,
+   "evidence": "      if rulerTransformNode.IsTransformToWorldLinear():\n        rulerToRAS.DeepCopy(rulerTransformNode.GetMatrixTransformToParent())\n      else:\n        logging.warning(\"Cannot handle non-linear transforms - ignoring transform of the input ruler\")",
+   "explanation": "LineProfileLogic.py imports only math and the __main__ names (lines 1-2); `logging` is never imported, so this branch raises NameError instead of warning whenever the ruler is under a non-linear transform, aborting the line-profile update.",
+   "suggestion": "Add `import logging` at the top of LineProfileLogic.py.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global attributes written onto the slicer module",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysis.py",
+   "line_start": 1951,
+   "line_end": 1953,
+   "evidence": "    def setup(self):\n      ScriptedLoadableModuleWidget.setup(self)\n      slicer.test = self",
+   "explanation": "`slicer.test` is a generic name set on the shared slicer module namespace whenever the module widget is created, and `slicer.filmDosimetrySliceletInstance` (line 1978) is set/cleared on slicelet open/close. These are process-wide side effects visible to every other module and to the Python console; `slicer.test` in particular can collide with other code.",
+   "suggestion": "Keep the reference on the widget/slicelet object (or a module-private name) instead of assigning generic attributes on `slicer`.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Stale cmake_minimum_required in module CMakeLists",
+   "file": "FilmDosimetryAnalysis/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "cmake_minimum_required(VERSION 2.8.9)",
+   "explanation": "CMake 3.27+ warns and CMake 4.x refuses compatibility with versions below 3.5, so the extension subdirectory can fail to configure on newer build machines even though the top-level CMakeLists.txt already requires 3.5.",
+   "suggestion": "Raise this to `cmake_minimum_required(VERSION 3.5)` (or drop the line and inherit from the top-level project).",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large binary assets committed to the source repository",
+   "file": "CMakeLists.txt",
+   "line_start": 17,
+   "line_end": 18,
+   "evidence": "set(EXTENSION_ICONURL \"https://www.slicer.org/slicerWiki/images/1/16/FilmDosimetry_Logo_128x128.png\")\nset(EXTENSION_SCREENSHOTURLS \"https://www.slicer.org/slicerWiki/images/8/8c/FilmDosimetry_1.0_Gamma.png https://www.slicer.org/slicerWiki/images/7/72/FilmDosimetry_1.0_Registration.png https://www.slicer.org/slicerWiki/images/4/4c/FilmDosimetry_1.0_CalibrationFunction.png https://www.slicer.org/slicerWiki/images/d/d8/FilmDosimetry_1.0_CalibrationBatch.png\")",
+   "explanation": "The repository commits FilmDosimetry_Logo.png (370 KB), FilmDosimetryFlowchart.png (260 KB) and, per the scan hint, an 8 MB GIMP source FilmDosimetry_Logo.xcf, none of which are needed at build or run time (the icon actually installed is the 1 KB Resources/Icons/FilmDosimetryAnalysis.png). This bloats every clone and the extension package.",
+   "suggestion": "Remove the .xcf source and the unused large PNGs, or move them to the wiki/documentation repository.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Registered unittest does nothing",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysis.py",
+   "line_start": 1998,
+   "line_end": 2001,
+   "evidence": "    def runTest(self):\n      \"\"\"Run as few or as many tests as needed here.\n      \"\"\"\n      self.setUp()",
+   "explanation": "FilmDosimetryAnalysis/CMakeLists.txt:34 registers this class as a ctest, but runTest only clears the scene, so CI reports a passing test that exercises no calibration, registration or gamma code. The only end-to-end check is the developer-mode self-test with hardcoded Windows paths (line 1853), which cannot run anywhere else.",
+   "suggestion": "Add a real test using small synthetic film/flood-field volumes and a known calibration function, or remove the misleading test registration.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Stray GetNextNodeByClass call inside node iteration loops",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 66,
+   "line_end": 73,
+   "evidence": "    nodes = slicer.mrmlScene.GetNodesByClass(\"vtkMRMLScalarVolumeNode\")\n    nodes.UnRegister(slicer.mrmlScene)\n    for index in range(nodes.GetNumberOfItems()):\n      currentVolumeNode = nodes.GetItemAsObject(index)\n      if vtkSlicerRtCommon.IsDoseVolumeNode(currentVolumeNode):\n        if currentVolumeNode.GetDisplayNode() is not None:\n          currentVolumeNode.GetDisplayNode().AutoWindowLevelOn()\n      currentVolumeNode = slicer.mrmlScene.GetNextNodeByClass(\"vtkMRMLScalarVolumeNode\")",
+   "explanation": "The last line of the loop body advances the scene's internal node iterator as a side effect and its result is discarded; the same pattern appears in setSliceOutlineOnlyForAllSegmentations (lines 77-84). It is dead code that mutates shared scene iteration state, which can confuse later GetNextNodeByClass users.",
+   "suggestion": "Delete the trailing `currentVolumeNode = slicer.mrmlScene.GetNextNodeByClass(...)` lines.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "User-loaded RGB volume is removed from the scene during calibration",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 215,
+   "line_end": 216,
+   "evidence": "    # Remove RGB image from scene\n    slicer.mrmlScene.RemoveNode(vectorVolumeNode)",
+   "explanation": "When a loaded film image is an RGB vector volume, the module silently deletes that node from the scene and substitutes a red-channel scalar volume. The file on disk is untouched, but the user's loaded node (and any annotations/transforms attached to it) disappears without confirmation.",
+   "suggestion": "Keep the original node (e.g. hide it or move it to a folder) or ask the user before removing it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Calibration file opened with write access and parsed without error handling",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 375,
+   "line_end": 388,
+   "evidence": "  def loadCalibrationFunctionFromFile(self, filePath):\n    file = open(filePath, 'r+')\n    lines = file.readlines()\n    if len(lines) != 6:",
+   "explanation": "The file is opened read-write, so loading a calibration file from a read-only location fails with an unhandled PermissionError. The subsequent float() conversions (lines 385-388) are also unguarded, so a malformed file raises ValueError instead of the intended 'Invalid calibration coefficients file!' message.",
+   "suggestion": "Open with 'r', wrap the parse in try/except and report errors via qt.QMessageBox.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unbound locals for unsupported slice orientations in padding step",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 664,
+   "line_end": 666,
+   "evidence": "    # Create scalar volume node for padded calibrated film\n    self.paddedCalibratedExperimentalFilmVolumeNode = slicer.vtkMRMLScalarVolumeNode()\n    self.paddedCalibratedExperimentalFilmVolumeNode.SetAndObserveImageData(paddedCalibratedExperimentalFilmImageData)",
+   "explanation": "paddedCalibratedExperimentalFilmImageData and paddedPlanDoseImageDataExtent are only assigned inside the AXIAL/CORONAL/SAGITTAL branches; if experimentalFilmSliceOrientation holds any other value (it is a free-text field set from a combo box, FilmDosimetryAnalysis.py:177) the code reaches line 666 with an unbound local and raises UnboundLocalError instead of the intended error message.",
+   "suggestion": "Validate the orientation up front and return a message for unknown values.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Flip action dereferences a possibly missing transform node",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 777,
+   "line_end": 779,
+   "evidence": "  def flipCalibratedExperimentalFilm(self, horizontal):\n    experimentalFilmScanSetupAligmentTransform = self.experimentalFilmScanSetupAligmentTransformNode.GetTransformToParent()\n    experimentalFilmScanSetupAligmentTransform.PostMultiply()",
+   "explanation": "Unlike rotateCalibratedExperimentalFilm (lines 754-756), the flip path has no None check on experimentalFilmScanSetupAligmentTransformNode, so pressing Flip before step 4 initialization raises AttributeError from a GUI callback.",
+   "suggestion": "Add the same guard used in rotateCalibratedExperimentalFilm.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long computations run on the GUI thread",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/FilmDosimetryAnalysisLogic.py",
+   "line_start": 236,
+   "line_end": 240,
+   "evidence": "    for n in range(1000,4001):\n      n/=1000.0\n      coeffs = self.findCoefficientsForExponent(n)\n      MSE = self.meanSquaredError(coeffs[0],coeffs[1],coeffs[2],n)\n      bestN.append([MSE, n, coeffs])",
+   "explanation": "Calibration fitting performs 3001 least-squares solves plus a Python-level MSE loop, and calculateDoseFromExperimentalFilmImage (lines 443-456) loops per pixel in Python, both called directly from button handlers with no progress bar or threading. On realistic film scans the slicelet freezes for a long time with no feedback.",
+   "suggestion": "Vectorize the dose computation with numpy and run the coefficient search in a worker thread or with a progress dialog.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Ruler observer not removed when the slicelet closes",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysisLogic/LineProfileLogic.py",
+   "line_start": 18,
+   "line_end": 19,
+   "evidence": "  def __del__(self):\n    self.enableAutoUpdate(False)",
+   "explanation": "The ruler ModifiedEvent observer is only removed in __del__, but the slicelet's disconnect() (FilmDosimetryAnalysis.py:163-213) never calls lineProfileLogic.enableAutoUpdate(False) and the slicelet keeps references to the logic, so the observer can outlive the closed slicelet and fire callbacks on a half-destroyed widget.",
+   "suggestion": "Call self.lineProfileLogic.enableAutoUpdate(False) from the slicelet's disconnect().",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Developer self-test hardcodes local Windows paths",
+   "file": "FilmDosimetryAnalysis/FilmDosimetryAnalysis.py",
+   "line_start": 1853,
+   "line_end": 1856,
+   "evidence": "    calibrationBatchMrmlSceneFilePath = \"d:/data/RT_Dosimetry/20160624_FilmDosimetry_TestDataset/Batch/20161108_153010_CalibrationBatchScene.mrml\"\n    experimentalFilmFilePath = 'd:/data/RT_Dosimetry/20160624_FilmDosimetry_TestDataset/20160624_FSRTFilms/experiment.png'\n    experimentalFilmSpacing = 0.426\n    planDoseVolumeFilePath = \"d:/data/RT_Dosimetry/20160624_FilmDosimetry_TestDataset/RD.PYPHANTOMTEST_.dcm\"",
+   "explanation": "The only end-to-end exercise of the workflow depends on a private dataset on the author's D: drive, so it cannot serve as a regression test or as sample data for new users.",
+   "suggestion": "Publish a small anonymized test dataset (or generate synthetic data) and point the self-test at it.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify that commit ba07fd4d99f4284f77609e184ac17179d6a85aa4 exists or matches the reviewed files (no network access); the catalog entry pins scm_revision to the branch 'master'.",
+  "Could not read FilmDosimetry_Logo.xcf (8 MB binary reported by the scan) or inspect the PNG binaries for embedded content.",
+  "Could not build the extension or run Slicer, so the Slicer-version compatibility of vtkMRMLAnnotationROINode and of the DataProbeLib.SliceAnnotations API is inferred from knowledge of Slicer 5.x, not executed.",
+  "Could not check git history, issue tracker or maintenance activity of the SlicerRt/FilmDosimetryAnalysis repository.",
+  "Could not confirm whether a license file exists outside the listed tree (the file listing shows none at any level up to depth 4).",
+  "Could not verify SlicerRT/DoseComparison/BRAINSFit availability in the Slicer versions the extension is built against."
+ ],
+ "questions_for_author": [
+  "Which license governs this extension and its bundled images? Please add a LICENSE file and reference it in README.md.",
+  "Which Slicer version is targeted? The code uses vtkMRMLAnnotationROINode, which was removed in Slicer 5.0 — is step 4 known to work on current Slicer?",
+  "The BRAINSFit wait loop exits after ~20 short delays regardless of CLI status; is the registration result validated before gamma comparison?"
+ ]
+}

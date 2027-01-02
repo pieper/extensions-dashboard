@@ -1,0 +1,137 @@
+{
+ "purpose": "GelDosimetryAnalysis is a Slicer slicelet for 3D gel-based radiation dosimetry: it loads CT/dose/CBCT and optical-CT gel volumes, registers them, builds a calibration curve from PDD and a calibration gel, applies the calibration polynomial, and runs a gamma dose comparison with line profiles. Its users are medical-physics/research staff commissioning and validating radiotherapy deliveries.",
+ "summary": "A mature, self-contained radiotherapy-QA slicelet: no telemetry, no pip installs, no environment or sys.path changes, only a PyTorch-free Python + VTK/C++ stack, and all four Python files are installed by CMake. Soundness is typical of older SlicerRT code (GUI-blocking CLI polling loops, a cursor not restored on exception, a couple of dangling-logic bugs). The one mechanically flagged item is a plain-HTTP test-data download, used only by the self-test, with no user data leaving the machine. The substantive gap is distribution permission: no LICENSE file and no license statement in any of the Python sources that make up the extension. Add license terms; other items are non-blocking.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected GelDosimetryAnalysis.py (imports through tests) and searched the whole tree for urllib/requests/http/pip/subprocess/eval/exec/open/os.remove: the only network use is a test-data zip from slicer.kitware.com over plain HTTP (line 2235) consumed by DICOMUtils.LoadDICOMFilesToDatabase; nothing uploads images or identifiers, no shell/exec, no deletes of user data."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip/light-the-torch/PyTorch usage, no package pins, no sys.path or environment-variable changes, no global warning silencing; top-level imports are numpy/vtk/qt plus Slicer's own DataProbeLib and DICOMLib (GelDosimetryAnalysis.py:1-10)."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "GelDosimetryAnalysis/CMakeLists.txt lists all four Python files under MODULE_PYTHON_SCRIPTS (lines 11-16) and the icon resource; Testing/ and Testing/Python/CMakeLists.txt exist as referenced; EXTENSION_DEPENDS \"SlicerRT\" (CMakeLists.txt:19) matches the catalog build_dependencies; the entry builds both the C++ Algo module and the scripted module."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "Searching 'license|copyright' finds statements only in the seven C++/header template files, which reference an out-of-repo COPYRIGHT.txt by URL; GelDosimetryAnalysis.py, GelDosimetryAnalysisLogic.py and LineProfileLogic.py (the bulk of the extension) carry no copyright or license statement and there is no LICENSE file in the repository."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Read the logic classes and widget handlers: calibration deep-copies the measured volume before overwriting (GelDosimetryAnalysisLogic.py:536-539) and outputs go to temporaryPath, but CLI jobs are polled with GUI-blocking delayDisplay loops, the busy cursor is not restored on exception (lines 51/82/89-91), exportCalibrationToCSV's hasattr guard is dead because the attribute is pre-set to None, and LineProfileLogic calls logging.warning without importing logging."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "A complete end-to-end self-test exists (test_GelDosimetryAnalysis_FullTest, GelDosimetryAnalysis.py:2198-2504) and workflow notes are included, but there is no README, no in-repo user tutorial, no clinical-use disclaimer for a radiotherapy QA tool, and the test depends on a remote download."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test data downloaded over plain HTTP without integrity check",
+   "file": "GelDosimetryAnalysis/GelDosimetryAnalysis.py",
+   "line_start": 2235,
+   "line_end": 2235,
+   "evidence": "self.dicomZipFileUrl = 'http://slicer.kitware.com/midas3/download/item/300651/GelDosimetryTestData.zip'",
+   "explanation": "The URL is consumed at lines 2267-2270 by DICOMUtils.LoadDICOMFilesToDatabase, i.e. the zip is fetched, extracted and imported into a temporary DICOM database. Because the transfer is unencrypted and nothing verifies a checksum, an on-path attacker could substitute different DICOM content that the test then loads; the effect is limited to the test path (no user images or identifiers are sent anywhere and no code from the archive is executed). This looks like a legacy Kitware midas3 URL rather than intent.",
+   "suggestion": "Use the https:// variant of the URL (midas3 supports HTTPS) or verify a SHA256 of the archive before extraction.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "No license terms for the Python sources and no LICENSE file in the repository",
+   "file": "GelDosimetryAnalysisAlgo/qSlicerGelDosimetryAnalysisAlgoModule.cxx",
+   "line_start": 5,
+   "line_end": 8,
+   "evidence": "  Copyright (c) Kitware Inc.\n\n  See COPYRIGHT.txt\n  or http://www.slicer.org/copyright/copyright.txt for details.",
+   "explanation": "Only the C++/header files carry a license reference, and the referenced COPYRIGHT.txt is not in the repository. The Python implementation that users actually run (GelDosimetryAnalysis.py, GelDosimetryAnalysisLogic.py, LineProfileLogic.py, ~190 kB) has no copyright or license statement at all, and a repository-wide search for 'license'/'copyright' finds nothing in them. Distribution permission for the majority of the extension is therefore not stated, which the index's distribution-permission requirement does not allow.",
+   "suggestion": "Add a LICENSE (or COPYRIGHT.txt) file at the repository root and a short license header to the three Python files, stating terms that permit redistribution (e.g. the Slicer/BSD-3-Clause terms already referenced by the C++ files).",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Export of calibration CSV crashes when no polynomial was fitted (dead hasattr guard)",
+   "file": "GelDosimetryAnalysis/GelDosimetryAnalysisLogic/GelDosimetryAnalysisLogic.py",
+   "line_start": 504,
+   "line_end": 507,
+   "evidence": "    if not hasattr(self, 'calibrationPolynomialCoefficients'):\n      message += 'Calibration polynomial has not been fitted to the curve yet!\\nClick Fit polynomial in step 4/B to do the fitting.\\n'\n      return message",
+   "explanation": "The attribute is unconditionally created in __init__ (line 34: 'self.calibrationPolynomialCoefficients = None'), so hasattr is always True and the friendly early return never runs. A user who presses export before fitting reaches len(self.calibrationPolynomialCoefficients) on None (line 514) and gets a TypeError instead of the intended message.",
+   "suggestion": "Test 'if self.calibrationPolynomialCoefficients is None:' instead of hasattr.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "LineProfileLogic uses logging without importing it",
+   "file": "GelDosimetryAnalysis/GelDosimetryAnalysisLogic/LineProfileLogic.py",
+   "line_start": 61,
+   "line_end": 61,
+   "evidence": "        logging.warning(\"Cannot handle non-linear transforms - ignoring transform of the input ruler\")",
+   "explanation": "LineProfileLogic only imports math and __main__ symbols (lines 1-2), so this branch raises NameError whenever the profile ruler has a non-linear parent transform, aborting the line-profile computation at onRulerModified/update instead of reporting the unsupported case. Line 90 uses print for the analogous volume case, which is inconsistent but harmless.",
+   "suggestion": "Add 'import logging' at the top of LineProfileLogic.py and use logging.warning consistently.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "GUI-blocking CLI polling loops; busy cursor not restored on failure",
+   "file": "GelDosimetryAnalysis/GelDosimetryAnalysisLogic/GelDosimetryAnalysisLogic.py",
+   "line_start": 77,
+   "line_end": 82,
+   "evidence": "      waitCount = 0\n      while cliBrainsFitRigidNode.GetStatusString() != 'Completed' and waitCount < 200:\n        self.delayDisplay( \"Register PlanCT to CBCT using rigid registration... %d\" % waitCount )\n        waitCount += 1\n      self.delayDisplay(\"Register PlanCT to CBCT using rigid registration finished\")\n      qt.QApplication.restoreOverrideCursor()",
+   "explanation": "Registration and fiducial jobs (also lines 116-121 and 156-161) are run by polling the CLI node in a loop on the GUI thread with delayDisplay, so long registrations freeze the slicelet; worse, the restoreOverrideCursor at line 82 sits inside the try block, so when the surrounding 'except Exception' (line 89) fires the whole application is left with a busy cursor until restart. A failed CLI (status 'CompletedWithErrors') is also not distinguished from success.",
+   "suggestion": "Use a vtkObservationMixin observer on the CLI node / qSlicerCLIProgressBar, check the final status, and restore the cursor in a finally block.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "std::vector used without #include <vector>",
+   "file": "GelDosimetryAnalysisAlgo/Logic/vtkApplyPolynomialFunctionOnVolume.cxx",
+   "line_start": 77,
+   "line_end": 78,
+   "evidence": "  std::vector<double> coefficients;\n  coefficients.resize(self->GetPolynomialCoefficients()->GetNumberOfTuples());",
+   "explanation": "The file includes only vtkObjectFactory/vtkSmartPointer/vtkImageData; it currently compiles only because a VTK header pulls in <vector> transitively. This is build fragility, not a functional defect.",
+   "suggestion": "Add '#include <vector>' (and <cmath> for pow) to vtkApplyPolynomialFunctionOnVolume.cxx.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No README/tutorial or clinical-use disclaimer in the repository",
+   "file": "CMakeLists.txt",
+   "line_start": 13,
+   "line_end": 16,
+   "evidence": "set(EXTENSION_HOMEPAGE \"https://www.slicer.org/slicerWiki/index.php/Documentation/Nightly/Modules/GelDosimetry\")",
+   "explanation": "Documentation consists of two short workflow text files and pointers to the Slicer wiki; there is no README, no sample-data description usable offline, and no statement that this radiotherapy dosimetry tool is for research/QA use and not a clinical device. The self-test (which would serve as a usage example) requires a network download to run.",
+   "suggestion": "Add a README with the workflow, the source/provenance of the PDD and gel data used, and a research-use disclaimer.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "GelDosimetryAnalysis/GelDosimetryAnalysis.py lines ~900-1960 (gamma comparison, calibration handlers, layout switching) were not read in full; findings there may be missed.",
+  "The exact source revision could not be verified: the catalog entry selects the moving branch 'master' rather than the commit d0b50997f97b8daed340a10e9af7b01be0f43b94, so what I reviewed is the state of the files provided here, not a pinned commit.",
+  "Binary assets (GelDosimetryAnalysis_DataFlow.png, GelDosimetry_Logo*.png, Resources/Icons/GelDosimetryAnalysis.png, qSlicerGelDosimetryAnalysisAlgoModuleWidget.ui) were not opened; the 3 MB GelDosimetry_Logo.xcf is a GIMP source file mentioned in the scan hints and is not present among the read file",
+  "Licensing/provenance of the remote test data (GelDosimetryTestData.zip containing DICOM and VFF files) and of the PDD reference data could not be checked.",
+  "No build or runtime test was possible; the behaviour of SlicerRT modules (DoseComparison, VffFileReader) that this extension calls was taken from the calls alone.",
+  "Only the catalog entry shown in the prompt was available; I could not verify CI status or a successful packaged build for this revision."
+ ],
+ "questions_for_author": [
+  "Can you add a LICENSE file at the repository root and license/copyright headers to the three Python files (GelDosimetryAnalysis.py, GelDosimetryAnalysisLogic.py, LineProfileLogic.py)?",
+  "Can the test data URL be switched to https (or the archive pinned by checksum), and what are the source and terms of the DICOM/VFF test data?",
+  "Could the CLI registration calls use the standard observation/progress mechanism so the GUI does not block and the busy cursor is always restored?"
+ ]
+}

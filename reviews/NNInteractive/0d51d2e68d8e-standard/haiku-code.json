@@ -1,0 +1,110 @@
+{
+ "purpose": "SlicerNNInteractive runs the nnInteractive interactive 3D segmentation model inside Slicer, either locally (needs PyTorch and a GPU) or against a remote nninteractive server. The bundled nnInteractiveAgent module lets an LLM agent (Claude or Codex, via an external nninteractive-agent server) segment volumes from plain-text requests, and it sends rendered images to that LLM after a confirmation dialog.",
+ "summary": "Both modules are mostly careful. The agent module pins its server package to a commit, binds the internal server to 127.0.0.1 with the password passed in the environment, and shows a data-sharing confirmation before any image goes to an LLM. The main concern is environment: SlicerNNInteractive falls back to a plain `pip install torch` (with a Windows cu126 index URL) when the PyTorch extension path fails, which the rubric requires to be rejected. The catalog entry was not shown ({}), so EXTENSION_DEPENDS and build_dependencies could not be compared. Overall this needs fixes, not a safety block.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected the agent module's server spawn (Popen with 127.0.0.1, password in env), upload and download paths, the LLM data-sharing dialog, and the pip installs. No malicious or hidden behavior found. The agent server is a separate, pinned, third-party package that was not reviewed, and it runs LLM-driven tools on the user's machine."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "SlicerNNInteractive.py installs PyTorch with plain pip when the PyTorch extension path fails (lines 5366-5374, and `_install_full` calls `ensure_torch_installed`). The agent module also calls urllib3.disable_warnings globally (nnInteractiveAgent.py line 449). Both are outside the PyTorch-extension-only policy."
+  },
+  "packaging": {
+   "rating": "unknown",
+   "rationale": "Inspected the slicer_plugin CMake files: every listed .py and resource file looks present, EXTENSION_DEPENDS is \"PyTorch\", and the two modules are added via slicerMacroBuildScriptedModule. The catalog entry was empty ({}), so build_dependencies, scm_revision and the entry's metadata could not be checked against this."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "Apache-2.0 LICENSE is present (verified). The description in slicer_plugin/CMakeLists.txt line 9 notes that the downloaded nnInteractive weights are CC BY-NC-SA 4.0, which is non-commercial. That is disclosed but limits users. The nninteractive-agent package license was not checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected the agent module's connection, cache, label mirror and install flows, plus the main module's install and update-check code. Error handling is generally explicit and long work runs on threads. Some code paths are rough, for example the bare `except Exception: pass` around the PyTorchUtils import (SlicerNNInteractive.py lines 5352-5360)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a help text, a Testing folder with sample MR brain data and tests, and a description of the model license. There is no clinical-use disclaimer for the model outputs, and the agent module's help text does not state how to validate results."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Fallback installs PyTorch via plain pip instead of only through the PyTorch extension",
+   "file": "slicer_plugin/SlicerNNInteractive/SlicerNNInteractive.py",
+   "line_start": 5366,
+   "line_end": 5374,
+   "evidence": "if os.name == \"nt\":\n    command = f\"torch --index-url {DEFAULT_WINDOWS_TORCH_INDEX_URL}\"\nelse:\n    command = \"torch\"\nself._pip_install(",
+   "explanation": "When PyTorchUtils is missing, light-the-torch fails, or the PyTorch extension is declined, the code runs `pip install torch` into Slicer's shared Python, using a cu126 index on Windows. This can replace the GPU-matched build and affects every user of Slicer's Python, including users who never open this module. Policy requires rejecting PyTorch installed other than through the PyTorch extension. Lines 5489-5501 say so explicitly: \"falling back to plain-pip torch.\"",
+   "suggestion": "Remove the plain-pip torch fallback. If the PyTorch extension cannot be used, report the error and ask the user to install it, or use the NNUNet install logic.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global urllib3 warning suppression on remote login with insecure TLS",
+   "file": "slicer_plugin/nnInteractiveAgent/nnInteractiveAgent.py",
+   "line_start": 446,
+   "line_end": 449,
+   "evidence": "if not verify:\n    import urllib3\n    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)",
+   "explanation": "Calling disable_warnings changes a process-wide setting that persists after the user's self-signed-certificate connection. Other Slicer code that makes unverified requests then loses its warnings.",
+   "suggestion": "Suppress warnings only around the specific request, or leave them enabled.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry not provided for review",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The supplied catalog entry is {}. The scm_url, scm_revision, and build_dependencies that must match EXTENSION_DEPENDS=\"PyTorch\" could not be checked, so admission requirement 3 is not verified.",
+   "suggestion": "Supply the catalog JSON so that build_dependencies, scm_url and the pinned revision can be checked.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Network calls to pypi.org and GitHub run automatically when the module is opened",
+   "file": "slicer_plugin/SlicerNNInteractive/SlicerNNInteractive.py",
+   "line_start": 5949,
+   "line_end": 5950,
+   "evidence": "url = f\"https://pypi.org/pypi/{pkg}/json\"\nwith urllib.request.urlopen(url, timeout=4) as resp:",
+   "explanation": "Opening the module starts a version check against pypi.org (via `_check_for_updates_async`, line 921) and an extensions-manager metadata refresh (line 6072). Only package names are sent, and the requests are not clearly disclosed. This is minor but should be documented or made optional.",
+   "suggestion": "Document the update check, or make it opt-out in settings.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Agent module installs a third-party LLM agent package from GitHub into Slicer's Python",
+   "file": "slicer_plugin/nnInteractiveAgent/nnInteractiveAgent.py",
+   "line_start": 69,
+   "line_end": 77,
+   "evidence": "AGENT_COMMIT = \"8fe94bda678d0c09c7c8363261e82bd984802984\"\n...\nAGENT_PACKAGE = f\"nninteractive-agent[web] @ {agent_archive_url(AGENT_COMMIT)}\"",
+   "explanation": "The package is pinned to a commit, and installation requires user confirmation. Its code is not in this repository and was not reviewed. Once installed, it runs an LLM-driven agent with tools (the `code` argument handling at line 2309 suggests code execution), and it brings web-server dependencies such as fastapi and uvicorn into Slicer's Python.",
+   "suggestion": "Review the pinned nninteractive-agent commit, and state in the docs what tools the agent can execute.",
+   "confidence": "low",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry JSON (supplied as {}), including scm_revision, build_dependencies and category.",
+  "The full SlicerNNInteractive.py (only the install, update-check and torch sections were read; about 6500 lines) and the Testing script.",
+  "The nninteractive-agent package at commit 8fe94bda, including its tool execution, its server, and its dependency pins and license.",
+  "The nnInteractive, SlicerNNUNetLib and PyTorchUtils packages, and whether their dependencies pin or downgrade Slicer-bundled packages.",
+  "Resource files (icons, UI .ui file) and whether every listed file exists. The remote CI build and load results were not available."
+ ],
+ "questions_for_author": [
+  "Can the plain-pip torch fallback (SlicerNNInteractive.py lines 5366-5374) be removed so that PyTorch is only installed through the PyTorch extension or NNUNet's install logic?",
+  "Is the automatic pypi.org version check at module open documented to users, and can it be made opt-out?",
+  "Which tools can the nninteractive-agent server run on the user's machine, and is there a confirmation before code execution?"
+ ]
+}

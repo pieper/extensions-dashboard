@@ -1,0 +1,110 @@
+{
+ "purpose": "NeuroStrip is a 3D Slicer extension that runs a CNN-based skull-stripping model (the neurostrip library, CPU via onnxruntime) on a loaded MRI volume and produces a brain mask and an optional masked volume. It is aimed at neuroimaging researchers who want brain masking inside Slicer's Segmentation category.",
+ "summary": "The Python logic is small and mostly conventional: it installs neurostrip only after a user OK dialog, runs inference on temp files, and registers a checksummed sample. The main problem is packaging. The root CMakeLists.txt calls add_subdirectory(NeuroStrip), but the repository tree shows no NeuroStrip/CMakeLists.txt, so configuration would likely fail and the extension cannot be built from the catalog entry. Licence (MIT) is fine. Soundness issues are minor: inference runs on the GUI thread, and the README points to a nonexistent slicer_plugin folder. I rate the entry as needs fixes pending confirmation of the missing CMake file.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Inspected NeuroStrip/NeuroStrip.py in full and the root CMakeLists.txt. The pip install is gated by confirmOkCancelDisplay (lines 34-37), the sample download uses a SHA256 checksum (lines 92-96), and no telemetry, network server, eval or pickle is present. Inference writes only to a TemporaryDirectory."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "The neurostrip[cpu] install is user-confirmed and happens on module enter rather than at Slicer startup (lines 181-186). It is not routed through PyTorchUtils, and I could not inspect neurostrip's own dependency tree to check for torch or bundled Qt/VTK."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "Root CMakeLists.txt line 22 calls add_subdirectory(NeuroStrip), but the file listing of NeuroStrip/ contains only NeuroStrip.py and Resources/, and a search for CMake content under NeuroStrip/ returned nothing. The CMake configure step would therefore fail, and the Python module is never installed by CMake."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the MIT license with copyright Bryn Lloyd (2025), which permits distribution. The README states the same MIT terms. I did not check the upstream neurostrip license or the licence of the downloaded sample."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "onApplyButton runs process() synchronously on the GUI thread with no progress reporting (NeuroStrip.py lines 261-271), so the UI freezes during inference. The README's 'slicer_plugin' directory (README.md line 27) does not exist in the repo. Installing dependencies sets _dependenciesInstalled only on the next check, and a declined install is not retried."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents installation, usage and dependencies, and the module includes sample data and a test (lines 381-415). The test needs network access, there is no clinical-use disclaimer, and the model's validation and provenance are not documented."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "Root CMake calls add_subdirectory(NeuroStrip) but no NeuroStrip/CMakeLists.txt exists",
+   "file": "CMakeLists.txt",
+   "line_start": 22,
+   "line_end": 22,
+   "evidence": "# Extension modules\nadd_subdirectory(NeuroStrip)",
+   "explanation": "Slicer's extension build configures the source tree via CMake. add_subdirectory on a folder without CMakeLists.txt fails configuration, so the extension cannot be built or packaged from the catalog entry. The Python module is also never installed by CMake (no scripted_module/ SCRIPTS or RESOURCES install rules anywhere in the repo), so the module would not load even if configuration succeeded.",
+   "suggestion": "Add NeuroStrip/CMakeLists.txt that calls slicerMacroBuildScriptedModule(NAME NeuroStrip SCRIPTS NeuroStrip.py RESOURCES Resources/UI/NeuroStrip.ui Resources/Icons/NeuroStrip.png Resources/Icons/NeuroStrip1.png) (or an equivalent), or remove the add_subdirectory line and install the files explicitly.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Runtime pip install of neurostrip[cpu] into Slicer's Python on module enter",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 31,
+   "line_end": 37,
+   "evidence": "slicer.util.pip_install(\"neurostrip[cpu]\")",
+   "explanation": "The install modifies Slicer's shared Python environment. It is gated by a confirmation dialog, which is adequate consent, but the transitive dependencies of neurostrip (for example onnxruntime, numpy, or torch) were not verified. Pulling torch from PyPI would violate the PyTorch-extension policy.",
+   "suggestion": "Verify neurostrip's dependency tree for torch, numpy or other Slicer-bundled packages and state the result; pin or document compatibility.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Inference runs synchronously on the GUI thread without progress feedback",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 323,
+   "line_end": 328,
+   "evidence": "neurostrip.predict(\n                    image_path=input_path,",
+   "explanation": "Long CNN inference and export block the Qt event loop, so Slicer appears frozen and the user cannot cancel. The waitCursor is the only feedback.",
+   "suggestion": "Run inference in a worker thread or show a progress dialog; consider a cancel option.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "README points to a nonexistent slicer_plugin directory",
+   "file": "README.md",
+   "line_start": 27,
+   "line_end": 27,
+   "evidence": "4. Navigate to and select the `slicer_plugin` directory containing the `NeuroStrip.py` file",
+   "explanation": "The repo contains NeuroStrip/NeuroStrip.py, not slicer_plugin/. Users following the 'From Source' steps will be misdirected.",
+   "suggestion": "Change the instruction to the NeuroStrip/ directory.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Declined dependency install is not retried and the flag is set lazily",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 183,
+   "line_end": 186,
+   "evidence": "if not self._dependenciesInstalled:\n                self._dependenciesInstalled = checkPythonDependencies()",
+   "explanation": "After a successful pip_install in installPythonDependencies, _dependenciesInstalled is still False, so the check runs again on the next enter. If the user declines, the prompt reappears on every enter. The behavior is minor but confusing.",
+   "suggestion": "Re-check after install and keep the prompt state explicit.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not fetch the upstream repository at the pinned revision (scm_revision is 'main', a moving branch), so the exact commit examined is unknown and the CMake file absence is based only on the provided file listing.",
+  "Did not inspect the neurostrip PyPI package or its dependency tree (torch, onnxruntime, Slicer-bundled packages).",
+  "Did not inspect NeuroStrip/Resources/UI/NeuroStrip.ui in detail beyond its existence.",
+  "Did not verify the sample data URL or its checksum remotely.",
+  "Did not run the build, the Slicer module, or the tests."
+ ],
+ "questions_for_author": [
+  "Does NeuroStrip/CMakeLists.txt exist in the source repository at the revision the catalog will build? If not, how is the module installed?",
+  "Which neurostrip version is pinned, and does neurostrip[cpu] pull torch or other packages that conflict with Slicer's bundled packages?",
+  "Should scm_revision be a fixed commit rather than 'main' for reproducible review?"
+ ]
+}

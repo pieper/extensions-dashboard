@@ -1,0 +1,139 @@
+{
+ "purpose": "NeuroStrip is a Slicer module that runs CNN-based skull stripping (brain masking) on MRI volumes by calling the external neurostrip Python library, producing a label-map brain mask and optionally a masked brain volume. It is for researchers and clinicians working with brain MRI in Slicer.",
+ "summary": "The module code is small and mostly readable. It exports the input volume to a temporary folder, runs neurostrip locally on CPU, and loads the results back, with no network upload of images found in the module. Main concerns: the submitted catalog entry is the empty object `{}`, so required index metadata (category, scm_url, revision, schema) is absent as submitted. The module also runs an unpinned `pip_install` into Slicer's shared Python environment, whose transitive dependencies I could not inspect. Dead `pass` statements, a mismatched install message, and a hard-coded test value are minor. I could not inspect the neurostrip library, its model weights, or the UI file.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read NeuroStrip/NeuroStrip.py in full. The module exports the volume only to a tempfile.TemporaryDirectory and makes no network calls itself. The package install at line 37 is gated by a user OK dialog (lines 34-37). Whether neurostrip downloads weights at runtime is unverified."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Lines 31-37 install `neurostrip[cpu]` unpinned into Slicer's shared Python environment on first module entry (line 186). Its transitive dependencies (possibly numpy, onnxruntime, or others that Slicer bundles) could not be checked, so a downgrade or conflict is possible. The install is user-confirmed, which limits the risk."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "The catalog entry provided is `{}`, which lacks $schema, category, scm_url and any revision, so the index cannot fetch or build the extension as submitted. CMakeLists.txt and the file list look loadable: NeuroStrip/ subdirectory, Resources/UI and Resources/Icons are present. The CMakeLists.txt add_subdirectory(NeuroStrip) requires a NeuroStrip/CMakeLists.txt, which was not in the provided files."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE (lines 1-3) is MIT with copyright 2025 Bryn Lloyd, which permits distribution. The neurostrip library's license and any model-weight license were not inspected; these are listed under not_checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Error handling uses tryWithErrorDisplay (line 263) and observers are removed in cleanup (line 175). Issues: the install message (line 32) names onnxruntime but the command installs only neurostrip[cpu] (line 37); a declined install is re-prompted on every enter (lines 183-186); the output mask gets no display node; the unit test hard-codes a scalar max of 605 (line 413) and downloads data from the network."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The module has a help text that links to external docs, a sample dataset with SHA256 checksum (lines 84-99), and a smoke test (lines 381-415). It lacks a documented disclaimer that the tool is not for clinical use, and the dead `pass` statements and wildcard import (line 14) reduce code clarity."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "Catalog entry is empty; required index metadata is missing",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The submitted catalog entry is `{}`. The index requires $schema, category and scm_url, and needs a revision to fetch and build the extension. Without them the entry is not mechanically usable. This may be an artifact of how the review packet was assembled, but as submitted it fails admission requirement 3.",
+   "suggestion": "Provide the full catalog entry (for example NeuroStrip.json with $schema, category, scm_url, scm_revision and build_dependencies) so it can be validated.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip install of neurostrip[cpu] into Slicer's shared Python",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 31,
+   "line_end": 37,
+   "evidence": "slicer.util.pip_install(\"neurostrip[cpu]\")",
+   "explanation": "The package and its transitive dependencies are installed into Slicer's global Python environment without a version constraint. If neurostrip requires versions of numpy, SimpleITK or other Slicer-bundled packages that differ from Slicer's, the install can break Slicer or other extensions for all users. The user confirmation dialog mitigates but does not remove this.",
+   "suggestion": "Check neurostrip's dependency tree against Slicer's bundled packages, pin or constrain the install, and state the installed packages in the dialog. Confirm that no torch or Qt/VTK-bundling package is pulled in.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Install prompt text does not match what is installed",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 32,
+   "line_end": 37,
+   "evidence": "msg = \"Extra python packages (neurostrip and onnxruntime) are required.\"",
+   "explanation": "The dialog names onnxruntime as a separate requirement, but the code installs only neurostrip[cpu] and relies on that extra to bring in onnxruntime. Users cannot tell what they are approving.",
+   "suggestion": "Make the message list the exact pip requirement, and keep it consistent with the install command.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Declining the install re-prompts on every module entry",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 183,
+   "line_end": 186,
+   "evidence": "if not self._dependenciesInstalled:\n                self._dependenciesInstalled = checkPythonDependencies()\n                if not self._dependenciesInstalled:\n                    installPythonDependencies()",
+   "explanation": "If the user cancels, installPythonDependencies returns silently and the flag stays False, so the prompt reappears each time the module is entered. Cancelling also gives no feedback that processing will fail.",
+   "suggestion": "Report in the UI that the dependencies are missing and disable Apply until they are installed.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long CPU inference runs on the GUI thread without progress",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 323,
+   "line_end": 328,
+   "evidence": "neurostrip.predict(\n                    image_path=input_path,\n                    mask_path=mask_path,",
+   "explanation": "The blocking predict call runs on the Qt GUI thread under a wait cursor, so Slicer freezes for the whole inference time on a CPU. No progress is shown.",
+   "suggestion": "Run inference off the GUI thread or show progress, as is conventional for long Slicer computations.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Unit test hard-codes an intensity value and uses the network",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 411,
+   "line_end": 413,
+   "evidence": "outputScalarRange = outputMaskedVolume.GetImageData().GetScalarRange()\n        self.assertEqual(outputScalarRange[0], 0)\n        self.assertEqual(outputScalarRange[1], 605)",
+   "explanation": "The test depends on an exact max value of 605 that is tied to a specific neurostrip version and sample. A version change can break it, and the test also needs network access for the sample download.",
+   "suggestion": "Assert on properties that are stable across versions, such as non-empty mask and binary values, and state the test's network dependency.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No clinical-use disclaimer or model provenance stated in module",
+   "file": "NeuroStrip/NeuroStrip.py",
+   "line_start": 54,
+   "line_end": 62,
+   "evidence": "This module provides CNN-based skull stripping (brain masking) from MRI using the NeuroStrip library.",
+   "explanation": "A CNN-based brain-masking tool is used in research and may be used clinically. The help text gives no disclaimer, validation information, or model source.",
+   "suggestion": "Add a research-use-only disclaimer and describe the model's training data, validation, and weight source.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The catalog entry JSON (provided as `{}`), so scm_url, scm_revision, build_dependencies and $schema could not be validated.",
+  "The source repository at the stated commit 1576f50b2883dede76ac284782caf166b6b3760c; only the provided files were read.",
+  "NeuroStrip/CMakeLists.txt, which add_subdirectory(NeuroStrip) requires; it was not in the provided file list.",
+  "The neurostrip PyPI package: its dependency tree, whether it downloads model weights at runtime, and its license.",
+  "The UI file NeuroStrip/Resources/UI/NeuroStrip.ui and the icon files; only their existence is known.",
+  "Whether the screenshot URL (Icons/NeuroStrip1.png) resolves on the main branch.",
+  "Runtime behavior: no code was executed and the install and test were not run."
+ ],
+ "questions_for_author": [
+  "Please provide the full catalog entry (NeuroStrip.json) with $schema, category, scm_url, scm_revision and build_dependencies.",
+  "Which neurostrip version is intended? Can the install be pinned or constrained to avoid changing Slicer-bundled packages?",
+  "Does neurostrip download model weights at runtime, and if so from where, and under what license?",
+  "Is the neurostrip package license compatible with distribution through the extension?"
+ ]
+}

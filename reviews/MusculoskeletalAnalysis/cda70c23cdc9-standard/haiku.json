@@ -1,0 +1,151 @@
+{
+ "purpose": "MusculoskeletalAnalysis is a 3D Slicer module set that computes cortical, cancellous, bone-density, and intervertebral-disc metrics from a CT volume and a segmentation, writing tab-separated reports to a user-chosen folder. It is aimed at musculoskeletal researchers who already use Slicer's DICOM, Segmentations, and Sample Data workflows.",
+ "summary": "I found no safety, licensing, or admission blockers in the files provided. Network access is limited to sample-data downloads with SHA-256 checks and to pip installs that the user must confirm. The main concerns are soundness bugs that would silently corrupt intervertebral and crop results: a typo in the rotating-calipers width code, a wrong axis index in the disc-height centre calculation, and a no-op comparison in crop(). Packaging is unpinned (`scm_revision: main`), and the thumbnail resources referenced by sample data are not installed by CMake. Because the soundness bugs are major, I rate the entry as needs fixes rather than blocking. I did not run the code, and I did not verify the source revision.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "I read all the Python modules, the CMake files, and the XML wrappers. Network access is limited to sample-data downloads pinned by SHA-256 checksums (Scripted/MusculoskeletalAnalysis/MusculoskeletalAnalysis.py) and to pip installs that the user must confirm. There is no eval, exec, pickle, or obfuscation. Writes go only to the user-chosen output directory and only append or create report files."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "importRequest installs scipy, scikit-image, pynrrd, and trimesh with unpinned pip_install at analysis time, after a confirmation dialog, which is acceptable. Installs are not pinned and may bring in numpy-compatible upgrades in the shared Slicer environment. There are no import-time side effects beyond slicer.app.connect(startupCompleted) for sample-data registration."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMake lists the scripted module's .py and the icon and .ui resources, and the CLI tools package is compiled via ctkMacroCompilePythonScript. The sample-data thumbnails (Resources/Icons/Cortical1.png and others) are referenced in code but not installed by Scripted/MusculoskeletalAnalysis/CMakeLists.txt. The catalog entry uses the branch `main` rather than a pinned commit. I could not list the 11 Resources files, so the thumbnails' existence is unverified."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is MIT and covers the whole repository, and the README repeats the MIT terms. Sample data is hosted on the author's GitHub release, and no third-party bundled code was seen. The CLI XML files have an empty `<license/>` element, which is descriptive metadata only."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Several real bugs were found: a wrong-axis expression in the intervertebral height centre (Intervertebral), typos in the rotating-calipers width (width.py, used for AF/NP widths), and a comparison `low==low-1` where an assignment was intended (crop.py). Long work runs inline in the CLI with progress output, and the CLI status is observed via a node observer. Cleanup of temporary labelmap nodes is handled in analysisUpdate."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents each analysis, the output columns, and step-by-step tutorials with sample data. The test case in MusculoskeletalAnalysis.py is hard-coded to a Windows path (`~\\\\Documents\\\\...`), and its CMake test registration is commented out (Testing/Python/CMakeLists.txt). The XML documentation-url is a placeholder (`https://github.com/username/project`). Clinical-use or validation disclaimers are absent."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Rotating-calipers width uses wrong coordinates, corrupting AF/NP width values",
+   "file": "CLI/MusculoskeletalAnalysisCLITools/width.py",
+   "line_start": 52,
+   "line_end": 52,
+   "evidence": "res = max(res, math.sqrt((hull[i][0]-hull[j][0])**2+(hull[i][0]-hull[j][1])**2))",
+   "explanation": "The y-difference uses hull[i][0] where hull[i][1] is intended. Line 39 has the same kind of error: `(hull[1][0]-hull[1][1])`. The diameter of the 2D mask is therefore computed incorrectly, which affects the Annulus Fibrosus Width and Nucleus Pulposus Width reported by IntervertebralAnalysis. The result is a plausible-looking number that is wrong, with no error raised.",
+   "suggestion": "Use the y-coordinate index [1] for the y-difference in both places, and add a unit test with a known rectangle or ellipse.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Disc-centre calculation indexes the wrong axis",
+   "file": "CLI/IntervertebralAnalysis/IntervertebralAnalysis.py",
+   "line_start": 58,
+   "line_end": 58,
+   "evidence": "ycent = int(np.rint(np.mean(np.nonzero(maskData[1]))))",
+   "explanation": "maskData[1] selects along axis 0, not the y axis, and np.mean over the tuple returned by np.nonzero averages both index arrays together. The centre used to measure Disc Height (line 59) is therefore wrong, and Disc Height Ratio (hw) inherits the error. No exception is raised, so the output looks valid.",
+   "suggestion": "Compute the centre from the x and y coordinate arrays separately, for example `xs, ys, _ = np.nonzero(maskData)` followed by `ycent = int(np.rint(np.mean(ys)))`, and check it against a synthetic disc.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "crop() intends to pad by one voxel but performs a comparison, not an assignment",
+   "file": "CLI/MusculoskeletalAnalysisCLITools/crop.py",
+   "line_start": 14,
+   "line_end": 15,
+   "evidence": "if low > 0:\n            low==low-1",
+   "explanation": "The comment says to leave one voxel of margin, but `low==low-1` is a comparison whose result is discarded, so no margin is added on the low side. The fill() morphology and the cortical and cancellous analyses then run on a tightly cropped array. Edge effects may change results, and the behaviour differs from the stated design.",
+   "suggestion": "Change to `low = low - 1`, then re-validate the sample-data expected values in the module's self-test.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unpinned pip installs into the shared Slicer Python environment",
+   "file": "Scripted/MusculoskeletalAnalysis/MusculoskeletalAnalysis.py",
+   "line_start": 762,
+   "line_end": 764,
+   "evidence": "if slicer.util.confirmOkCancelDisplay(\"The following python modules are required: \" + \", \".join(names) + \". Do you want to install them?\"):\n                  for p in pips:\n                      slicer.util.pip_install(p)",
+   "explanation": "The user is asked first, which is good. However, the packages are installed without version constraints into Slicer's shared Python environment, and only when find_spec fails. They may pull numpy or other shared dependencies to versions that conflict with Slicer or other extensions. This affects users who later open other modules.",
+   "suggestion": "Pin compatible versions or use ranges that do not change Slicer-bundled packages, and state the installed packages in the documentation. Confirm which of these packages Slicer bundles.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Sample-data thumbnails referenced but not installed by CMake",
+   "file": "Scripted/MusculoskeletalAnalysis/MusculoskeletalAnalysis.py",
+   "line_start": 71,
+   "line_end": 71,
+   "evidence": "thumbnailFileName=os.path.join(iconsPath, 'Cortical1.png'),",
+   "explanation": "Only MusculoskeletalAnalysis.png and the .ui file are listed in MODULE_PYTHON_RESOURCES (Scripted/MusculoskeletalAnalysis/CMakeLists.txt lines 9-12). The other Icons referenced by registerSampleData may be missing from an installed build, which would show broken thumbnails in the Sample Data module. I could not list the Resources folder to confirm the files exist.",
+   "suggestion": "Add the sample-data thumbnails to MODULE_PYTHON_RESOURCES, or confirm they are installed by another rule.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Catalog entry tracks branch 'main' rather than a pinned revision",
+   "file": "Slicer-MusculoskeletalAnalysis catalog entry (scm_revision)",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "\"scm_revision\": \"main\",",
+   "explanation": "The index will build whatever is on main at build time, so the reviewed source (commit cda70c23) may differ from what users install. This is not a safety defect, but it weakens the reviewability of the entry.",
+   "suggestion": "Pin scm_revision to a reviewed commit or a release tag.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Self-test uses a Windows-only hard-coded path and its CMake registration is disabled",
+   "file": "Scripted/MusculoskeletalAnalysis/MusculoskeletalAnalysis.py",
+   "line_start": 825,
+   "line_end": 825,
+   "evidence": "outputDirectory = os.path.expanduser(\"~\\\\Documents\\\\MusculoskeletalAnalysisTest\")",
+   "explanation": "On Linux or macOS this creates a single file name with backslashes in the home directory. The test also depends on exact numeric outputs, which the wrong calipers and axis bugs above would break. The CLI test registration is commented out (Scripted/MusculoskeletalAnalysis/Testing/Python/CMakeLists.txt line 2), so the test does not run in CI.",
+   "suggestion": "Use os.path.join with a tempdir, enable the test registration, and add unit tests for the width and crop helpers.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Placeholder documentation URLs and empty license in CLI XML wrappers",
+   "file": "CLI/DensityAnalysis/DensityAnalysis.xml",
+   "line_start": 8,
+   "line_end": 9,
+   "evidence": "<documentation-url>https://github.com/username/project</documentation-url>\n    <license/>",
+   "explanation": "The CLI help links point to a placeholder, and the license field is empty. The repository LICENSE.txt covers the code, so this is metadata only.",
+   "suggestion": "Point documentation-url at the README and fill in the license as MIT.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "I did not resolve the scm_url or check the commit cda70c23 against main. The catalog entry uses the branch main, so the reviewed revision is unverified.",
+  "I could not list the 11 files in Scripted/MusculoskeletalAnalysis/Resources, so I could not confirm the icons, thumbnails, or .ui file exist.",
+  "I did not run the code, the CLI tools, or the self-test, and I did not check the expected numeric outputs against the sample data.",
+  "I did not verify the SHA-256 checksums against the downloaded sample files, or whether the release assets still exist at the given URLs.",
+  "I did not check which of scipy, scikit-image, pynrrd, and trimesh Slicer bundles, so the environment impact of the pip installs is an estimate.",
+  "I did not inspect the full installed CLI layout (the NO_INSTALL_SUBDIR and sys.path arrangement) or the ctkMacroCompilePythonScript behaviour."
+ ],
+ "questions_for_author": [
+  "Are the width() and intervertebral centre bugs (width.py lines 39 and 52, IntervertebralAnalysis.py line 58) known? Were the sample-data expected values generated with these bugs present?",
+  "Should scm_revision be pinned to a reviewed commit or release tag?",
+  "Which pip packages does the module need in the Slicer environment, and are versions pinned to avoid changing Slicer-bundled numpy or scipy?",
+  "Do the sample-data thumbnails (Resources/Icons/*.png) exist in the repository, and should they be installed by CMake?"
+ ]
+}

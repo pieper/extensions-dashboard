@@ -1,0 +1,149 @@
+{
+ "purpose": "A 3D Slicer Segment Editor effect that sends the master volume (and boundary or click points) to an NVIDIA AI-Assisted Annotation (AIAA) server and imports the returned masks as segments. It is intended for researchers and clinicians who use a self-hosted or public AIAA server for automatic, boundary-point, and DeepGrow segmentation.",
+ "summary": "Pure-Python Slicer extension with no pip installs, no import-time side effects, and a consent prompt before the first upload. Main concerns: the default server is a third-party public host, and HTTPS uses unverified certificates, so patient images can be intercepted. The error path references `traceback` without importing it, so error dialogs can fail with NameError. Packaging is consistent (CMake lists all scripts and resources). Tier 1, with little test coverage and a tracked 30 MB test NIfTI. Needs fixes before wider distribution.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I read SegmentEditorEffect.py and client_api.py. Image upload is gated by a confirmation dialog (SegmentEditorEffect.py:350-356), so it is not silent. However, the default server is a third-party public host, the dialog's 'don't show again' flag is global rather than per server, and client_api.py uses unverified TLS for HTTPS uploads."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I read the slicer-plugin CMake files and the module imports. Only SimpleITK, numpy, and Slicer-bundled modules are imported. There is no pip install, no sys.path change, and no global logging or monkey-patching at import."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "slicer-plugin/NvidiaAIAA/CMakeLists.txt lists all Python and resource files, and I confirmed they exist in the file listing. client_api.py is copied at configure time. EXTENSION_DEPENDS is 'NA' and build_dependencies is empty, which is consistent with the pure-Python module. The 30 MB test NIfTI is committed to the repository; I did not read it."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a BSD-3-style NVIDIA license that permits redistribution, and it includes third-party notices for nlohmann_json, POCO, and ITK. I did not verify the licenses of the remote AIAA models, which are not bundled."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "SegmentEditorEffect.py uses traceback.format_exc() in several except blocks (lines 203, 387, 422, 425, 504, 506, 593, 596), but I found no 'import traceback' in that file or in SegmentEditorNvidiaAIAA.py. The error path may therefore raise NameError. Segmentation runs synchronously on the GUI thread with only a progress dialog."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README documents the three modes, server setup, and tutorials with sample data (slicer-plugin/README.md). The unit test is effectively disabled (slicer-plugin/NvidiaAIAA/CMakeLists.txt lines 38-45 are commented out, and the Testing Python script is commented out). Tier 1 and a 'master' branch reference are acceptable but not pinned."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "HTTPS uploads of patient images skip certificate verification",
+   "file": "py_client/client_api.py",
+   "line_start": 618,
+   "line_end": 618,
+   "evidence": "conn = httplib.HTTPSConnection(parsed.hostname, parsed.port, context=ssl._create_unverified_context())",
+   "explanation": "Every HTTPS request, including the multipart upload of the master volume, uses an unverified SSL context. A network attacker can impersonate the AIAA server, receive the full image, and return forged masks that are imported as segments. This is the same pattern at line 643.",
+   "suggestion": "Use ssl.create_default_context() (or make verification configurable with verification on by default) for both http_method and http_multipart.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Upload consent is a one-time global flag and the default server is a third-party host",
+   "file": "slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py",
+   "line_start": 350,
+   "line_end": 356,
+   "evidence": "dontShowAgainSettingsKey=\"NVIDIA-AIAA/showImageDataSendWarning\")",
+   "explanation": "After one confirmation, the prompt is suppressed for every server, including a server the user later types in. When the server field is empty, the volume goes to a public host (line 87) with no guarantee of availability, as the README notes. Uploads to a newly configured host can therefore happen without a new prompt.",
+   "suggestion": "Scope the remembered consent to the server URL, or re-prompt whenever the host changes. Consider making the default-server behaviour explicit in the UI.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "traceback used without import in error handlers",
+   "file": "slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py",
+   "line_start": 200,
+   "line_end": 204,
+   "evidence": "slicer.util.errorDisplay(\"Failed to fetch models from remote server. \"\n \"Make sure server address is correct and <server_uri>/v1/models \"\n \"is accessible in browser\",\n detailedText=traceback.format_exc())",
+   "explanation": "The file imports json, logging, os, shutil, tempfile, time, numpy, sitk, qt, sitkUtils, slicer, vtk, and the effects star-import, but not traceback. When a server error occurs, the except block raises NameError instead of showing the error dialog. The same applies to lines 387, 422, 425, 504, 506, 593, and 596. This is a concrete failure on the error path, which is the path users hit when the server is unreachable.",
+   "suggestion": "Add 'import traceback' at the top of SegmentEditorEffect.py and SegmentEditorNvidiaAIAA.py.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Inconsistent default server addresses",
+   "file": "slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAALib/SegmentEditorEffect.py",
+   "line_start": 979,
+   "line_end": 981,
+   "evidence": "if not server_url:\n            server_url = \"http://skull.cs.queensu.ca:8123\"",
+   "explanation": "The effect's default is http://perklabseg.cs.queensu.ca:8000 (line 87), but AIAALogic.setServer falls back to a different host (line 980). Any path that reaches the fallback sends data to an undocumented server, and the README names only one default.",
+   "suggestion": "Use one default constant, and document it in the README and the consent prompt.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Wrong path check when removing stale client_api copy",
+   "file": "slicer-plugin/NvidiaAIAA/SegmentEditorNvidiaAIAA.py",
+   "line_start": 35,
+   "line_end": 36,
+   "evidence": "if os.path.exists(pluginDir + '/client_api.py'):\n                  os.remove(pluginDir + '/NvidiaAIAAClientAPI/client_api.py')",
+   "explanation": "The existence check tests a different path from the file removed. The removal only deletes files inside the extension's own directory, so the impact is limited to a possible exception at startup when the file is missing. Not a user-data risk.",
+   "suggestion": "Check the same path that is removed, or drop the remove step and rely on shutil.copy.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Legacy numpy and cgi APIs",
+   "file": "py_client/client_api.py",
+   "line_start": 583,
+   "line_end": 583,
+   "evidence": "ratio = np.divide(np.asanyarray(target_size, dtype=np.float), np.asanyarray(cropped_size, dtype=np.float))",
+   "explanation": "np.float was removed in NumPy 1.24, and the cgi module is removed in Python 3.13. Both will fail on newer Slicer builds, which may break the pre-processing path for dextr3d.",
+   "suggestion": "Use float and replace cgi.FieldStorage parsing with a maintained multipart parser.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large binary test data committed to the repository",
+   "file": "py_client/test-data/image.nii.gz",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "py_client/test-data/image.nii.gz (30 MB)",
+   "explanation": "The repository carries a 30 MB NIfTI and other binary test data. It is not part of the Slicer extension build, so it does not block loading, but it adds to clone size. I did not open the file.",
+   "suggestion": "Move large test data to a download-on-demand location, such as a release asset or a SampleData source.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Automated tests disabled",
+   "file": "slicer-plugin/NvidiaAIAA/CMakeLists.txt",
+   "line_start": 38,
+   "line_end": 45,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)",
+   "explanation": "The only test (test_NvidiaAIAA1) depends on a live remote server and on downloading sample data, and it is commented out. Changes to the upload and mask-import code have no automated coverage.",
+   "suggestion": "Add mocked-server unit tests for client_api.py and the mask import path.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The remote AIAA servers (perklabseg.cs.queensu.ca, skull.cs.queensu.ca) and the availability of the model licenses were not inspected.",
+  "Remaining C++/MITK sources (cpp-client, mitk-plugin) were not read. They are outside the Slicer extension build.",
+  "The binary test NIfTI files and the .ui file were not opened.",
+  "SegmentEditorEffects star-import contents were not verified, so the traceback NameError finding is inferred from the visible imports.",
+  "The referenced source commit 2706251c was not resolved; I reviewed the repository contents as supplied."
+ ],
+ "questions_for_author": [
+  "Which server is the default for the Slicer extension, and is the public host covered by a privacy or data-retention statement?",
+  "Why is certificate verification disabled for HTTPS, and can it be restored for production servers?",
+  "Should the upload-consent flag be remembered per server URL?"
+ ]
+}
