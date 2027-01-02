@@ -1,0 +1,136 @@
+{
+ "purpose": "ModalityConverter is a 3D Slicer module for medical image-to-image translation (MRI-to-CT, CBCT-to-CT, CT-to-PET) using downloaded ONNX models, run locally or on a user-configured remote inference server. A second module, SyntheticImageQualityAssurance, is bundled in the same repository, and it is aimed at researchers working with synthetic medical images.",
+ "summary": "The repository is a real, substantive project, and I found no malicious or concealed behavior. The remote server binds to 127.0.0.1 by default, inference data is handled as .npy with allow_pickle=False, and the server and client use bearer-token auth with hmac. The main problems are environment and admission issues: the dependency installer runs `pip_install(\"torch\")` and `monai[itk]` outside the PyTorch extension, and it force-reinstalls onnxruntime. Model weights are fetched from GitHub with no checksum. Plain-HTTP remote mode sends medical volumes and bearer tokens in cleartext, although the user opts in. Models are RAIL-M research-only. I could not run the code or fetch the remote sources, so the review rests on the files provided.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected ModalityConverter.py, remote_server.py, remote_client_worker.py, inference_worker.py, InferenceProcessManager.py, and the shell scripts. No eval/pickle on untrusted data (np.load uses allow_pickle=False), the server binds to localhost by default, and token checks use hmac. Concerns: model files are downloaded without integrity checks (ModelBase.py), and plain HTTP sends volumes and bearer tokens unencrypted when the user selects it."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "Inspected ModalityConverter.py lines 79 and 240-253. The install path runs pip_install(dep) for 'torch', 'SimpleITK', 'nibabel', and others into Slicer's shared Python, and force-reinstalls onnxruntime. PyTorch is not installed through the PyTorch extension, which the admission policy requires changes for. The user is asked to confirm first, but the result still modifies the shared environment."
+  },
+  "packaging": {
+   "rating": "ok",
+   "rationale": "Inspected CMakeLists.txt, ModalityConverter/CMakeLists.txt, and SyntheticImageQualityAssurance/CMakeLists.txt. The listed Python files and resources match the directory listing. EXTENSION_DEPENDS is 'NA' and build_dependencies is empty, which is consistent. Large assets (mp4, png) are in assets/ and not needed at build time. The catalog revision 'main' is a branch reference and was not resolved."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "Inspected LICENSE (Apache-2.0), MODEL_LICENSE (RAIL-M), and README.md line 58. Code is Apache-2.0. The models are downloaded at runtime from GitHub and are restricted to research/academic use (MODEL_LICENSE 'Permitted Purpose'). The Unet2Pix model comes from a third-party repo with no license shown. Users must be told about these restrictions, and the deprecated model's terms are unverified."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected ModalityConverter.py (threaded QProcess use, cleanup, error display) and InferenceProcessManager.py. Work is off the GUI thread and observers are removed in cleanup(). Issues: sites.json is written inside the extension install directory (line 558), which can fail in read-only installs; loadModel's requests.get has no timeout; and the SQA module's requirement list at lines 76 and 198-202 differs from the main module."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Inspected README.md (via HELP_TEXT in UI/utils.py), the Testing CMake files (tests commented out), and metadata.json. There is a guide, a help dialog, a remote-server setup guide, and clinical/research disclaimers. There are no active tests, and the model validation evidence is outside the extension."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Installs PyTorch and other core packages from PyPI into Slicer's shared environment instead of via the PyTorch extension",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 79,
+   "line_end": 79,
+   "evidence": "self.requiredDeps = [\"monai\", \"onnx\", \"onnxruntime\", \"torch\", \"nibabel\", \"SimpleITK\", \"requests_toolbelt\"]",
+   "explanation": "Clicking 'Install dependencies' runs slicer.util.pip_install('torch') (line 250) plus 'monai[itk]' (line 244), which pulls in its own dependencies. This can replace Slicer's bundled SimpleITK, and it installs a generic torch wheel rather than the PyTorch extension build. Other Slicer extensions and modules are affected, including users who never open this module. The admission policy requires changes for this pattern.",
+   "suggestion": "Depend on the PyTorch extension (PyTorchUtils) through build_dependencies and EXTENSION_DEPENDS, and use PyTorchUtils to install torch. Remove 'torch', 'SimpleITK', and the forced onnxruntime reinstall from the generic loop, or pin them to what Slicer already bundles.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Force-reinstalls onnxruntime and installs onnxruntime-gpu in the SQA module",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 245,
+   "line_end": 248,
+   "evidence": "elif dep == \"onnxruntime\":\n                      # Keep the CPU distribution usable by default. GPU-enabled\n                      # wheels require a matching CUDA runtime on the host.\n                      slicer.util.pip_install(\"--force-reinstall onnxruntime\")",
+   "explanation": "The forced reinstall replaces any existing onnxruntime build in Slicer's environment. The second module also installs onnxruntime-gpu (SyntheticImageQualityAssurance.py line 202; search hit at SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py:30). Two ONNX Runtime packages can end up installed and conflict, and other extensions that use onnxruntime can break.",
+   "suggestion": "Avoid forced reinstalls in the shared environment. Check for an existing compatible onnxruntime and report conflicts instead. Use one shared install routine for both modules.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Model weights are downloaded over HTTPS without checksum or signature verification",
+   "file": "ModalityConverter/ModalityConverterLib/ModelBase.py",
+   "line_start": 76,
+   "line_end": 81,
+   "evidence": "response = requests.get(url, stream=True)\n            response.raise_for_status()\n\n            with open(self.modelPath, \"wb\") as modelFile:",
+   "explanation": "Models are fetched from GitHub URLs in metadata.json and saved to the user cache with no hash check. A compromised release or MITM on a non-pinned path would install arbitrary ONNX content, which is then run by onnxruntime with the user's privileges. ONNX is a data format, so the direct code-execution risk is limited, but integrity is not verified. The request also has no timeout.",
+   "suggestion": "Add a pinned SHA-256 per model in metadata.json and verify before use. Add a timeout and write to a temp file, renaming only after the hash matches.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Plain-HTTP remote mode transmits medical volumes and bearer token in cleartext",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 589,
+   "line_end": 596,
+   "evidence": "scheme = site.get(\"scheme\", \"http\").lower()\n              if scheme not in (\"http\", \"https\"):\n                  raise ValueError(\"Choose HTTP or HTTPS\")",
+   "explanation": "Users may pick HTTP, and then the bearer token and patient image volumes cross the network unencrypted. The user opts in and the start script warns about this (start_remote_server.sh line 63), but the client UI does not warn about it.",
+   "suggestion": "Show a warning when HTTP is selected for a non-loopback host, and recommend HTTPS in the UI.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "minor",
+   "title": "Models are research-only (RAIL-M) and one model's license is unverified",
+   "file": "MODEL_LICENSE",
+   "line_start": 38,
+   "line_end": 38,
+   "evidence": "(l) “Permitted Purpose” means for academic or research purposes only.",
+   "explanation": "The extension downloads models under RAIL-M, which restricts use to research and academic purposes. The Unet2Pix model in metadata.json (line 31) comes from a third-party repo with no stated license. Users of the extension need to know these limits before any clinical or commercial use. Distribution through runtime download is allowed, but the terms must pass to recipients.",
+   "suggestion": "Show the model license in the model description and in the Help dialog. Confirm the upstream license for the Unet2Pix weights.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Saves remote-site profiles into the installed extension directory",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 558,
+   "line_end": 560,
+   "evidence": "profilesPath = os.path.join(os.path.dirname(__file__), \"Resources\", \"RemoteSites\", \"sites.json\")\n        with open(profilesPath, \"w\", encoding=\"utf-8\") as profilesFile:",
+   "explanation": "Writing into the module's own install directory fails for read-only installs (for example Program Files on Windows or a shared install). The error is not handled, so saving site profiles fails in the UI.",
+   "suggestion": "Store profiles in QSettings or a user config directory such as slicer.app.userSettingsPath, and keep the packaged sites.json read-only.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "No active automated tests",
+   "file": "ModalityConverter/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "Test registration is commented out in both modules, so there is no automated coverage of the inference pipeline, the remote protocol, or the dependency logic.",
+   "suggestion": "Add a small test with synthetic volumes and a mocked model, and enable it in CTest.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Contents of the catalog revision 'main' at https://github.com/ciroraggio/SlicerModalityConverter.git. I did not resolve it, and the review is based on the files supplied.",
+  "ModelsImpl files (FedSynthBrain*, FedSynthCBCT*, Unet2Pix*), Utils/customTransformsUtils.py, and the SQA module's model, utility, and UI files were not read in full.",
+  "The .ui files, the sites.json contents beyond the empty array, the model files on GitHub (hashes and licenses), and the binary assets.",
+  "The README.md remote-setup instructions and clinical disclaimers were only partly checked.",
+  "No code was run and no dependencies were installed. CI results were not available."
+ ],
+ "questions_for_author": [
+  "Why is 'torch' installed via pip_install instead of depending on the PyTorch extension (PyTorchUtils)?",
+  "Are the model ONNX files versioned with SHA-256 hashes? Can they be pinned in metadata.json?",
+  "What is the license for the Unet2PixT1T2.onnx weights from the AndreaMoschetto repository?"
+ ]
+}

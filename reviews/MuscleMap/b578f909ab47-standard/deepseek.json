@@ -1,0 +1,215 @@
+{
+ "purpose": "A Slicer module that runs the MuscleMap deep-learning muscle segmentation models (whole-body and regional) on a loaded CT/MRI volume by calling the upstream `mm_segment` command-line tool, then imports the result as a Segmentation with MuscleMap muscle names/colours and exports NIfTI/CSV/ctbl. It is aimed at researchers who want automated muscle segmentation in Slicer.",
+ "summary": "No malicious or deceptive code found: inference runs locally, nothing about the image or patient identifiers is sent out (only Zenodo model metadata/weights are downloaded, documented in UI/README), and parsing uses `ast.literal_eval`. The mechanical regex flag at line 587 is a false positive (region is `re.escape`d and comes from a local table). Real issues are environment hygiene (unpinned `pip install git+https://…/MuscleMap.git` run from a moving branch into Slicer's shared Python, plus unpinned monai/scipy/pandas/scikit-learn and a generic top-level `scripts` package) and soundness (reused colour table silently mutates earlier results; logo not installed). MIT LICENSE is present. 🟢 Recommend merge of the catalog entry; the findings are non-blocking follow-ups.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inference stays local; only Zenodo JSON/model downloads (documented at lines 31-36, 426-427) leave the machine, no image or identifier is uploaded, and `ast.literal_eval` at line 552 is safe. Only a predictable shared-temp constraints file (line 760) is a minor local hygiene issue."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Installing dependencies pip-installs monai/nibabel/scikit-learn/scipy/pandas/tqdm/psutil unpinned (lines 780-792) and force-reinstalls MuscleMap from the moving `main` branch into Slicer's site-packages (lines 802-805), and the resulting top-level package is the generic name `scripts` (line 918). It is user-triggered (button, lines 360-379), numpy/torch are constrained, and nothing runs at import, which keeps it short of a block."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists installs the .py and the Resources icons/UI, and EXTENSION_DEPENDS \"PyTorch\" matches build_dependencies; the unused template .ui is installed while the module logo MuscleMap.png used at line 114 is not (WholeBodyMuscleSegmentation/CMakeLists.txt lines 9-12). No build was run."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "An MIT LICENSE covering the extension is present; upstream MuscleMap package and Zenodo model-weight terms could not be inspected (listed in not_checked)."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Structure follows ScriptedLoadableModule conventions, heavy imports are inside functions, work runs in a subprocess with progress/cancel and errors are reported to the user; but the per-region colour table is reused and cleared (lines 628-641), the long poll loop runs on the GUI thread, and temp dirs holding a copy of the input image are left behind on failure (lines 943-949)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README documents setup, models and export, with citations and sample-data links, but there are no tests (Testing/Python/CMakeLists.txt line 2 is commented out), no clinical/research-only disclaimer, and model validation/provenance is only a Zenodo pointer."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned force-reinstall of MuscleMap from a moving git branch into Slicer's shared Python",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 802,
+   "line_end": 805,
+   "evidence": "            slicer.util.pip_install([\n                \"--no-deps\", \"--upgrade\", \"--force-reinstall\",\n                \"git+https://github.com/MuscleMap/MuscleMap.git\",\n            ])",
+   "explanation": "Clicking 'Install MuscleMap dependencies' executes the setup script of whatever is on the default branch of that repository at that moment, inside the user's Slicer Python environment, and `--force-reinstall` overwrites the existing install. Any mistake, force-push or compromise of that repo then executes code in every user's Slicer after this button is pressed, with no version/commit pin or hash check. Pinning a release tag or commit would give reproducible behaviour.",
+   "suggestion": "Install a pinned ref, e.g. `git+https://github.com/MuscleMap/MuscleMap.git@v<version>`, ideally with a hash, and state the version in the UI/log.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Unpinned pip installs of packages Slicer bundles (scipy, pandas, scikit-learn)",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 780,
+   "line_end": 792,
+   "evidence": "        segmentation_packages = [\n            \"monai\",\n            \"nibabel\",\n            \"scikit-learn\",\n            \"scipy\",",
+   "explanation": "numpy and torch are protected by the constraints file, but scipy/pandas/scikit-learn have no constraint, so a future transitive requirement can pull a newer build of a package Slicer bundles and change behaviour for the whole Slicer installation, including users who never open MuscleMap. Mitigating: installs only happen on an explicit button click, and `pip install <pkg>` on an already-satisfied package is a no-op today.",
+   "suggestion": "Add the currently installed scipy/pandas/scikit-learn (and any other bundled package) to the constraints file, as already done for numpy and torch.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Upstream package installs a top-level module named `scripts` into Slicer's site-packages",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 918,
+   "line_end": 918,
+   "evidence": "        cmd = [sys.executable, \"-m\", \"scripts.mm_segment\", \"-i\", inputPath, \"-o\", outputDir, \"-s\", s_value]",
+   "explanation": "The extension resolves the tool through the generic import name `scripts` (`importlib.util.find_spec(\"scripts\")`, lines 511-516) and executes `scripts.mm_segment`. If any other extension or package also provides a top-level `scripts` distribution, the two installs overwrite each other's files and this module may run/parse the wrong code. Partly mitigated by the `mm_util.py` presence check.",
+   "suggestion": "Ask upstream for a unique package name, or run the console entry point / a path resolved inside the verified MuscleMap package directory instead of a generic module name.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Predictable file in the shared temp directory opened with truncation",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 760,
+   "line_end": 762,
+   "evidence": "        constraintsPath = os.path.join(tempfile.gettempdir(), \"musclemap_pip_constraints.txt\")\n        with open(constraintsPath, \"w\") as f:\n            f.write(\"\\n\".join(constraints) + \"\\n\")",
+   "explanation": "A fixed filename in the system temp directory is opened with \"w\". On a multi-user workstation another local user can pre-create that name as a symlink, so Slicer would truncate/overwrite a file the victim can write. Impact is limited (local users, no network, no elevation), hence minor.",
+   "suggestion": "Use `tempfile.NamedTemporaryFile`/`mkdtemp` so the path is unpredictable and private, and delete it afterwards.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Reused colour table is cleared and refilled, silently changing labels of earlier segmentations",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 628,
+   "line_end": 641,
+   "evidence": "        try:\n            colorNode = slicer.util.getNode(colorNodeName)\n            if not colorNode.IsA(\"vtkMRMLColorTableNode\"):\n                raise slicer.util.MRMLNodeNotFoundException()\n        except Exception:\n            colorNode = slicer.mrmlScene.AddNewNodeByClass(",
+   "explanation": "Each run reuses the single node `MuscleMap_<region>_ColorTable` and resets all its entries (SetColor(value, \"\", ...)). A segmentation produced by an earlier run (or with a different model version) keeps a reference to the same node (line 995) and relies on it for name->value mapping during export (lines 1063 and 1127). After a second run with a different model version, exporting the older segmentation writes silently wrong anatomical labels into the NIfTI/CSV.",
+   "suggestion": "Create a new colour table per run (unique name, e.g. including version), or verify that the existing table matches the label list before reuse.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Temporary directory with a copy of the input image is left behind on most error paths",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 943,
+   "line_end": 949,
+   "evidence": "        if not outputs:\n            # keep tempDir for debugging\n            tail = \"\".join(output.splitlines(keepends=True)[-30:])",
+   "explanation": "tempDir is removed only on success (line 1003) and on cancel (line 935); if mm_segment produces no output, if loadLabelVolume fails or if colour-table handling raises, a copy of the patient volume stays in the system temp folder indefinitely. The message at least tells the user where it is.",
+   "suggestion": "Delete the temp directory in a `finally` block (or keep only the log, not the image), and mention it in the README.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Long-running work polled on the GUI thread with processEvents",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 878,
+   "line_end": 885,
+   "evidence": "        while proc.poll() is None:\n            drain()\n            if cancelRequested and cancelRequested():\n                logging.info(\"[MuscleMap] Segmentation cancelled by user, stopping mm_segment.\")",
+   "explanation": "Inference is in a subprocess (good), but the wait loop plus `slicer.app.processEvents()` re-enters the Qt event loop from inside a button slot, so other actions in Slicer can run while the module is mid-run; the same pattern is used for the pip installation in onInstallClicked, where pressing Cancel during the install does nothing because cancellation is only checked in this loop.",
+   "suggestion": "Move the wait into a QTimer/pythonqt worker, or at minimum disable the whole module UI during a run and reflect installation progress in the dialog.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Export silently renames the chosen file and writes two extra files",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 1039,
+   "line_end": 1041,
+   "evidence": "        if not base.lower().endswith(\"_dseg\"):\n            base += \"_dseg\"\n        labelmapPath = base + \".nii.gz\"",
+   "explanation": "The path the user picked in the save dialog is modified (`foo.nii.gz` becomes `foo_dseg.nii.gz`) and `_labels.csv` / `.ctbl` are created next to it. Nothing is destroyed, but the file the user thinks they chose is not the one (or the only one) written; the README documents this, the dialog does not.",
+   "suggestion": "Use the filename the user chose, or state in the dialog that files are written next to it with the `_dseg` suffix.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Module logo not installed by CMake",
+   "file": "WholeBodyMuscleSegmentation/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 12,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n  Resources/Icons/MuscleMap.png\n  Resources/UI/${MODULE_NAME}.ui\n)",
+   "explanation": "The widget loads `os.path.join(os.path.dirname(__file__), \"MuscleMap.png\")` (line 114) from the module directory, but only Resources/Icons/MuscleMap.png is installed, so in an installed extension the logo label shows an empty pixmap. The icon used for the module (Resources/Icons) is installed correctly.",
+   "suggestion": "Point the logo at `self.resourcePath('Icons/MuscleMap.png')` or add the top-level PNG to MODULE_PYTHON_RESOURCES.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Unused template UI file is installed and the declared module unittest has no tests",
+   "file": "WholeBodyMuscleSegmentation/Resources/UI/WholeBodyMuscleSegmentation.ui",
+   "line_start": 51,
+   "line_end": 57,
+   "evidence": "        <item row=\"2\" column=\"0\">\n         <widget class=\"QLabel\" name=\"label_3\">\n          <property name=\"text\">\n           <string>Image threshold:</string>",
+   "explanation": "The .ui file still contains the ScriptedLoadableModule template widgets (Image threshold, Thresholded volume, Apply) and is never loaded — the widget builds its GUI in Python. WholeBodyMuscleSegmentation/CMakeLists.txt line 22 declares `slicer_add_python_unittest(SCRIPT ${MODULE_NAME}.py)` although the module defines no test class and Testing/Python/CMakeLists.txt line 2 is commented out. Harmless, but confusing to maintainers and users of the build tree.",
+   "suggestion": "Remove the unused .ui resource and the empty unittest declaration, or add a real test.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests and no clinical-use wording for an AI segmentation tool",
+   "file": "README.MD",
+   "line_start": 30,
+   "line_end": 34,
+   "evidence": "- When dependencies are succesfully installed, click on the button ('Run MuscleMap Segmentation'). The run can be cancelled from the progress dialog.",
+   "explanation": "Users get muscle segmentations from a downloaded neural network with no test coverage (Testing/Python is empty) and no statement that results are for research use and must be reviewed before clinical or any diagnostic use; the README only encourages citation. Model validation/provenance is a link to Zenodo only.",
+   "suggestion": "Add a short 'Research use only – verify results' notice to the README/module help, and a smoke test that exercises the label-JSON parsing and export path without network access.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Mechanical check (nested repetition regex) is harmless",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 587,
+   "line_end": 592,
+   "evidence": "        m = re.search(rf\"'{re.escape(region)}' model v(\\d+(?:\\.\\d+)*)\", mm_segment_log)",
+   "explanation": "`region` is `re.escape`d and comes from a QComboBox filled from the locally parsed ZENODO_MODELS table or DEFAULT_REGIONS (lines 36, 559-566), not from free user text; the input string is the local mm_segment log. The inner group requires a literal dot, so there is no ambiguous backtracking path. Looks like an ordinary, bounded pattern rather than an injected/obfuscated construct.",
+   "suggestion": "No action needed; optionally anchor on the log format more tightly.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Module category differs from the extension catalog category",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 50,
+   "line_end": 52,
+   "evidence": "        parent.title = \"MuscleMap Whole-body Segmentation\"\n        parent.categories = [\"MuscleMap\"]\n        parent.contributors = [\"Eddo Wesselink and Kenneth Arnold Weber\"]",
+   "explanation": "CMakeLists.txt sets EXTENSION_CATEGORY \"Segmentation\" while the module class advertises the category \"MuscleMap\"; cosmetic inconsistency in the module selector, no functional impact.",
+   "suggestion": "Use [\"Segmentation\"] for consistency.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Upstream MuscleMap repository (github.com/MuscleMap/MuscleMap) source: mm_segment.py / mm_util.py, how the downloaded Zenodo .pth weights are loaded (torch.load with or without weights_only), and the license of that package and of the Zenodo model weights.",
+  "Whether catalog scm_revision b578f909ab47f6033acfedc3ea6a900dde71f596 exists in the source repository (the catalog entry itself points at the branch `main`; no network access here).",
+  "An actual Slicer/CMake build and runtime behaviour of the module in the GUI (button states, progress dialog, export",
+  "Content of the three committed PNG images (MuscleMap.png, MuscleMap_Slicer3D.png, Resources/Icons/MuscleMap.png).",
+  "Whether Zenodo records referenced by ZENODO_MODELS exist and what labels/versions they publish."
+ ],
+ "questions_for_author": [
+  "Can the MuscleMap pip install be pinned to a release tag or commit instead of the default branch?",
+  "Can the upstream package be renamed so it does not occupy the generic top-level module name `scripts` in Slicer's site-packages?",
+  "Should each run get its own colour table node so that re-running with another model version cannot change the labels of an earlier segmentation?",
+  "Is the Zenodo model-weight license compatible with redistribution/use, and can a research-use-only notice be added to the README/module help?"
+ ]
+}

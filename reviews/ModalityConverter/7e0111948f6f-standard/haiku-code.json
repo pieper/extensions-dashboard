@@ -1,0 +1,165 @@
+{
+ "purpose": "ModalityConverter runs deep-learning image-to-image translation (MRI-to-CT, CBCT-to-CT, CT-to-PET, and T1-to-T2) on volumes loaded in 3D Slicer, either locally or on a user-configured remote inference server. SyntheticImageQualityAssurance is a companion module in the same repository that runs an MAE-based slice QA model on synthetic CT volumes. Both are aimed at medical imaging researchers.",
+ "summary": "The code is readable and uses mostly sound patterns: the remote API requires a bearer token with hmac comparison, uploads are size-capped, numpy loads use allow_pickle=False, and the client's archive extraction uses basename checks. The main concerns are Slicer-environment changes: the ModalityConverter installer runs unpinned pip installs of torch and onnxruntime, and the SQA module pip-installs onnxruntime-gpu and restarts Slicer without confirmation. Model weights are downloaded from GitHub without checksums, and the model license (RAIL-M) limits use to research. The catalog entry supplied is an empty object `{}`, so admission metadata cannot be verified and the review is incomplete on that point.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Inspected ModalityConverter.py, remote_server.py, remote_client_worker.py, inference_worker.py, InferenceProcessManager.py, start/install shell scripts, and the model loaders. Auth is checked on every endpoint and uploads are opt-in to a user-chosen server. Weights come from unverified URLs without hashes (ModelBase.py line 76), and the server can be exposed over plain HTTP if the user sets BIND_HOST, but the script warns about this."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "ModalityConverter.py installs torch, onnxruntime and other packages with unpinned pip_install calls after a confirmation dialog (lines 241-250). SQA's modelLoadUtils.py (line 30) pip-installs onnxruntime-gpu and restarts Slicer at runtime with no confirmation. Installing torch from PyPI rather than through PyTorchUtils conflicts with the index policy."
+  },
+  "packaging": {
+   "rating": "blocking",
+   "rationale": "The supplied catalog entry is `{}`, so essential fields (scm_url, category, and build settings) are absent. The source CMake files list every Python module I checked, and the root CMakeLists sets EXTENSION_DEPENDS to \"NA\" (line 13), but I could not verify a revision or compare build_dependencies against the entry."
+  },
+  "license": {
+   "rating": "concern",
+   "rationale": "Code is Apache-2.0 (LICENSE). The downloaded model weights are listed under RAIL-M (MODEL_LICENSE line 38: \"Permitted Purpose\" means for academic or research purposes only), which is not a license for commercial use. Licenses for the third-party weights (Moschetto, WuLabMDA) were not checked. Users must be told about the research-only restriction."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Inspected the widget, the process manager, and the remote client and server. Most failure paths are handled and reported. Known issues include a cross-extension import of ModalityConverterLib from SQA's modelLoadUtils.py and HelpDialog.py, and a model-download path that writes to the user's home directory without confirmation. There are also many dead `pass` statements and commented-out code."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Help text and model descriptions are provided, and the CT-to-PET model carries a research-only disclaimer. Unit tests are disabled (Testing/Python/CMakeLists.txt line 2 is commented out). No sample data, tutorial, or validation section was found in the inspected files, and the FedSynth model descriptions lack a clinical-use disclaimer."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "Catalog entry submitted as an empty object",
+   "file": "",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "{}",
+   "explanation": "Without scm_url, category, or a revision, the index cannot fetch or build the extension. The admission requirement for a mechanically usable entry cannot be assessed from what was supplied.",
+   "suggestion": "Provide the full catalog JSON with $schema, category, scm_url, scm_revision, and build_dependencies (PyTorchUtils, if torch is used), consistent with the source CMakeLists.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned torch, onnxruntime and other pip installs in the shared Slicer environment",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 79,
+   "line_end": 79,
+   "evidence": "self.requiredDeps = [\"monai\", \"onnx\", \"onnxruntime\", \"torch\", \"nibabel\", \"SimpleITK\", \"requests_toolbelt\"]",
+   "explanation": "The install path at lines 243-250 calls slicer.util.pip_install(dep) for torch and onnxruntime, and uses --force-reinstall onnxruntime. This installs PyTorch from PyPI instead of through the PyTorch extension, and may replace packages Slicer bundles (SimpleITK, requests). It affects all Slicer sessions, not only users of this module.",
+   "suggestion": "Use PyTorchUtils for torch, avoid --force-reinstall, and pin or constrain packages Slicer already provides.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "SQA pip-installs onnxruntime-gpu and restarts Slicer without user confirmation",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py",
+   "line_start": 27,
+   "line_end": 31,
+   "evidence": "slicer.util.errorDisplay(\"A GPU device is selected, but ONNX Runtime is not built with GPU support. Installation of ONNX Runtime GPU is required. Slicer will restart after installation.\")\n            slicer.util.pip_install(\"onnxruntime-gpu\")\n            slicer.app.restart()",
+   "explanation": "Selecting a GPU device in a model run can trigger a large package install that replaces onnxruntime and forces a restart. The user is only shown an error, not asked to confirm. onnxruntime-gpu also conflicts with the CPU onnxruntime package that ModalityConverter installs.",
+   "suggestion": "Ask the user before installing, install through an explicit settings action, and do not restart automatically.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "SQA install routine installs onnxruntime-gpu unconditionally on non-macOS",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssurance.py",
+   "line_start": 200,
+   "line_end": 206,
+   "evidence": "if not sys.platform.startswith('darwin'):\n\n                slicer.util.pip_install(\"onnxruntime-gpu\")",
+   "explanation": "The dependency installer installs onnxruntime-gpu on Linux and Windows even on CPU-only machines, then restarts Slicer. The package set therefore differs from what ModalityConverter installs for the same environment.",
+   "suggestion": "Install the GPU runtime only when CUDA is present and the user has opted in, and keep the package set consistent across the two modules.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Model weights downloaded from URLs with no checksum or signature verification",
+   "file": "ModalityConverter/ModalityConverterLib/ModelBase.py",
+   "line_start": 76,
+   "line_end": 81,
+   "evidence": "response = requests.get(url, stream=True)\n            response.raise_for_status()\n\n            with open(self.modelPath, \"wb\") as modelFile:",
+   "explanation": "Models are fetched from GitHub release URLs and loaded by onnxruntime without any integrity check. A compromised release would change what the user runs. ONNX files are data rather than code, so the impact is limited to model integrity. The download also happens without user confirmation and can be large.",
+   "suggestion": "Record SHA-256 hashes in metadata.json and verify them before loading. Ask the user before large downloads.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Remote server can be bound to all interfaces over plain HTTP",
+   "file": "start_remote_server.sh",
+   "line_start": 14,
+   "line_end": 14,
+   "evidence": "BIND_HOST=\"${BIND_HOST:-127.0.0.1}\"",
+   "explanation": "The default is loopback, which is safe. Setting BIND_HOST=0.0.0.0 with USE_HTTPS=0 exposes the bearer token and medical volumes in cleartext to the network. The script warns about this (line 63), so this is a usability risk rather than a design flaw.",
+   "suggestion": "Keep the warning. Consider refusing non-loopback plain HTTP unless an explicit override is set.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "major",
+   "title": "Bundled model weights are under a research-only license",
+   "file": "MODEL_LICENSE",
+   "line_start": 38,
+   "line_end": 38,
+   "evidence": "(l) “Permitted Purpose” means for academic or research purposes only.",
+   "explanation": "The repository's model license restricts use to academic or research purposes. The extension downloads and runs these weights, so commercial users could breach the terms. The UI and help text do not state this restriction. Other weights (Moschetto, WuLabMDA) have not had their licenses checked.",
+   "suggestion": "State the research-only restriction in the extension description and help text. Confirm the license that applies to each downloaded weight file.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SQA imports ModalityConverter library code without declaring the dependency",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssuranceLib/UI/HelpDialog.py",
+   "line_start": 6,
+   "line_end": 6,
+   "evidence": "from ModalityConverterLib.UI.utils import HELP_TEXT, CONTRIBUTORS",
+   "explanation": "SQA's help dialog and modelLoadUtils.py import from ModalityConverterLib. Because the two modules are packaged in one extension this works today, but the SQA module cannot be loaded on its own, and the build does not reflect the dependency.",
+   "suggestion": "Move shared UI and utility code into a neutral package or duplicate it into the SQA library.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No active automated tests",
+   "file": "ModalityConverter/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The test registration is commented out in both modules. Model loading, preprocessing, and the remote protocol have no automated coverage, which makes regressions hard to catch.",
+   "suggestion": "Add at least a unit test for the remote-worker protocol and metadata validation, and enable the test registration.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "The source repository at the stated commit 7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826 was not fetched. All findings rest on the files supplied in the prompt.",
+  "The catalog entry was supplied as `{}`, so the revision, build_dependencies, and EXTENSION_DEPENDS match could not be checked.",
+  "ModalityConverter/ModalityConverterLib/ModelsImpl/CT2PETMoriModel.py, Unet2PixT1T2Model.py, and FedSynthBrainBaseModel.py were only partly reviewed. The SQA customTransformsUtils.py, modelLoadUtils.py, and MAESlicesCTQAModel.py files were read, but the SQA Utils/customTransformsUtils.py file was not",
+  "The .ui files, the SQA metadata_sqa.json, and sites.json contents were not read.",
+  "No remote model URLs were accessed, so the hosted weight files and their licenses were not verified. The third-party model licenses were not checked.",
+  "No code was executed. Slicer behavior, pip resolution, and Python environment effects were not tested.",
+  "No CI results were available."
+ ],
+ "questions_for_author": [
+  "Please supply the complete catalog JSON (scm_url, scm_revision, category, build_dependencies, EXTENSION_DEPENDS).",
+  "Will torch be installed through PyTorchUtils, and will the installer stop forcing onnxruntime reinstalls?",
+  "Will model downloads show the size and ask for confirmation, and will the weights be checked against published hashes?",
+  "Which license applies to each downloaded weight file (FedSynth, Unet2Pix, CT2PET), and will commercial use be flagged to users?"
+ ]
+}

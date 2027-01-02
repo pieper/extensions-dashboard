@@ -1,0 +1,124 @@
+{
+ "purpose": "MassVision is a 3D Slicer scripted module for end-to-end analysis of mass spectrometry imaging (MSI) data, covering import, visualization, spatial annotation, multi-slide alignment, preprocessing, statistics, and scikit-learn-style model training and deployment. It is aimed at MSI and spatial-transcriptomics researchers, and it can query LIPID MAPS and KEGG for peak identification.",
+ "summary": "The code is Apache-2.0 licensed, and the CMake file lists every Python file the modules import. I found no concealed payloads, no eval/exec, and no telemetry. The main problems are environment-related: several packages are pip-installed at import time without pins or confirmation, and Logic.py changes the global matplotlib backend at import. The module also unpickles user-chosen .pkl files, which is a safety concern when users share model files. The test case is a placeholder. I could not inspect Logic.py in full or the large docs assets, so coverage is partial. Overall this needs fixes before it is offered to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "I inspected MassVision.py, the import and startup code in Logic.py, the HMDB import in Logic.py (around lines 3822-3960), and the network calls. I found no hidden payloads or telemetry. The concern is pickle.load on user-selected files (Logic.py:1087 and :2972), which can execute code when a shared .pkl is opened. The outbound queries to LIPID MAPS and KEGG are user-initiated but undisclosed."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "MassVision.py:16-20 and Logic.py:6-92 pip-install pandas, matplotlib, pillow, scikit-learn, tqdm, h5py and curl_cffi at import time with no version pins and no user confirmation. Logic.py:13 sets mpl.use('Agg') globally. VisiumVision.py:781 installs scanpy, which can pull in numpy/pandas upgrades."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "MassVision/CMakeLists.txt lists all six Python modules that exist under MassVision/ and MassVisionLib/, and the resources exist. EXTENSION_DEPENDS \"NA\" matches build_dependencies []. ExtensionIndex/MassVision.s4ext has a typo in the category and lists a nonexistent screenshot URL. Large GIFs are committed under docs/source/Images, which is not available to me to inspect."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE (lines 1-25) is the full Apache License 2.0 text, which permits redistribution. I did not check third-party package licenses such as the bundled dependencies or any models."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "The unit test MassVision.py (test_MassVision1) is a placeholder that only calls delayDisplay. Heavy work runs on the GUI thread. Some errors are swallowed (for example, show_wait_message at Logic.py:110-115 prints exceptions and returns None). Most file operations use user-chosen paths."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "The README and Sphinx docs (docs/source) and sample data on a release page are provided, and the extension has a citation. There are no meaningful automated tests and no model-provenance or clinical-use disclaimer that I could find in the files I read."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Unpinned pip installs at module import time into Slicer's shared Python environment",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 6,
+   "line_end": 92,
+   "evidence": "slicer.util.pip_install(\"matplotlib\")\nslicer.util.pip_install(\"scikit-learn\")\nslicer.util.pip_install(\"curl_cffi\")",
+   "explanation": "Logic.py is imported when the widget is set up, and several try/except blocks install packages without asking the user or pinning versions. Installing a newer numpy/pandas or scipy through scanpy or umap can break other Slicer extensions. MassVision.py:19 does the same for pandas, which runs on module load.",
+   "suggestion": "Move the imports into the functions that need them, ask before installing, pin compatible versions, and avoid installing packages Slicer already bundles.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global matplotlib backend change at import",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 12,
+   "line_end": 13,
+   "evidence": "## fix Mac crash\nmpl.use('Agg')",
+   "explanation": "Calling mpl.use('Agg') at import changes the global matplotlib backend for the whole Slicer process, which can affect other code that expects an interactive backend.",
+   "suggestion": "Set the backend locally (for example with a non-global figure API), or remove it.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "pickle.load on user-selected model and projection files",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 2971,
+   "line_end": 2972,
+   "evidence": "with open(fileName,\"rb\") as f:\n\t\t\tmodel_type, pipeline, class_order, reference_mz, model_report = pickle.load(f)",
+   "explanation": "Loading a .pkl that a user received from a collaborator or a download runs arbitrary code through pickle. The same pattern appears at Logic.py:1086-1087 in pca_import. The files are user-chosen through the UI (MassVision.py onDeployModelSel and onLoadProjection), so this is not an automatic attack, but it is the unsafe-deserialization pattern the rubric flags for files users share.",
+   "suggestion": "Store models and projections in a safe format (for example JSON metadata plus joblib with a warning, or skops), or show a clear warning that .pkl files must only come from trusted sources.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "User m/z values and requests are sent to third-party servers; browser TLS impersonation",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 4127,
+   "line_end": 4129,
+   "evidence": "# impersonate=\"chrome\" perfectly mimics the TLS fingerprint and HTTP/2 headers of Chrome\nresp = cffi_requests.get(full_url, impersonate=\"chrome\", timeout=args.request_timeout)",
+   "explanation": "Peak m/z lists are sent to lipidmaps.org and KEGG when the user runs identification. This is user-initiated and not sensitive, but the docs should say so. The browser impersonation is meant to pass bot filters on those sites. It is not malicious, but it should be documented and kept within the site's terms of use.",
+   "suggestion": "Document the external queries in the user guide and confirm that the use complies with the providers' terms.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Unit test is a placeholder",
+   "file": "MassVision/MassVision.py",
+   "line_start": 89,
+   "line_end": 93,
+   "evidence": "self.delayDisplay(\"Starting the test\")\n\n\t\t# logic = MassVisionLogic()\n\n\t\tself.delayDisplay('Test passed')",
+   "explanation": "The test reports success without exercising any code, so the ctest registration gives no regression protection.",
+   "suggestion": "Add tests that run the logic on the public sample data, such as the CSV from the test-data release.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Typo in category and a nonexistent screenshot URL in the s4ext file",
+   "file": "ExtensionIndex/MassVision.s4ext",
+   "line_start": 28,
+   "line_end": 41,
+   "evidence": "category Spectral Imagingy\n...\nscreenshoturls https://raw.githubusercontent.com/jamzad/SlicerMassVision/main/Screenshot.png",
+   "explanation": "The category does not match the CMake value 'Spectral Imaging', and the screenshot file is named Screenshot1-4.png in the repository. These are cosmetic, but they can confuse the index.",
+   "suggestion": "Correct the category and screenshot URL, or remove the legacy s4ext if the JSON catalog entry is the active one.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Logic.py was only partly read (lines 1-130, 1080-1092, 2960-2980, 3822-3960, 4080-4140). The rest of the 6,000-line file and VisiumVision.py were not reviewed line by line.",
+  "The large GIF and PNG files (docs/source/Images, up to 36 MB) could not be read. I did not check their content or license.",
+  "The upstream source at scm_revision 'main' was not resolved to a commit. I reviewed the files provided in the submission, not a verified revision.",
+  "Licenses of the third-party packages installed at runtime (scanpy, umap-learn, curl_cffi, and others) were not checked.",
+  "I did not run the extension, its installation, or its tests."
+ ],
+ "questions_for_author": [
+  "Can pip installs be done only after user confirmation, with version bounds that respect Slicer's bundled numpy, pandas, and scipy?",
+  "Can the .pkl model and projection format be replaced with a safer format, or can the UI warn users before loading a pickle?",
+  "Why is the global matplotlib backend forced to Agg at import time?",
+  "Does the documentation describe the external queries to LIPID MAPS and KEGG?"
+ ]
+}

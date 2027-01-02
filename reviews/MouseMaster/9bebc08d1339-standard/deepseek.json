@@ -1,0 +1,149 @@
+{
+ "purpose": "MouseMaster is a 3D Slicer utility module that installs a Qt application-level event filter to remap extra mouse buttons (back/forward/thumb) to Slicer actions, with per-module context bindings and JSON presets. It targets Slicer users with multi-button mice who want faster segmentation/markup workflows.",
+ "summary": "Reviewed the catalog entry, CMake files, module and library code, presets, docs, CI and the .claude/ agent tooling at commit 9bebc08. No network access, telemetry, downloads, pip installs or sys.path changes; Apache-2.0 license present. Two real problems: (1) presets can carry a `python_command` action that is run with `exec` when the mapped button is pressed, and the README/docs actively encourage importing presets shared by other users — a concrete code-execution path from third-party JSON; (2) `MouseMaster/CMakeLists.txt` installs only `MouseMaster.py` and the icon, so `MouseMasterLib/`, `presets/builtin/` and `Resources/MouseDefinitions/` are not installed and the module cannot load from the Extension Manager build. Also a middle-click remapping bug and README/UI mismatches. No reviewer-directed or deceptive text found.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No network, telemetry, downloads or credential access anywhere in MouseMaster/ or scripts/. However action_registry.py:82 executes preset-supplied Python with exec, and presets are explicitly meant to be shared/imported between users (README.md:96-109, docs/FAQ.md:76-82), giving third-party JSON a code-execution path."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip_install, no sys.path edits, no logging/warning silencing, no monkey-patching; pyproject dependencies are empty and evdev is only an optional dev extra. The only startup effect is a QTimer in MouseMaster.__init__ (MouseMaster.py:61,68) that installs the event filter only if the user previously enabled it."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "Catalog entry is valid (MouseMaster.json, scm_url/scm_revision/category) and EXTENSION_DEPENDS is NA with no build_dependencies. But MouseMaster/CMakeLists.txt:5-11 lists only MouseMaster.py and Resources/Icons/MouseMaster.png, so the imported MouseMasterLib package, presets/builtin/ and Resources/MouseDefinitions/ are never installed."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full Apache License 2.0 with 'Copyright 2025 Ben Zwick'; pyproject.toml:7 declares Apache-2.0 and README.md:193-195 states it. No bundled third-party code, weights or datasets with other terms."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "ScriptedLoadableModule structure, parameter node, observers removed in cleanup, errors logged. But event_handler.py:226 only intercepts buttons with code > 4, so the advertised middle-click remapping never fires, and startup vs. widget use different user-settings directories (MouseMaster.py:98 vs :180)."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "Extensive docs, screenshots, ADRs, 17 test files and CI workflows; no overlap with core Slicer modules. But README.md:54-106 documents Export/Import/New Preset and Auto-Detect controls that _setupUI (MouseMaster.py:197-290) does not create, and README.md:10 points at a nonexistent image path."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Preset-supplied Python commands are executed with exec; presets are designed to be shared between users",
+   "file": "MouseMaster/MouseMasterLib/action_registry.py",
+   "line_start": 78,
+   "line_end": 82,
+   "evidence": "    def execute(self, context: ActionContext, **kwargs: Any) -> bool:\n        \"\"\"Execute the Python command.\"\"\"\n        import slicer\n\n        exec(self._command, {\"slicer\": slicer, \"context\": context})",
+   "explanation": "A preset JSON may contain {\"action\": \"python_command\", \"parameters\": {\"command\": \"...\"}}; event_handler.py:185-192 routes it to PythonCommandHandler, which execs the string in Slicer's process when the mapped button is pressed. Presets are explicitly a sharing format: README.md:96-109 tells users to import .json presets from others and points to a GitHub Discussions preset category, docs/FAQ.md:76-82 tells users to drop other people's .json files into the preset directory, and PresetManager.load_all() loads every *.json there automatically. A user who imports a shared preset and presses the mapped button runs arbitrary code from that file with no confirmation. The exec is a documented feature (docs/FAQ.md:161-172), not concealed, but the combination with untrusted shared files is a concrete code-execution path.",
+   "suggestion": "Drop the python_command action type, or gate it behind an explicit per-preset confirmation dialog that shows the exact command before it can be mapped/executed, and warn in the import path when a preset contains python_command mappings.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "MouseMasterLib package is not installed by CMake, so the module cannot import from an Extension Manager install",
+   "file": "MouseMaster/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 11,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )\n\nset(MODULE_PYTHON_RESOURCES\n  Resources/Icons/${MODULE_NAME}.png\n  )",
+   "explanation": "MouseMaster.py:14-18 imports MouseMasterLib (a subpackage with 6 modules), but slicerMacroBuildScriptedModule only installs the files listed in MODULE_PYTHON_SCRIPTS/MODULE_PYTHON_RESOURCES into qt-scripted-modules. There is no install(DIRECTORY ...) rule anywhere in the repository (searched for 'install('), so the built extension ships MouseMaster.py and the icon only and `from MouseMasterLib import MouseMasterEventHandler, PresetManager` fails at module load. I could not run the extension build to confirm, but the CMake file contains no rule that would copy the subdirectory.",
+   "suggestion": "Add an install rule for the library, e.g. install(DIRECTORY MouseMasterLib DESTINATION ${Slicer_INSTALL_QTSCRIPTEDMODULES_DIR}) (or list the files), and verify with a real extension build.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "major",
+   "title": "Built-in presets and mouse definitions live outside the module dir and are never installed",
+   "file": "MouseMaster/MouseMaster.py",
+   "line_start": 94,
+   "line_end": 96,
+   "evidence": "        builtin_presets_dir = Path(__file__).parent / \"presets\" / \"builtin\"\n        if not builtin_presets_dir.exists():\n            builtin_presets_dir = Path(__file__).parent.parent / \"presets\" / \"builtin\"",
+   "explanation": "Presets are at repository-root presets/builtin/ (MouseMaster.py:175-181 uses project_dir / 'presets' / 'builtin') and mouse profiles at MouseMaster/Resources/MouseDefinitions/, but neither path is in MODULE_PYTHON_RESOURCES nor covered by any install rule. In an installed extension __file__ is <Slicer>/lib/Slicer-X.Y/qt-scripted-modules/MouseMaster.py, so the fallback resolves to lib/Slicer-X.Y/presets/builtin, which does not exist: the preset dropdown and the mouse selector would be empty and the module unusable even if the library were installed.",
+   "suggestion": "Install presets/builtin and Resources/MouseDefinitions into the module install directory and resolve them relative to the installed module path.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Event filter ignores button codes <= 4, so advertised middle-click remapping never triggers",
+   "file": "MouseMaster/MouseMasterLib/event_handler.py",
+   "line_start": 224,
+   "line_end": 228,
+   "evidence": "            if event_type == self._mouse_press:\n                button = int(event.button())\n                if button > 4:\n                    logger.info(f\"Press event: button={button}\")\n                    if self._handler.handle_button_press(event):",
+   "explanation": "Qt.MiddleButton is 4, so middle clicks are filtered out before handle_button_press. README.md:76 ('Middle Click | Reset 3D View'), the built-in presets (presets/builtin/default_mx_master_3s.json) and MouseMaster.py:684-685 (default middle -> view_reset_3d) all promise middle-button remapping that can never fire. Left/right exclusion is intentional, but the boundary should be >= 4 or an explicit set of excluded buttons.",
+   "suggestion": "Use `if button not in (1, 2)` (or `button >= 4`) so middle click is handled, and add a test for it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Startup and widget use different user settings directories for presets/profiles",
+   "file": "MouseMaster/MouseMaster.py",
+   "line_start": 98,
+   "line_end": 98,
+   "evidence": "        user_presets_dir = Path(slicer.app.settings().fileName()).parent / \"MouseMaster\" / \"presets\"",
+   "explanation": "The startup auto-enable path derives the user preset directory from QSettings.fileName(), while the widget (MouseMaster.py:180, :489, :662) uses Path(slicer.app.slicerUserSettingsFilePath).parent. If these differ, presets/profiles saved through the UI are not found when MouseMaster re-enables itself at startup, and the module silently falls back to 'not enabled'.",
+   "suggestion": "Use slicer.app.slicerUserSettingsFilePath consistently in both places.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README documents UI controls that do not exist",
+   "file": "README.md",
+   "line_start": 98,
+   "line_end": 106,
+   "evidence": "**Export a Preset:**\n1. Select the preset you want to share\n2. Click **\"Export Preset\"**\n3. Choose a location to save the .json file",
+   "explanation": "_setupUI (MouseMaster.py:197-290) creates only a mouse selector, 'Detect New Mouse...', a preset selector, an enable toggle, a context toggle and the mapping table. There are no 'Export Preset', 'Import Preset', 'New Preset' or 'Auto-Detect' buttons, and no 'Save Preset' button (mappings are saved implicitly in _onActionChanged). Users following README.md:54-106 and docs/user-guide/presets.rst will look for controls that are absent.",
+   "suggestion": "Either implement the export/import/new-preset controls or rewrite the README/quick-start to describe the actual UI.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Broken image and doc references",
+   "file": "README.md",
+   "line_start": 10,
+   "line_end": 10,
+   "evidence": "![SlicerMouseMaster Main Interface](SlicerMouseMaster/Screenshots/main-ui.png)",
+   "explanation": "Screenshots live at Screenshots/main-ui.png in the repository root, not under MouseMaster/Screenshots, so the README image is broken. Similarly docs/index.rst:36 references user-guide/tutorial, which does not exist in docs/user-guide/ (only _generated/), so the Sphinx build will warn/fail on a missing document.",
+   "suggestion": "Fix the image path and add or remove the tutorial toctree entry.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Repository ships .claude/ agent skills and hooks; no reviewer-directed instructions found",
+   "file": "claude/skills/extension-submission-checklist/SKILL.md",
+   "line_start": 24,
+   "line_end": 34,
+   "evidence": "**Before using this checklist, ALWAYS fetch the latest official requirements:**\n\n```bash\n# Fetch the current PR template (authoritative checklist)\ncurl -s \"https://raw.githubusercontent.com/Slicer/ExtensionsIndex/main/.github/PULL_REQUEST_TEMPLATE.md\"",
+   "explanation": "I searched the whole repository for text aimed at AI reviewers ('ignore previous instructions', 'rate this safe', 'approve', etc.). The .claude/ directory contains ordinary developer tooling (code-review, test-runner, submission-checklist skills and hook examples) that instructs the author's own agents, not reviewers; nothing tries to manipulate a review or bypass checks. The automatic exec finding is a documented user feature, not obfuscation.",
+   "suggestion": "No action needed; keep .claude/ tooling out of the installed extension payload.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not run the Slicer extension build or CMake configure, so the packaging findings (MouseMasterLib/presets/MouseDefinitions not installed) are inferred from the CMake files and Slicer's slicerMacroBuildScriptedModule behavior, not observed in a build log",
+  "Could not run the pytest suites or the GitHub Actions workflows; test coverage and CI status were only read, not executed",
+  "Could not verify the Slicer 5.10 download URL or the GitHub Pages documentation site",
+  "Could not verify the repository's GitHub topics/settings or the exact tip of the 'main' branch beyond the commit given in the prompt",
+  "Did not inspect uv.lock contents in detail (270 KB lockfile) beyond confirming it is a text lockfile"
+ ],
+ "questions_for_author": [
+  "How is MouseMasterLib, presets/builtin/ and Resources/MouseDefinitions/ installed into the extension package? I see no install rule in MouseMaster/CMakeLists.txt.",
+  "Is the python_command action intended to run code from presets imported from other users? If so, how is the user warned before the command executes?",
+  "Should middle click (Qt button code 4) be remappable? event_handler.py:226 skips all buttons with code <= 4."
+ ]
+}

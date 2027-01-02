@@ -1,0 +1,149 @@
+{
+ "purpose": "MRUSLandmarking is a 3D Slicer scripted module that provides a UI for placing and reviewing landmarks on paired MR and ultrasound volumes. It builds a US field-of-view intersection, offers multi-view and keyboard-driven volume switching, and loads RESECT-style case folders. It is aimed at researchers working on MR-US registration.",
+ "summary": "I found no malicious or concealed behavior, no network transmission, no package installation, and no Slicer-environment changes. The license is the 3D Slicer BSD-style terms, which permit distribution. The main problems are soundness: a developer-specific debug routine with hardcoded macOS paths is exposed as a UI button, and there are several state and robustness bugs. Packaging is mostly consistent, but bytecode and large design files are committed, and the module has no real tests. I would fix the debug routine and the issues below before offering the extension to users.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "I read all Python files, the CMake files, and the license. Nothing is sent off the machine, nothing is downloaded or executed, and there are no eval, pickle, or network calls. The hardcoded-path routine in onMisc1Button writes files only to an author-specific path, which is a soundness issue rather than a safety one."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "The code does not install packages, pin or downgrade Slicer-bundled packages, or change sys.path, logging, or VTK globally. It imports only numpy, which Slicer bundles, plus Slicer-native modules. The only global side effect is the QShortcut registration on the main window (MRUSLandmarking.py:441), which is a UI-scope change."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "MRUSLandmarking/CMakeLists.txt lists all five Python files plus the icon and .ui resources, and the directory listing shows they exist. EXTENSION_DEPENDS \"NA\" matches the empty build_dependencies. Stale __pycache__ .pyc files are committed, and large .psd design files sit in the repository."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "License.txt contains the 3D Slicer Contribution and Software License Agreement, which permits redistribution with attribution. Clause 4 (lines 147-150) states the software is for research use only and that clinical applications are not recommended. Users should be told this, and the module's helpText does not mention it."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "I read MRUSLandmarking.py, utils.py, utils_views.py, and utils_landmarks.py in full. Issues include a hardcoded developer path in onMisc1Button, duplicate volume IDs appended on each reset click, a bare except that swallows errors, and global QShortcuts that are never removed. The module also uses SegmentEditorEffects and the segmentations logic without declaring Segmentations as a dependency."
+  },
+  "utility": {
+   "rating": "concern",
+   "rationale": "README.md documents the module with a sample dataset link and a usage walkthrough. However, the documented shortcuts do not match the code, the unit test body is commented out in Testing/Python/CMakeLists.txt, and the only runTest only calls logic.process(None, None). There is no real test coverage."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Developer-specific bulk load/export routine shipped as a UI button with hardcoded macOS paths",
+   "file": "MRUSLandmarking/MRUSLandmarking.py",
+   "line_start": 797,
+   "line_end": 824,
+   "evidence": "main_path = \"/Users/fryderykkogl/Data/TCIA/3. TCIA cases - images and segmentations/nrrd\"\n save_path = \"/Users/fryderykkogl/Desktop/temp/\" + file.split(\"/\")[-1].split(\".\")[0] + \".nii.gz\"\n except:\n pass",
+   "explanation": "The misc1Button handler walks an author-only directory, loads every matching .nrrd, and saves converted .nii.gz files to a hardcoded Desktop path. On other machines the walk finds nothing, so the impact is limited. Any user whose filesystem contains that path would have files written there. Bare except/pass hides all failures, and the routine has no user-visible purpose. This is leftover debugging code and should not ship.",
+   "suggestion": "Remove onMisc1Button and its UI button, or make it take a user-selected path and report errors instead of swallowing them.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Volume ID list grows on every reset click",
+   "file": "MRUSLandmarking/MRUSLandmarking.py",
+   "line_start": 451,
+   "line_end": 454,
+   "evidence": "# try to select nodes from selectors\n for selector in self.input_selectors:\n if selector.currentNode():\n self.volumes_ids.append(selector.currentNode().GetID())",
+   "explanation": "onResetViewsButton appends to self.volumes_ids without clearing it. Repeated clicks leave duplicate IDs, and change_view and the volume-cycling logic then index into a corrupted list.",
+   "suggestion": "Reassign self.volumes_ids from the selectors, or remove the loop, since updateParameterNodeFromGUI already maintains the list.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Global QShortcuts on main window are never removed and can fire while typing",
+   "file": "MRUSLandmarking/MRUSLandmarking.py",
+   "line_start": 440,
+   "line_end": 443,
+   "evidence": "for (shortcutKey, callback) in self.shortcuts:\n shortcut = qt.QShortcut(slicer.util.mainWindow())\n shortcut.setKey(qt.QKeySequence(shortcutKey))\n shortcut.connect('activated()', callback)",
+   "explanation": "Single-letter and digit shortcuts (a, s, d, q, w, x, z, 1, 2, 3) are attached to the whole main window with default context. They are not removed in cleanup(), so they remain after the module is closed and may interfere with text entry elsewhere in Slicer.",
+   "suggestion": "Store the QShortcut objects, disable or delete them in cleanup(), and consider restricting their context or enabling them only while the module is shown.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Undeclared dependency on Segmentations module",
+   "file": "MRUSLandmarking/MRUSLandmarking.py",
+   "line_start": 34,
+   "line_end": 34,
+   "evidence": "self.parent.dependencies = [\"Markups\"]",
+   "explanation": "The code uses SegmentEditorEffects (line 6), slicer.modules.segmentations (line 901), and qMRMLSegmentEditorWidget (line 963), but only Markups is declared. Slicer may load the module in a state where these are unavailable.",
+   "suggestion": "Add \"Segmentations\" (and \"SegmentEditor\" if needed) to self.parent.dependencies.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "README shortcuts and dataset rules do not match the code",
+   "file": "README.md",
+   "line_start": 54,
+   "line_end": 60,
+   "evidence": "4. **y** - move forwards through the created landmarks (the landmark list hast to be named 'F')\n 5. **x** - move backwards through the created landmars",
+   "explanation": "The code binds 'z' and 'x' to landmark navigation (MRUSLandmarking.py:428-431), not 'y'. The README also says the list must be named 'F', which the code does not check, and it lists the US-name rule as us1–us6 while the code matches us1–us10. Users following the docs will get the wrong behavior.",
+   "suggestion": "Update the README shortcut table and the naming rules to match the code.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Unit test does not test the module",
+   "file": "MRUSLandmarking/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The only registered test, MRUSLandmarkingTest.test_MRUSLandmarking1, calls logic.process(None, None), which returns immediately. No intersection, landmark, or view behavior is tested, so regressions will not be caught.",
+   "suggestion": "Add tests that load two synthetic US volumes, run the intersection, and check the output segment.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Compiled bytecode committed to the repository",
+   "file": "MRUSLandmarking/MRUSLandmarkingLib/__pycache__/utils.cpython-39.pyc",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "Four cpython-39 .pyc files are committed. This looks like an accidental commit of local build output rather than deliberate content. It is harmless in practice because Python validates .pyc files against source mtimes, but it adds clutter and can go stale. .gitignore exists and should cover __pycache__.",
+   "suggestion": "Delete the __pycache__ directory from the repository and confirm .gitignore covers it.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "license",
+   "severity": "info",
+   "title": "Research-only terms in license with no matching user-facing disclaimer",
+   "file": "License.txt",
+   "line_start": 147,
+   "line_end": 150,
+   "evidence": "4. The Software has been designed for research purposes only and has\n not been reviewed or approved by the Food and Drug Administration\n or by any other agency. YOU ACKNOWLEDGE AND AGREE THAT CLINICAL\n APPLICATIONS ARE NEITHER RECOMMENDED NOR ADVISED.",
+   "explanation": "The license permits distribution, but it states that the software is for research only and not for clinical use. The module's helpText (MRUSLandmarking.py:36-42) does not say this, so clinical users may not see it.",
+   "suggestion": "Add a research-use-only note to the module help text and README.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Resources/UI/MRUSLandmarking.ui was not in the provided contents, so I could not confirm the widget names or whether the misc1Button is visible to users.",
+  "Large design files misc/GUIpreview.psd (about 3 MB) and misc/icon.psd were not readable. The automatic hint lists GUIpreview.psd, but I could not confirm it in the file listing.",
+  "The source repository at the pinned revision was not fetched. The revision is 'main', so I could not confirm the exact commit reviewed or test the build in Slicer.",
+  "I did not run the module, the tests, or CI, and I did not check the sample-data URL in the README.",
+  "The .gitignore contents were not read."
+ ],
+ "questions_for_author": [
+  "Is onMisc1Button intended to remain? It references a personal macOS path and writes to a hardcoded Desktop folder.",
+  "Should 'Segmentations' be added to the declared module dependencies?",
+  "Does the intended landmark-navigation shortcut use 'y' (README) or 'z'/'x' (code)?"
+ ]
+}

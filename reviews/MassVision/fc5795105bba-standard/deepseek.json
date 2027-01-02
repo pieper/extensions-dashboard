@@ -1,0 +1,205 @@
+{
+ "purpose": "MassVision is a 3D Slicer module for end-to-end analysis of Mass Spectrometry Imaging (MSI) data: import of imzML/CSV/HDF5/DESI data, targeted and untargeted visualization (ion heatmaps, PCA, UMAP/t-SNE), histopathology-guided dataset curation, multi-slide peak alignment, preprocessing, statistics, scikit-learn model training and whole-slide deployment, plus peak identification against LIPID MAPS/HMDB/KEGG. It targets MSI researchers and labs rather than routine clinical users.",
+ "summary": "A substantial, well-documented MSI analysis module (Apache-2.0, paper, test data, readthedocs). I found no data exfiltration, no telemetry, no downloaded binaries: network traffic is limited to documented LIPID MAPS/KEGG REST lookups of m/z values. Blocking concerns are environmental: several packages (scikit-learn, h5py, matplotlib, tqdm, curl_cffi, pandas) are pip-installed silently at module import/startup, and an anndata/scanpy/scikit-misc + typing-extensions pin is pip_ensure'd into Slicer's shared environment. Also: pickle.load of user-selected model/projection files (RCE path), a global matplotlib backend change, undefined HybridImzMLParser breaking documented continuous-imzML import, and a stub-only test.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No telemetry, no uploads, no bundled/downloaded binaries; outbound traffic is limited to documented m/z lookups on lipidmaps.org and rest.kegg.jp (Logic.py:4125-4129, docs/source/Identification.rst). However model and PCA projection files are loaded with pickle.load (Logic.py:1087, Logic.py:2972) from a file the user picks, so a shared model from a colleague executes arbitrary code."
+  },
+  "environment": {
+   "rating": "blocking",
+   "rationale": "Logic.py:6-92 and MassVision.py:16-20 run slicer.util.pip_install for scikit-learn, h5py, matplotlib, tqdm, curl_cffi and pandas at import time with no user confirmation, and Logic.py:4731-4734 pip_ensure's 'typing-extensions>=4.16.0 anndata scanpy scikit-misc' into Slicer's shared Python. Logic.py:13 also forces the global matplotlib backend to Agg, and setup() hides Slicer toolbars/console without restoring them."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt installs MassVision.py and all five MassVisionLib modules plus every icon referenced in code, and EXTENSION_DEPENDS \"NA\" matches build_dependencies []. Minor points: pyproject.toml (flit, dynamic version) has no module providing __version__ and is unused by the CMake build, and very large gifs (23 MB, 36 MB) are committed under docs/source/Images."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is the standard Apache License 2.0 text, permitting redistribution of the extension. Nothing third-party is bundled: HMDB data is downloaded by the user from hmdb.ca, and LIPID MAPS/KEGG are only queried over their public REST APIs."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "MSI_contImzML2numpy calls HybridImzMLParser (Logic.py:253) which is neither defined nor imported anywhere in the repository, so the documented continuous-imzML import path in the main Data Import dialog fails. Heavy work (PCA, model training, file loading) runs on the GUI thread, the registered MassVisionTest only prints 'Test passed' (MassVision.py:89-93), and several handlers lack guards for cancelled dialogs or empty lists."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Excellent user-facing material: readthedocs guide with per-tab chapters, screenshots, a sample-data release, a published Analytical Chemistry paper, and recent activity (Sept 2025 news entries). Weakness: no automated tests beyond the stub."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "blocking",
+   "title": "Packages are pip-installed silently at module import / Slicer startup",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 24,
+   "line_end": 28,
+   "evidence": "\ttry:\n\t\tfrom sklearn.decomposition import PCA\n\texcept ModuleNotFoundError:\n\t\tslicer.util.pip_install(\"scikit-learn\")",
+   "explanation": "Slicer executes a scripted module's .py file when it loads the extension, so these top-level try/except blocks run for every user who installs the extension, whether or not they open the module. Missing packages (scikit-learn, h5py, matplotlib, tqdm, curl_cffi, and possibly pandas) are fetched from PyPI into Slicer's shared Python without any prompt, which the index policy explicitly asks to change; a failing/partial install also leaves the environment in an inconsistent state and can upgrade dependencies of other extensions.",
+   "suggestion": "Move all imports and any installation into the logic methods/first use, and ask the user (confirmation dialog naming the packages and size) before installing anything; prefer declaring the dependency on the Slicer PyTorch-style extension or documenting a manual install.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Spatial-transcriptomics stack and a typing-extensions pin are pip_ensure'd into Slicer's environment",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 4728,
+   "line_end": 4734,
+   "evidence": "\t@staticmethod\n\tdef _ensureSpatialTranscriptomicsDependencies():\n\t\t\"\"\"Ensure optional spatial-transcriptomics dependencies are available.\"\"\"\n\t\tslicer.packaging.pip_ensure(\n\t\t\t\"typing-extensions>=4.16.0 anndata scanpy scikit-misc\",",
+   "explanation": "Opening an .h5ad file triggers installation of anndata, scanpy, scikit-misc and an upgrade of typing-extensions (>=4.16.0) into Slicer's shared Python. anndata/scanpy pull a large dependency tree (numba, llvmlite, pandas, numpy, h5py, ...) whose resolution can change Slicer-bundled packages for all extensions. The pin on typing-extensions may also conflict with, or be unresolvable against, the version Slicer ships. There is no size/consent prompt visible in the code path.",
+   "suggestion": "Ask the user before installing, drop the exact typing-extensions floor, and check/verify the resolved versions do not downgrade numpy/pandas/scipy that Slicer bundles.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Model and PCA projection files are loaded with pickle.load",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 1085,
+   "line_end": 1088,
+   "evidence": "\tdef pca_import(self, file):\n\t\twith open(file,\"rb\") as f:\n\t\t\tpca_model, meta_data = pickle.load(f)",
+   "explanation": "The deployment tab loads a user-selected *.pkl model pipeline and the visualization tab loads a saved PCA projection, both via pickle.load. Since the advertised workflow includes sharing trained pipelines for whole-slide deployment, a model file received from a colleague or downloaded from a data-sharing site executes arbitrary Python in the Slicer process the moment the user opens it. This is the standard Slicer-extension pattern but it is a concrete code-execution path on untrusted input.",
+   "suggestion": "Use a non-executable format (JSON/ONNX/sklearn model exported to a documented schema, or at minimum a signed/verified pickle) or show an explicit warning that pickle files can run code and should only be loaded from trusted sources.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "HybridImzMLParser is never defined, so continuous-imzML import raises NameError",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 245,
+   "line_end": 253,
+   "evidence": "\tdef MSI_contImzML2numpy(self, imzml_file):\n\t\ttry:\n\t\t\tfrom pyimzml.ImzMLParser import ImzMLParser\n\t\t\tparser = HybridImzMLParser(imzml_file, strict=True, check_n=8, auto_install=True, verbose=True)",
+   "explanation": "MSI_contImzML2numpy imports pyimzml's ImzMLParser but then instantiates HybridImzMLParser, a name that appears nowhere else in the repository. The Data Import dialog offers 'Continuous imzML (*.imzml)' and textFileLoad dispatches .imzml to this method, so that documented path fails with NameError; only the separate Raw Import path (which uses ImzMLParser/_SafeImzMLImpl) works. The auto_install=True keyword also hints at a class that was meant to fetch things automatically.",
+   "suggestion": "Either implement/import the intended parser or use ImzMLParser (plus the existing _SafeImzMLImpl fallback) here, and add a test that loads a small continuous imzML file.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Registered test does nothing",
+   "file": "MassVision/MassVision.py",
+   "line_start": 89,
+   "line_end": 93,
+   "evidence": "\t\tself.delayDisplay(\"Starting the test\")\n\n\t\t# logic = MassVisionLogic()\n\n\t\tself.delayDisplay('Test passed')",
+   "explanation": "CMakeLists registers MassVision.py as a ctest via slicer_add_python_unittest, but the only test prints 'Test passed' without asserting anything, so no regression in the 125 KB widget or the 6000-line logic is detected by CI.",
+   "suggestion": "Add at least a smoke test that loads the bundled sample CSV, runs normalization/PCA and one model training round on a tiny synthetic cube.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Heavy computations run on the GUI thread",
+   "file": "MassVision/MassVision.py",
+   "line_start": 2909,
+   "line_end": 2911,
+   "evidence": "\t\taccuracystring = self.logic.runModel(savepath)\n\t\tif not accuracystring:\n\t\t\tself.ui.textBrowser.setText('An error occured. Please check the console for details.')",
+   "explanation": "PCA, UMAP/t-SNE, model training, dataset alignment and file loading are called directly from button handlers (e.g. self.logic.runModel(savepath) in onModelTrain), with progress dialogs kept alive only by slicer.app.processEvents(). For the dataset sizes this module targets (whole-slide cubes, thousands of spectra) Slicer will appear frozen and is prone to crashes, which the user cannot cancel.",
+   "suggestion": "Move long operations to a cli/worker thread (slicer.util.createProgressDialog + background thread or a CLI), and report exceptions to the user with slicer.util.errorDisplay.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Several handlers lack guards for cancelled dialogs and empty lists",
+   "file": "MassVision/MassVision.py",
+   "line_start": 830,
+   "line_end": 833,
+   "evidence": "\tdef onLoadScene(self):\n\t\tfileExplorer = qt.QFileDialog()\n\t\tmrbFilename = fileExplorer.getOpenFileName(None, \"Load Slicer Project\", \"\", \"MSI Project Files (*.mrb);;All Files (*)\")\n\t\tslicer.util.loadScene(mrbFilename)",
+   "explanation": "onLoadScene passes a possibly empty filename to slicer.util.loadScene, onMerge indexes list(self.files)[-1] with no check that any dataset was added, and onPartialPCAButton takes the last ROI unconditionally; these raise unhandled exceptions (or load '' ) on ordinary user misclicks.",
+   "suggestion": "Return early when the dialog is cancelled and check that required nodes/files exist before using them.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Global matplotlib backend and Slicer UI state are changed without restoring",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 12,
+   "line_end": 13,
+   "evidence": "## fix Mac crash\nmpl.use('Agg')",
+   "explanation": "mpl.use('Agg') changes matplotlib's backend for the whole Slicer process, affecting other extensions that plot interactively. In addition, setup() hides the Python console, the data probe and most toolbars and forces a one-up red layout, and neither exit() nor cleanup() restores them, so leaving MassVision leaves Slicer in a modified UI state.",
+   "suggestion": "Prefer a per-figure canvas/backend selection instead of a process-wide backend switch, and save/restore the Slicer window state in enter()/exit().",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Singleton view factory and custom layouts are registered globally and never removed",
+   "file": "MassVision/MassVision.py",
+   "line_start": 687,
+   "line_end": 690,
+   "evidence": "\t\tself.browserViewFactory = slicer.qSlicerSingletonViewFactory()\n\t\tself.browserViewFactory.setTagName(\"MassVisionBrowserView\")\n\t\tself.browserViewFactory.setWidget(self.browserViewWidget)\n\t\tslicer.app.layoutManager().registerViewFactory(self.browserViewFactory)",
+   "explanation": "setup() registers a qSlicerSingletonViewFactory named 'MassVisionBrowserView' with the layout manager and adds layout descriptions with fixed IDs (501, 70, 80, 90-92, 902). Because onReload/reloadScriptedModule re-runs setup() and cleanup() only calls removeObservers(), repeated module reloads (which this module itself triggers in onClearReload and onModeChangeButton) accumulate factories/layout entries and stale widget connections.",
+   "suggestion": "Guard against double registration and unregister the factory / disconnect signals in cleanup().",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Outbound requests send only m/z values, to documented public databases, with browser TLS impersonation",
+   "file": "MassVision/MassVisionLib/Logic.py",
+   "line_start": 4127,
+   "line_end": 4130,
+   "evidence": "\t\t\t\t\t# impersonate=\"chrome\" perfectly mimics the TLS fingerprint and HTTP/2 headers of Chrome\n\t\t\t\t\tresp = cffi_requests.get(full_url, impersonate=\"chrome\", timeout=args.request_timeout)\n\t\t\t\t\tresp.raise_for_status()",
+   "explanation": "Peak identification queries lipidmaps.org and rest.kegg.jp with the entered m/z values and adducts only - no images, file paths or identifiers - and this is described in docs/source/Identification.rst. The requests use curl_cffi with impersonate=\"chrome\", i.e. they deliberately mimic a browser TLS/HTTP2 fingerprint, presumably to get past bot protection; that is worth disclosing but is not malicious and carries no patient data.",
+   "suggestion": "State in the Identification documentation that m/z values are sent to third-party servers, and consider a plain requests call unless impersonation is required by the API.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "pyproject.toml declares flit with dynamic version but no module exports __version__",
+   "file": "pyproject.toml",
+   "line_start": 1,
+   "line_end": 8,
+   "evidence": "[build-system]\nrequires = [\"flit_core >=3.2,<4\"]\nbuild-backend = \"flit_core.buildapi\"\n\n[project]\nname = \"MassVision\"",
+   "explanation": "The file declares dynamic version/description for a project named MassVision; flit would need MassVision.py to define __version__, which it does not, so 'pip install .' from this repository would fail. The Slicer build does not use this file (CMake installs the module), so the impact is limited to anyone trying to install the package with pip.",
+   "suggestion": "Either add __version__/static version metadata or remove the file to avoid implying a working pip package.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Very large animated gifs committed to the source repository",
+   "file": "README.md",
+   "line_start": 43,
+   "line_end": 45,
+   "evidence": "  <img src=\"https://raw.githubusercontent.com/jamzad/SlicerMassVision/refs/heads/main/docs/source/Images/roi.gif\" width=\"100%\"/>",
+   "explanation": "docs/source/Images/roi.gif (~36 MB) and colocalization.gif (~23 MB) are committed and referenced from README/docs, which bloats every clone and every extension source checkout for documentation that is only viewed on readthedocs; they are not installed by CMake, so they do not affect users of the built extension.",
+   "suggestion": "Host the large gifs outside git (release assets or a CDN) and reference them by URL.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Whether slicer.packaging.pip_ensure shows a consent dialog or has a size limit before installing anndata/scanpy (I could not inspect Slicer's implementation); the finding is based on the call site having no prompt of its own.",
+  "Whether typing-extensions>=4.16.0 is resolvable against current PyPI and the version Slicer bundles (no network access to verify).",
+  "The full contents of MassVision/MassVisionLib/VisiumVision.py (read the header and dependency/import sections only) and of STConfigurationController.py; the bulk of Logic.py (5991 lines) was sampled, not fully read.",
+  "Whether the icon files referenced in MassVision/CMakeLists.txt all exist (I did not list MassVision/Resources/Icons).",
+  "The binary assets (MassVision.png, Screenshot*.png, docs images) were not inspected.",
+  "Whether the license file carries a copyright holder line (only the first 40 lines of the Apache-2.0 text were read).",
+  "Runtime behaviour: nothing was executed, so the pip-install and imzML findings are from static reading.",
+  "Clinical-use disclaimers: I did not find a validation/limitations statement beyond the paper citation, but did not read every documentation page."
+ ],
+ "questions_for_author": [
+  "Where is HybridImzMLParser defined? It is used in Logic.py:253 but does not exist in the repository - is continuous imzML import through the Data Import tab currently broken?",
+  "Can the import-time pip_install calls in Logic.py:6-92 / MassVision.py:16-20 be replaced by a single user-confirmed install action (or documented manual dependency installation)?",
+  "Does slicer.packaging.pip_ensure in your Slicer version prompt the user before installing anndata/scanpy/scikit-misc, and why pin typing-extensions>=4.16.0?",
+  "Would you consider a non-pickle format (or a warning dialog) for shared model pipelines, given the deployment workflow expects models to be exchanged between users?"
+ ]
+}

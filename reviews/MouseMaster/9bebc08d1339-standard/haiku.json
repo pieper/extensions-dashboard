@@ -1,0 +1,98 @@
+{
+ "purpose": "MouseMaster is a 3D Slicer extension that lets users remap extra buttons on multi-button mice (back, forward, thumb, and others) to Slicer actions, keyboard shortcuts, or Python commands, using saved presets and optional per-module bindings. It is aimed at Slicer users with programmable or multi-button mice.",
+ "summary": "The code is readable and well structured, and the Apache-2.0 license is clear. The main problems are packaging and safety. The CMake build installs only MouseMaster.py, but the module imports the MouseMasterLib package and loads presets and mouse definitions that are never installed, so the built extension likely fails to load. Separately, preset JSON can carry a `python_command` that is passed to `exec()` and runs on a button press. Presets are designed to be shared and imported, so this is a real code-execution path from shared files, although it is a documented feature and not hidden. I could not build or run the extension.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected action_registry.py (exec at line 82), event_handler.py (python_command dispatch at lines 185-191), preset_manager.py import/load paths, ADR-007 (sharing by JSON import), and docs/contributing-presets.md (which recommends sharing presets). Shared presets can run arbitrary Python on a button press with no confirmation. The behavior is documented and user-initiated, not concealed, but it is still a code-execution path from shareable data. No network, telemetry, or download code was found in the files reviewed."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "MouseMaster.py lines 90-91 and 108-109 install a global QApplication event filter at startup when the user previously enabled it, consuming mouse buttons above 4 application-wide. This is opt-in via settings. No pip installs, Python path changes, or package pins were found in the files reviewed (pyproject.toml lists no runtime dependencies)."
+  },
+  "packaging": {
+   "rating": "concern",
+   "rationale": "MouseMaster/CMakeLists.txt lines 5-11 list only MouseMaster.py and one icon. MouseMaster.py line 14 imports MouseMasterLib, and the module loads presets/builtin and Resources/MouseDefinitions at runtime. None of these are installed by CMake as far as the listed files show. The built extension would likely fail on import. I could not build it to confirm."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt is the full Apache License 2.0 with the copyright line for 2025 Ben Zwick. pyproject.toml line 7 declares the same license. No bundled third-party code or model weights were found in the files inspected."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "ButtonDetectionDialog._onSaveClicked (MouseMaster.py lines 881-882) builds profile_id from user text without sanitizing path separators, so a name such as '../x' could write outside the MouseDefinitions folder. The user types the name, so the impact is limited. Startup handler and observer handling look reasonable. Many Qt-version-specific code paths are unverified. Tests are present, but the Slicer test registration in MouseMaster/Testing/Python/CMakeLists.txt is commented out."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README, docs/ (user guide, developer guide, ADRs, FAQ), screenshots, built-in presets for several mice, and a Testing/Python suite are all present. Documentation for the Python-command feature does not warn users about the risk of running shared presets."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "blocking",
+   "title": "CMake does not install MouseMasterLib, presets, or mouse definitions, so the module cannot load from the built extension",
+   "file": "MouseMaster/CMakeLists.txt",
+   "line_start": 5,
+   "line_end": 11,
+   "evidence": "set(MODULE_PYTHON_SCRIPTS\n  ${MODULE_NAME}.py\n  )",
+   "explanation": "MouseMaster.py line 14 runs `from MouseMasterLib import MouseMasterEventHandler, PresetManager`, and MouseMasterLib/ is a subpackage of MouseMaster/. Only MouseMaster.py and the icon are passed to slicerMacroBuildScriptedModule, so the package is not installed. Slicer would then fail to import the module, which breaks loading for every user of the catalog build. The built-in presets (presets/builtin) and Resources/MouseDefinitions are also not listed. Users of a source checkout may not notice, but the packaged build is broken.",
+   "suggestion": "Add MouseMasterLib/*.py to MODULE_PYTHON_SCRIPTS (or use the subdirectory install pattern used by other multi-file Slicer extensions), and install the presets and MouseDefinitions resources, or confirm with a CI build that the packaged extension loads.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Shared preset JSON can run arbitrary Python via exec() on a button press",
+   "file": "MouseMaster/MouseMasterLib/action_registry.py",
+   "line_start": 82,
+   "line_end": 82,
+   "evidence": "exec(self._command, {\"slicer\": slicer, \"context\": context})",
+   "explanation": "event_handler.py lines 185-191 route a preset mapping with action 'python_command' to PythonCommandHandler, which calls exec() on the `command` string from the preset file without confirmation. ADR-007 and docs/contributing-presets.md encourage users to import and share preset JSON files. A preset received from someone else can therefore run arbitrary code with the user's privileges on the next button press, and it can be set to auto-enable at startup (MouseMaster.py lines 70-112). The ADR-009 note 'Custom Python commands are a security consideration' names the risk but includes no mitigation. This is not hidden, and the behavior is a documented feature, but it meets the rubric's description of executing data from files users share. Under that reading it could be blocking.",
+   "suggestion": "Do not exec command strings from imported or shared presets without explicit user confirmation that shows the command text. Alternatively, restrict python_command to a fixed set of allowed actions, or mark imported presets as untrusted until the user approves them. Warn users in the docs and in the import dialog.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Profile and preset IDs are built from unsanitized user text and used as file names",
+   "file": "MouseMaster/MouseMaster.py",
+   "line_start": 881,
+   "line_end": 888,
+   "evidence": "name = self._nameEdit.text.strip() or \"Custom Mouse\"\n        profile_id = name.lower().replace(\" \", \"_\")",
+   "explanation": "profile_id keeps '/', '\\' and '.', and it is then used in user_dir / f\"{profile.id}.json\" (MouseMaster.py line 665) and in save_preset (preset_manager.py line 368). A name such as '../../something' writes the JSON file outside the MouseMaster/MouseDefinitions folder. The user types the value, so the harm is self-inflicted and limited to .json files, but the code should still sanitize it.",
+   "suggestion": "Restrict profile_id to [a-z0-9_-] (for example, with a regex) before using it as a file name, and reject or rename unsafe values.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Startup auto-enable installs an application-wide event filter that consumes mouse buttons",
+   "file": "MouseMaster/MouseMaster.py",
+   "line_start": 89,
+   "line_end": 109,
+   "evidence": "if MouseMaster._sharedEventHandler is None:\n            MouseMaster._sharedEventHandler = MouseMasterEventHandler()",
+   "explanation": "When the user previously enabled MouseMaster, the handler is installed at Slicer startup without the user opening the module (install() calls slicer.app.installEventFilter, event_handler.py line 36). From then on, presses of buttons above 4 are consumed in every part of the application. This is opt-in and the UI shows the state, but it is a global side effect at startup and may be surprising.",
+   "suggestion": "Document the startup behavior in the user guide and add a clear setting or status indicator. Consider a confirmation or a visible status message when the filter is installed at startup.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Did not build or run the extension or its tests; the packaging finding is inferred from the CMake file list and the import statements.",
+  "Did not read the rest of the CMake setup (the root CMakeLists.txt is shown) or the slicerMacroBuildScriptedModule implementation, so I could not confirm how subdirectories are installed.",
+  "Did not read the Testing/Python test files in full, the .claude agent/skill files, .github workflows, scripts/validate_extension.sh, scripts/run_in_slicer.sh, or .env.example for secrets or hooks.",
+  "Did not verify the remote source revision 9bebc08d of the repository or the catalog revision 'main'; the catalog uses a branch reference.",
+  "Did not check the uv.lock contents (dev-only tooling, 270 KB) for unexpected dependencies.",
+  "Did not check the Qt and Slicer API version assumptions or the mouse-definition JSON files."
+ ],
+ "questions_for_author": [
+  "Does the packaged extension install MouseMasterLib, presets/builtin, and Resources/MouseDefinitions? If so, where does CMake do that?",
+  "Should python_command presets imported from other users be allowed to run without a confirmation step?",
+  "Is the startup auto-enable of the global event filter intended to run even when the user has not opened the module?"
+ ]
+}

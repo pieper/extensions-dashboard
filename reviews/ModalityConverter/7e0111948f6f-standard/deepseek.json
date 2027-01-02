@@ -1,0 +1,158 @@
+{
+ "purpose": "A 3D Slicer extension (two modules: ModalityConverter and Synthetic Image Quality Assurance) that runs bundled pre-trained deep-learning ONNX models to translate medical images between modalities (MRI→CT, CBCT→CT, CT→PET, T1→T2) and to predict per-slice conversion error; it supports local inference in a separate PythonSlicer process or on a user-configured remote inference server.",
+ "summary": "Well-structured extension: heavy work runs in child PythonSlicer processes, no network activity unless the user explicitly adds and connects a remote site, benign deserialization (numpy with allow_pickle=False), and clear Apache-2.0 code license plus a documented research-only RAIL-M model license. Two blocking-grade features: (1) \"Install dependencies\" runs pip in Slicer's bundled Python on a list including torch/monai, with torch not installed via the PyTorch extension and no pinned versions; (2) model executables are downloaded from the network with no integrity verification and then executed by ONNX Runtime/torch. Also a minor write into the extension's install directory for site profiles, and out-of-thread GUI/model calls. Recommend merge only if dependency installation and model provenance are addressed or the reviewer policy treats them as non-blocking for this tier.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "No concealed or malicious behavior: no eval/exec, numpy loads use allow_pickle=False (ModalityConverter.py:1035, inference_worker.py:102), network access only to a user-entered remote URL and to model URLs in metadata.json. The gap is that downloaded ONNX/torch artifacts are loaded without any integrity check (ModelBase.py:76-84) and remote inference sends the volume off-machine once the user connects a site."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "No import-time installs, but the module's 'Install dependencies' button pip-installs monai[itk], unpinned onnx/onnxruntime/torch/nibabel/SimpleITK into Slicer's bundled Python (ModalityConverter.py:240-250; SyntheticImageQualityAssurance.py:195-202), and torch is not installed via PyTorchUtils."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMake lists all imported python files and resources (ModalityConverter/CMakeLists.txt:5-37, SyntheticImageQualityAssurance/CMakeLists.txt:5-20) and every listed resource exists; EXTENSION_DEPENDS is \"NA\" matching empty build_dependencies. Minor: SQA's modelLoadUtils imports ModalityConverterLib from a sibling module, and metadata/site files are written into the install tree."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is Apache-2.0 for code; MODEL_LICENSE is AI Pubs RAIL-M, research-only, and README states models are for research use only (README.md:58), which is compatible with free distribution while telling users of restrictions. Model weights are downloaded, not bundled."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "Good separation via QProcess workers and progress reporting, but model/preprocessing code calls slicer.util.setSliceViewerLayers, AddNewNodeByClass and processEvents from the non-GUI child process (e.g. CT2PETMoriModel.py:119-122, FedSynthBrainBaseModel.py:50-59,193-201), and the SQA module runs all inference synchronously on the GUI thread with no worker (SyntheticImageQualityAssurance.py:358-380)."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "Substantial README with install steps, remote server setup, sample-data walkthrough, per-model citations and research-use disclaimers; CMake test scaffolding exists but no tests are enabled (Testing/Python/CMakeLists.txt has the unittest registration commented out)."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Extension installs torch and other packages into Slicer's bundled Python without the PyTorch extension",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 240,
+   "line_end": 250,
+   "evidence": "            for dep in self.requiredDeps:\n                print(f\"{PRINT_MODULE_SUFFIX} Installing {dep}...\")\n                if dep == \"monai\":\n                    slicer.util.pip_install(\"monai[itk]\")\n                elif dep == \"onnxruntime\":",
+   "explanation": "Clicking \"Install dependencies\" runs slicer.util.pip_install for a fixed list that includes torch, monai[itk], onnx, onnxruntime, nibabel, SimpleITK and requests_toolbelt, with no versions pinned and without PyTorchUtils. This modifies the shared Slicer Python environment for every user of that Slicer install (torch is a large download; monai and onnxruntime can pull/downgrade numpy and other libraries Slicer bundles), matching the policy's explicit prohibition on pip-installing torch outside the PyTorch extension and on unpinned installs of bundled packages. A confirmation dialog is shown, so the user does consent to the install as a whole, but the resulting environment changes affect other extensions and scenes too.",
+   "suggestion": "Declare PyTorchUtils in build_dependencies/EXTENSION_DEPENDS and install torch through it, pin or at least constrain the remaining packages, and document that GPU ONNX Runtime needs a matching runtime (the SQA module still pip-installs onnxruntime-gpu at runtime, SyntheticImageQualityAssurance.py:202).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Model binaries are downloaded over the network with no integrity verification and then executed",
+   "file": "ModalityConverter/ModalityConverterLib/ModelBase.py",
+   "line_start": 76,
+   "line_end": 84,
+   "evidence": "            response = requests.get(url, stream=True)\n            response.raise_for_status()\n\n            with open(self.modelPath, \"wb\") as modelFile:\n                for chunk in response.iter_content(chunk_size=1024 * 1024): # Download in chunks of 8KB",
+   "explanation": "When a model file is absent, BaseModel.downloads it with requests.get from the URL in metadata.json and passes the file straight to onnxruntime.InferenceSession (or torch in custom models). There is no checksum/signature check, no pinning of a release digest, and the client offers no way for the user to confirm a hash. The metadata contains third-party URLs not controlled by this repository (github.com/AndreaMoschetto/... and github.com/WuLabMDA/...), so a compromised or re-uploaded release asset, or a change to those accounts, results in attacker-controlled ONNX graphs being loaded into the user's Slicer session (ONNX Runtime parses arbitrary model graphs) without any verification step. This is a concrete supply-chain path to code/data compromise in ordinary use (first run of any new model, and every run for a new user).",
+   "suggestion": "Record a SHA-256 per model in metadata.json, verify it after download and delete the file on mismatch, download to a temporary file and rename only after verification, and prefer assets hosted under the maintainers' own release that pin a commit.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Medical images leave the computer when a remote site is connected, without a per-run explicit notice of what is sent",
+   "file": "ModalityConverter/ModalityConverterLib/remote_client_worker.py",
+   "line_start": 62,
+   "line_end": 64,
+   "evidence": "        report(0, \"Uploading volume to remote site\")\n        try:\n            response = requests.post(url, headers=headers, data=monitor, timeout=None, verify=verify)",
+   "explanation": "Once a user adds a site and clicks Connect, every subsequent Run uploads the input volume (and mask, and derived arrays) as .npy to that URL using the bearer token. This is the module's advertised feature and requires explicit configuration, and README warns to use HTTP only on trusted networks, but the Run button does not restate that patient data will be sent off-machine, and the destination is silently reused across sessions (site profile is persisted).",
+   "suggestion": "Add a confirmation prompt or persistent banner naming the destination when a remote site is active, and mention in the module help that volumes are transmitted.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Model classes call Slicer GUI/scene APIs inside the headless inference worker via a stub",
+   "file": "ModalityConverter/ModalityConverterLib/inference_worker.py",
+   "line_start": 54,
+   "line_end": 60,
+   "evidence": "    util.setSliceViewerLayers = lambda **kwargs: None\n    util.resetSliceViews = lambda: None\n    util.getNode = lambda name: fake.mrmlScene.nodes[name]\n    util.errorDisplay = lambda message: (_ for _ in ()).throw(RuntimeError(message))",
+   "explanation": "The worker replaces sys.modules['slicer'] with a minimal fake whose util.setSliceViewerLayers/resetSliceViews are no-ops, yet the model code still calls them plus slicer.app.processEvents() and slicer.mrmlScene.AddNewNodeByClass on every run (e.g. CT2PETMoriModel, FedSynthBrainBaseModel, FedSynthCBCTPix2PixModel). It works only because the stubs swallow the calls; any added model code touching a real Slicer API will fail at runtime, and the preprocessed volumes are read back from the fake scene by name ('PreprocessedInputVolume') in the local path.",
+   "suggestion": "Move the view/scene interactions out of model classes into the widget, and make the worker compat layer raise on unexpected attributes instead of silently no-op'ing.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Synthetic Image Quality Assurance runs inference synchronously on the GUI thread",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssurance.py",
+   "line_start": 365,
+   "line_end": 380,
+   "evidence": "        try:\n            self.logic.process(\n                inputVolume=self.ui.inputSelector.currentNode(),\n                outputVolume=self.ui.outputSelector.currentNode(),\n                maskVolume=self.ui.maskSelector.currentNode(),",
+   "explanation": "Unlike ModalityConverter, the SQA module calls self.logic.process(...) directly from onApplyButton, loading MONAI/torch/onnxruntime and looping over every slice of the volume. Slicer's UI freezes for the duration, there is no progress beyond a static label, and no cancel path; inconsistent with the asynchronous QProcess design used by the sibling module.",
+   "suggestion": "Reuse ModalityConverter's InferenceProcessManager/filtering approach so the heavy work runs off the GUI thread with progress and cancel support.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Remote site profiles are written into the extension's installation directory",
+   "file": "ModalityConverter/ModalityConverter.py",
+   "line_start": 558,
+   "line_end": 561,
+   "evidence": "        profilesPath = os.path.join(os.path.dirname(__file__), \"Resources\", \"RemoteSites\", \"sites.json\")\n        with open(profilesPath, \"w\", encoding=\"utf-8\") as profilesFile:\n            json.dump(profiles, profilesFile, indent=2, ensure_ascii=False)\n            profilesFile.write(\"\\n\")",
+   "explanation": "onManageRemoteSites persists profiles by writing JSON into <module>/Resources/RemoteSites/sites.json, i.e. inside the installed extension (often under the read-only Slicer extension path on macOS/Linux or system installs), and the write is not wrapped in error handling, so on a read-only install saving sites raises an unhandled exception and no profile can be kept. Site entries also silently probe /api/v1/resources on a timer.",
+   "suggestion": "Store profiles with slicer.util.settingsValue/QSettings (the legacy migration code already reads QSettings) or under os.path.join(os.path.expanduser('~'), '.SlicerModalityConverter').",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "SQA module imports code from the sibling ModalityConverter module",
+   "file": "SyntheticImageQualityAssurance/SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py",
+   "line_start": 1,
+   "line_end": 4,
+   "evidence": "import os\nimport slicer\nfrom ModalityConverterLib.UI.utils import PRINT_MODULE_SUFFIX",
+   "explanation": "SyntheticImageQualityAssuranceLib/Utils/modelLoadUtils.py imports PRINT_MODULE_SUFFIX from ModalityConverterLib, so the two module packages are coupled; nothing in CMake or EXTENSION_DEPENDS records that dependency. It works because both modules are installed by this extension, but a per-module packaging change or the PyTorch-extension-style dependency ordering could break SQA loading.",
+   "suggestion": "Define PRINT_MODULE_SUFFIX in the SQA library (as the SQA UI/utils does) instead of importing it from the other module's package.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Tests are declared but disabled",
+   "file": "ModalityConverter/Testing/Python/CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 2,
+   "evidence": "\n#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "Both Testing/Python/CMakeLists.txt files only contain a commented-out slicer_add_python_unittest, so WITH_GENERIC_TESTS is the only regression coverage; the models, remote server endpoints and preprocessing pipeline are untested in CI.",
+   "suggestion": "Enable at least a CLI-free smoke test (widget creation, prepareInference on a synthetic volume, remote_server job lifecycle with a tmp dir).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Tutorial video link points to a different branch",
+   "file": "README.md",
+   "line_start": 416,
+   "line_end": 416,
+   "evidence": "### [Skull Extraction from T1w MRI via Deep Learning-based Image-to-Image Translation in 3D Slicer](https://github.com/ciroraggio/SlicerModalityConverter/blob/develop/ModalityConverter/assets/tutorials/MRItoCT-skull.mp4)",
+   "explanation": "The README's tutorial link resolves to blob/develop/.../MRItoCT-skull.mp4 while the catalog revision is main; the assets list also shows the tutorial file (9 MB) whose existence at main is unverified from this environment, so users may hit a 404.",
+   "suggestion": "Point the link at the main branch or a release asset.",
+   "confidence": "low",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not verify the source repository at commit 7e0111948f6f0bc93bf3eaf16cf4e2ffe9d63826 against GitHub: the catalog entry pins scm_revision \"main\", so the exact tree reviewed cannot be confirmed to be that commit.",
+  "Could not fetch or hash the downloaded model artifacts at github.com/ciroraggio/SlicerModalityConverter/releases, github.com/AndreaMoschetto/medical-I2I-benchmark and github.com/WuLabMab/Synthetic-PET-from-CT; their integrity and licensing beyond the local MODEL_LICENSE are unverified.",
+  "Could not inspect the binary assets (ModalityConverter/assets/*.png, ModalityConverter/Resources/Icons/*.png, UI .ui XML beyond widget names) or the large tutorial/server example videos that the automated scan reported as unreadable.",
+  "Did not run Slicer, the CMake build, or the remote server; behavior of the FastAPI server, QProcess worker and TLS client was assessed by reading only.",
+  "Could not verify Slicer packaging behavior of every dependency listed in requiredDeps (whether monai[itk]/onnxruntime pull downgraded numpy or other Slicer-bundled packages), since that depends on the PyPI resolution state at install time."
+ ],
+ "questions_for_author": []
+}

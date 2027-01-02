@@ -1,0 +1,112 @@
+{
+ "purpose": "MorphoWeave is a set of four scripted 3D Slicer modules for building anatomical atlases and statistical shape models (SSMs), transferring landmarks to new surface models via rigid and SSM-guided registration, and segmenting surfaces using dense correspondences. It is aimed at morphometrics researchers working with surface meshes and landmarks.",
+ "summary": "I found no malicious or concealed behavior. The five flagged exec/compile calls are in test files that parse the module's own source via AST to unit-test helper functions; they are benign. Runtime Python package installation in Landmark Transfer is gated by user dialogs and limited to the two declared packages. Main gaps: the shared Slicer Python environment is modified at runtime (uninstalling the legacy tiny3d), the Resources/Python import path depends on packaging behavior I could not verify, and there is a 4 MB GIF in the repo. Landmark Transfer and Surface Segmentation were only partly read. Overall: minor issues.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Read all four module entry files in part, the atlas builder and model library in full, and the test files. No network transmission of user data, no eval/pickle of user data (np.load uses allow_pickle=False), and file writes go to user-chosen or timestamped output folders. The flagged exec calls are test-only AST helpers reading the module's own source."
+  },
+  "environment": {
+   "rating": "minor",
+   "rationale": "MorphoWeaveLandmarkTransfer.py:181-231 installs tiny3d-rs and rustcpd via slicer.packaging.pip_ensure only when Landmark Transfer is used, after user confirmation. It also runs pip_uninstall(['tiny3d','tiny3d-rs']) (line 212) to remove a legacy tiny3d, which changes the shared Slicer environment for all modules. No torch, Qt, or VTK bundling and no import-time installs were seen."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt files list the module scripts and icons. MorphoWeaveLandmarkTransfer/CMakeLists.txt:11-12 passes Resources/Python/*.py as RESOURCES, yet the module imports them as 'from Resources.Python.PoseEMTemplate import' (MorphoWeaveLandmarkTransfer.py:7). Whether the installed layout makes that import resolve was not verified. EXTENSION_DEPENDS is empty, matching build_dependencies: []."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 2-Clause, and THIRD_PARTY_NOTICES.md reproduces the upstream SlicerDenseCorrespondenceAnalysis BSD 2-Clause notice for the adapted Atlas Builder code. Runtime dependencies (tiny3d-rs, rustcpd) are installed from PyPI and their licenses were not checked."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Atlas Builder and Model Library use QSettings-backed paths, confirmation before overwriting library entries, and name validation (isSafeLibraryName). The ingest/save code returns (success, message) tuples and surfaces errors. Long loops call processEvents directly rather than running on a worker thread. Landmark Transfer's runLandmarkBatch is only partly reviewed."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "There is a README, a tutorial, per-module READMEs, scripted-module unit tests, and a clear workflow. Tests are mostly source-inspection or helper tests with no end-to-end data test. Tier 1 and the sample dataset are external (the tutorial links to SlicerMorph/Mouse_Models)."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Flagged exec/compile calls are test-only AST helpers reading the module's own source",
+   "file": "MorphoWeaveAtlasBuilder/Testing/Python/AtlasBuilderWorkflowTest.py",
+   "line_start": 27,
+   "line_end": 27,
+   "evidence": "exec(compile(ast.Module(body=[function], type_ignores=[]), str(SOURCE_PATH), \"exec\"), namespace)",
+   "explanation": "The code parses MorphoWeaveAtlasBuilder.py with ast and executes selected function definitions from that same file during unit tests. It is not run in normal module use and does not process user or network data. The other flagged calls (AtlasBuilderWorkflowTest.py:42, 58; PoseEMTemplateTest.py:23; SSMSelectionTest.py:22) follow the same pattern. This looks like a harmless testing technique, not concealment.",
+   "suggestion": "Optionally import the functions directly, or keep the AST approach and document why it is used.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Runtime uninstall of legacy tiny3d and install of packages into the shared Slicer Python environment",
+   "file": "MorphoWeaveLandmarkTransfer/MorphoWeaveLandmarkTransfer.py",
+   "line_start": 210,
+   "line_end": 218,
+   "evidence": "if legacy_tiny3d_installed:\n          slicer.packaging.pip_uninstall([\"tiny3d\", \"tiny3d-rs\"])\n\n        slicer.packaging.pip_ensure(\n          requirements,",
+   "explanation": "Installing Landmark Transfer's dependencies changes the global Slicer Python environment. If a legacy tiny3d is present, the code uninstalls it and installs tiny3d-rs, which shares the import name 'tiny3d'. Other extensions that use tiny3d could be affected. The action is behind a user confirmation dialog and only runs when the user invokes Landmark Transfer, so it is disclosed and opt-in. It is not a safety issue.",
+   "suggestion": "State the side effect for other extensions in the help text, and make sure the user is warned before the uninstall.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Resources/Python helper package imported by module but installed as RESOURCES",
+   "file": "MorphoWeaveLandmarkTransfer/CMakeLists.txt",
+   "line_start": 9,
+   "line_end": 13,
+   "evidence": "set(MODULE_PYTHON_RESOURCES\n    Resources/Icons/${MODULE_NAME}.png\n    Resources/Python/__init__.py\n    Resources/Python/PoseEMTemplate.py",
+   "explanation": "MorphoWeaveLandmarkTransfer.py:7 imports 'from Resources.Python.PoseEMTemplate import ...'. The helper files are installed as resources, not as scripts. Whether this import resolves in a packaged install depends on how slicerMacroBuildScriptedModule lays out resources and on sys.path. I could not verify this, so the module may fail to load from the packaged extension. The developer-install path may work.",
+   "suggestion": "Confirm with a clean package install that the Resources.Python import succeeds. Consider placing the helper module next to the module script or adding it to SCRIPTS.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Large binary media committed to the repository",
+   "file": "Docs/Media/morphoweave.gif",
+   "line_start": 0,
+   "line_end": 0,
+   "evidence": "",
+   "explanation": "The text scan reports Docs/Media/morphoweave.gif (4 MB) and logo.png (2 MB) in the repository, which the rubric treats as large binaries to keep out of the source tree. The README embeds the GIF. This adds clone size but does not break the build.",
+   "suggestion": "Consider hosting large media externally or in release assets.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Model Library delete removes a whole user-chosen folder after confirmation",
+   "file": "MorphoWeaveModelLibrary/MorphoWeaveModelLibrary.py",
+   "line_start": 198,
+   "line_end": 199,
+   "evidence": "def removeSSMDatabase(self, dbPath):\n    try: shutil.rmtree(dbPath); return True, f\"Database removed.\"",
+   "explanation": "shutil.rmtree deletes the selected database folder. The widget asks for confirmation first (MorphoWeaveModelLibrary.py:545), so the deletion is intended. The folder is a library entry the module created, and any accidental selection is a usability concern only.",
+   "suggestion": "Optionally verify that the folder contains manifest.json or the expected files before deleting.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "MorphoWeaveLandmarkTransfer/MorphoWeaveLandmarkTransfer.py was read only in part (lines 1-260, 1104-1125, 1300-1340); the remaining ~2,100 lines (batch processing, registration, deformation, file writes) were not reviewed.",
+  "MorphoWeaveSurfaceSegmentation/MorphoWeaveSurfaceSegmentation.py was read only around lines 535-555.",
+  "tutorial/README.md was not read.",
+  "Resources/Python import resolution in a packaged Slicer build was not verified.",
+  "The upstream scm_url and revision 'main' were not resolved. The repository was not cloned or built, and CI results are not available.",
+  "Licenses and contents of the PyPI packages tiny3d-rs and rustcpd were not checked.",
+  "Binary assets (icons, logo, images, GIF) were not inspected."
+ ],
+ "questions_for_author": [
+  "Can you confirm that a clean packaged install loads Landmark Transfer, with the Resources.Python helper import resolved?",
+  "Does removing a legacy tiny3d affect other installed extensions, and is that stated to users?",
+  "Why is the 4 MB morphoweave.gif committed rather than hosted externally?"
+ ]
+}

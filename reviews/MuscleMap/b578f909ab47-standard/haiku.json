@@ -1,0 +1,137 @@
+{
+ "purpose": "MuscleMap is a 3D Slicer scripted module that runs the MuscleMap `mm_segment` tool on a selected volume to produce labelled whole-body or regional muscle segmentations, with export to NIfTI, CSV and color table. It is intended for researchers doing quantitative muscle MRI and CT analysis.",
+ "summary": "The module is readable and mostly careful: it saves input locally, runs mm_segment in a subprocess with a cancel path, pins numpy and torch with a pip constraints file, and parses the Zenodo table with ast rather than importing it. Two issues need fixing. First, `runSegmentation` calls `ensureDependencies()`, which can pip-install packages and an unpinned git branch during a Run click without a separate confirmation and on the GUI thread. Second, the MuscleMap package is installed from an unpinned `git+https` main branch. The regex check is benign. Tests are absent and there is no clinical-use disclaimer. I could not verify the Zenodo model files, the mm_segment code, or the license of the model weights.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "concern",
+   "rationale": "Inspected the full WholeBodyMuscleSegmentation.py. No eval, exec, pickle, or obfuscation. Network access is limited to Zenodo JSON fetches and a pip install from GitHub main, and package installs run on the Run path without explicit confirmation. No data is sent off-machine by this code, as far as the inspected code shows. The regex at line 587 is benign."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Installs run into Slicer's Python environment: the pinning of numpy and torch via a constraints file is good, and torch is not installed directly. However, pip installs are triggered from runSegmentation (line 904) and not only from the explicit install button. The package also installs a generic top-level 'scripts' package, which is checked with find_spec('scripts') (line 513)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "Inspected CMakeLists.txt files. EXTENSION_DEPENDS 'PyTorch' matches build_dependencies, and the module's Python script is installed by slicerMacroBuildScriptedModule. Resource files were not opened to confirm existence; the file list shows one file each in Resources/Icons and Resources/UI. The revision is 'main', a moving branch, so it is not pinned."
+  },
+  "license": {
+   "rating": "minor",
+   "rationale": "LICENSE is a standard MIT license (Copyright 2023 MuscleMap), which permits distribution. The license of the downloaded Zenodo model weights and the MuscleMap package source (git+https) was not available to check."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Structure follows ScriptedLoadableModule conventions, and long runs use a subprocess with polling and cancel. Issues: blocking pip installs run on the GUI thread inside runSegmentation; the constraints file uses a fixed name in the shared temp directory; the progress dialog is not cancellable during pip installs."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.MD gives usage steps and a citation. The module has a help text and acknowledgements. The unit test is commented out (WholeBodyMuscleSegmentation/Testing/Python/CMakeLists.txt line 2). There is no clinical-use disclaimer and no sample data in the repository. Tier 1 is experimental."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Run button can silently pip-install packages and an unpinned git branch",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 904,
+   "line_end": 904,
+   "evidence": "self.ensureDependencies()",
+   "explanation": "runSegmentation() calls ensureDependencies() before every run. If anything is missing or the MuscleMap package is outdated, it runs pip installs (monai, scikit-learn, scipy, pandas, and the git package) with no confirmation. This can be a large download on a click that the user expected to only run segmentation. The blocking pip calls also freeze the GUI thread, and the progress dialog cannot be cancelled during them. The install button at line 373 is the intended path.",
+   "suggestion": "Do not auto-install in runSegmentation. Check for dependencies, and if any are missing, show a message asking the user to press 'Install MuscleMap dependencies' or ask for confirmation first. Run pip outside the GUI thread, or at least show progress.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "major",
+   "title": "Installs MuscleMap from an unpinned git main branch into Slicer's Python",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 802,
+   "line_end": 805,
+   "evidence": "\"--no-deps\", \"--upgrade\", \"--force-reinstall\",\n\"git+https://github.com/MuscleMap/MuscleMap.git\",",
+   "explanation": "The code installs whatever is on the upstream main branch at the time of install, with no commit hash or checksum. Any upstream change, or a compromise of that repository, is executed in the user's Slicer Python. The code itself is not concealed, and this is triggered by the user's button click or the Run path (see previous finding). Still, the source is not reproducible and it is not verified.",
+   "suggestion": "Pin the MuscleMap install to a released tag or commit hash, for example git+https://...@<commit>, or to a versioned PyPI release with hashes. Document which upstream version was reviewed.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Fixed-name constraints file in shared temp directory",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 760,
+   "line_end": 762,
+   "evidence": "constraintsPath = os.path.join(tempfile.gettempdir(), \"musclemap_pip_constraints.txt\")",
+   "explanation": "On a shared machine, another local user could pre-create this predictable path, for example as a symlink, so that the file written here goes elsewhere or is read and changed by someone else before pip uses it. The impact is limited, but it is avoidable.",
+   "suggestion": "Use tempfile.mkstemp or a per-user Slicer data directory for the constraints file.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "environment",
+   "severity": "minor",
+   "title": "Generic top-level package name 'scripts' is resolved in the shared environment",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 513,
+   "line_end": 513,
+   "evidence": "spec = importlib.util.find_spec(\"scripts\")",
+   "explanation": "The MuscleMap package installs a top-level 'scripts' package into site-packages, which is a generic name that another package could also use. The module then treats any 'scripts' package with mm_util.py as MuscleMap and runs `-m scripts.mm_segment` (line 918). This is a convention issue in the upstream layout, not an attack, but it could pick up the wrong package in a shared environment.",
+   "suggestion": "Check the actual module via a more specific name or verify the package metadata (e.g. the distribution name), and report the ambiguity to the upstream project.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Automatic check: nested-repetition regex at line 587 is benign",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 587,
+   "line_end": 587,
+   "evidence": "m = re.search(rf\"'{re.escape(region)}' model v(\\d+(?:\\.\\d+)*)\", mm_segment_log)",
+   "explanation": "The flagged pattern `\\d+(?:\\.\\d+)*` requires a literal dot between groups, so it has no ambiguous split and no catastrophic backtracking. The input is the local mm_segment log, and region is escaped. It is a harmless pattern, not a deliberate one.",
+   "suggestion": "No change required.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "Downloaded model weights are not verified here",
+   "file": "WholeBodyMuscleSegmentation/WholeBodyMuscleSegmentation.py",
+   "line_start": 601,
+   "line_end": 615,
+   "evidence": "for f in self._fetch_json(url).get(\"files\", []):",
+   "explanation": "This code fetches the label JSON from Zenodo over HTTPS and parses it with json, which is safe. The .pth weights are downloaded and loaded by the upstream mm_segment code, which was not inspected. If those weights are loaded with torch.load and no hash check, that is a pickle-style trust issue in the upstream package. It is not shown in this repository.",
+   "suggestion": "Ask the maintainers to document the weight format (for example safetensors or weights_only=True) and to verify checksums against the Zenodo record.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "No automated tests and no clinical-use disclaimer",
+   "file": "WholeBodyMuscleSegmentation/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The only test registration is commented out, so CI does not exercise the module. There is also no statement that the output is for research use only and not for diagnosis. Users may take segmentations and volume measures as clinical results.",
+   "suggestion": "Add a small test (for example, the label-table parser and the export path) and a research-use disclaimer to the help text. These are non-blocking suggestions.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Upstream MuscleMap source (git+https://github.com/MuscleMap/MuscleMap.git, mm_segment.py, mm_util.py): the data flow and any network calls made during segmentation were not inspected.",
+  "Zenodo model files and their license terms: not fetched, so the model weight license and checksums are unknown.",
+  "Resource files referenced by CMake (Resources/UI/*.ui, Resources/Icons/MuscleMap.png): existence was inferred from the file listing, not opened.",
+  "The referenced revision 'main' is a moving branch; the exact commit reviewed is unknown.",
+  "CI results or a Slicer runtime test were not available; nothing was executed."
+ ],
+ "questions_for_author": [
+  "Should the Run button install packages at all? If yes, please add a confirmation dialog and show download sizes.",
+  "Can the MuscleMap git install be pinned to a tag or commit hash?",
+  "What is the license of the Zenodo model weights, and are checksums verified on download?",
+  "Does mm_segment send any data off the machine (telemetry, model-version checks)? Please confirm."
+ ]
+}

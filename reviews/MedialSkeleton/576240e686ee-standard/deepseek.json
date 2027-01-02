@@ -1,0 +1,176 @@
+{
+ "purpose": "MedialSkeleton provides three Slicer modules for building medial/skeleton models: a SkeletonTool CLI that computes a Voronoi skeleton from a surface model (via qhull), an InflateMedialModel CLI that inflates a medial surface, and a SyntheticSkeleton scripted module for manually triangulating a skeleton and exporting CM-Rep inputs. It targets researchers doing shape analysis of anatomical surfaces.",
+ "summary": "No malicious or concealed behavior: no network access, telemetry, pip installs, eval/pickle, or reviewer-directed text; the only download is qhull built by the superbuild from a GitHub release tag. Licensing is the Slicer BSD text plus a README statement of permission for the cm-rep-derived sources. The main problems are soundness: the SkeletonTool CLI uses tmpnam and fopen(\"/dev/null\") (fails on Windows), triangle-label node references are indexed with the point-label count, and several save/preview paths dereference None and abort with a traceback. Packaging is essentially fine (inner-build matches, all Python files installed); the CLI XMLs contain a stray '>' and placeholder documentation URLs. Recommend fixes before merge.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "minor",
+   "rationale": "Searched the whole tree for pip/urllib/requests/socket/subprocess/eval/exec/pickle/torch/download: nothing sends data off the machine and nothing installs packages. The only safety-relevant defects are the CLI's insecure temp-file creation (SkeletonTool.cxx:103-109) and a scene-node lookup by fixed name that clears control points of a node the module did not create (SyntheticSkeleton.py:869-871)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "No pip_install, no sys.path edits, no environment variables, no monkey-patching; module-level imports are only slicer/vtk/qt/numpy/PIL, all bundled with Slicer (SyntheticSkeleton.py:1-8, Utils.py:1-5). The only global action is registering a subject-hierarchy plugin when the module widget is set up (SyntheticSkeleton.py:119-120), which is standard and only on user action."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt:14 sets EXTENSION_BUILD_SUBDIRECTORY inner-build, matching the catalog's build_subdirectory, and EXTENSION_DEPENDS \"NA\" matches build_dependencies []; SyntheticSkeleton/CMakeLists.txt:6-25 installs every Python file and resource the module imports. Minor issues: stray '>' in both CLI XMLs (SkeletonTool.xml:69, InflateMedialModel.xml:29), placeholder documentation URLs, an unused 610 KB qt5app.icns, and an undefined ${CMREP_SOURCE_DIR} include path."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "License.txt is the 3D Slicer BSD-style contribution/software license permitting redistribution, and README.md:11-13 states the cm-rep author granted permission to distribute the derived sources under that license. qhull is downloaded at build time from github.com/qhull/qhull under its own permissive license and is not bundled in the repository."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "The scripted module follows Slicer conventions (parameter node, observers removed in cleanup, heavy work in logic), but there are real defects: SkeletonTool.cxx:103-109 uses tmpnam and fopen(\"/dev/null\") which cannot work on Windows, SkeletonModel.py:347 indexes triangle-label references with len(self.pointLabels), and SyntheticSkeleton.py:979-982/1003-1005/735-736/856-857 dereference possibly-None objects so Save and Preview abort with a traceback."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "README.md documents the three modules with screenshots and links to CM-Rep, but there is no tutorial or sample data, the only test is a stub that just displays 'Test passed' (SyntheticSkeleton.py:1130-1132), and the CLI XMLs still carry template placeholders (SkeletonTool.xml:7,10)."
+  }
+ },
+ "findings": [
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "SkeletonTool CLI uses tmpnam() and fopen(\"/dev/null\"), so it cannot run on Windows",
+   "file": "SkeletonTool/SkeletonTool.cxx",
+   "line_start": 102,
+   "line_end": 109,
+   "evidence": "  char *fnPoints = tmpnam(NULL);\n  string fnVoronoiOutput = string(fnPoints) + \"_voronoi.txt\";\n  cout << fnVoronoiOutput.c_str() << endl;\n  FILE *output = fopen(fnVoronoiOutput.c_str(), \"w\");\n\n  // https://github.com/ros-planning/geometric_shapes/blob/3c23af045de12eee725205f3e9e1c42aa1d53dc8/src/bodies.cpp#L934-L941\n  static FILE* null = fopen(\"/dev/null\", \"w\");",
+   "explanation": "The CLI writes its qhull Voronoi output to a path from tmpnam() and opens the literal path \"/dev/null\" for qhull's error stream. On Windows neither exists: fopen(\"/dev/null\",\"w\") returns NULL, which is then passed to qh_zero()/qh_new_qhull() as the error FILE*, and the temp path is not a valid Windows path. The module is built for all platforms by the extension factory, so Windows users get a crash or a failed run of the SkeletonTool module, which the SyntheticSkeleton GUI embeds as its first tab.",
+   "suggestion": "Use a Slicer/ITK temp directory (e.g. a path under the CLI's temp folder or vtkTemporaryFile / itksys::SystemTools::GetTempDirectory) and open the null stream with a portable approach (fopen(\"NUL\" on Windows, or pass NULL where qhull accepts it).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Triangle-label node references are indexed with the point-label count",
+   "file": "SyntheticSkeleton/SyntheticSkeletonLib/SkeletonModel.py",
+   "line_start": 345,
+   "line_end": 347,
+   "evidence": "    self.triangleLabels.append(TriangleLabel(scriptedNode))\n    scriptedNode.SetAttribute(\"SyntheticSkeleton\", self.syntheticSkeletonNode.GetID())\n    self.syntheticSkeletonNode.SetNthNodeReferenceID(ATTR_TRIANGLE_LABELS, len(self.pointLabels), scriptedNode.GetID())",
+   "explanation": "The reference index for a new triangle label is computed from len(self.pointLabels) instead of len(self.triangleLabels). With two point lists and one triangle label, the label is stored at index 2, leaving gaps; updateTriangleLabels() (line 391-397) iterates GetNumberOfNodeReferences and can then miss labels or create duplicates, so triangle labels are lost or duplicated after saving and reloading a scene, and triangles referencing them break.",
+   "suggestion": "Use len(self.triangleLabels) as the reference index, matching addPointLabel which uses len(self.pointLabels).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Save and Preview abort with a traceback when optional nodes are missing",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 979,
+   "line_end": 982,
+   "evidence": "    if slicer.util.toBool(self.parameterNode.GetParameter(PARAM_GRID_MODEL_INFLATE)) is True:\n      inflatedModel = self.createInflatedModel()\n      saveModel(inflatedModel, str(Path(outputDirectory) / f\"{inflatedModel.GetName()}.vtk\"), useRAS=useRAS)\n      slicer.mrmlScene.RemoveNode(inflatedModel)",
+   "explanation": "createInflatedModel() returns None on any exception (lines 1043-1045), and save() then calls inflatedModel.GetName() on None, so the whole save aborts after some files were already written. Similarly saveCMRepFile() (line 1004) calls self.outputModel.GetName() without a None check, and updatePreview() (line 736) calls dispNode.GetActiveScalarArray().GetName() which raises when no scalar array is active. Users see a Python traceback instead of an error message and are left with a partially written output directory.",
+   "suggestion": "Guard each step (return early or report with slicer.util.errorDisplay when the model is None) and wrap save() in slicer.util.tryWithErrorDisplay so failures are reported to the user.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Fixed-name helper node is looked up and its control points cleared",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 867,
+   "line_end": 874,
+   "evidence": "    fiducialNodeName = \"TriangleSelectionHelperNode\"\n    try:\n      pointListNode = slicer.util.getNode(fiducialNodeName)  # points selected at position specified by this markups point list node\n      pointListNode.RemoveAllControlPoints()",
+   "explanation": "The module finds a node by the generic name \"TriangleSelectionHelperNode\" and calls RemoveAllControlPoints() on it. If a user (or a loaded scene) already has a markups node with that name, its control points are silently deleted. The node is also removed from the scene at line 900, so a user's node with that name would be destroyed.",
+   "suggestion": "Keep a reference to the helper node created by the module (e.g. in the parameter node) instead of looking it up by name, and only delete nodes the module created.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "CLI XMLs contain a stray '>' after the output geometry element",
+   "file": "SkeletonTool/SkeletonTool.xml",
+   "line_start": 69,
+   "line_end": 69,
+   "evidence": "    <geometry type=\"model\" reference=\"inputSurface\">>",
+   "explanation": "The same typo appears in InflateMedialModel/InflateMedialModel.xml:29. The extra '>' becomes text content of the geometry element; depending on the SlicerExecutionModel parser this either produces a spurious character in the parameter description or a parse warning, and it is clearly unintended.",
+   "suggestion": "Remove the trailing '>'.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "CLI XMLs still carry template placeholders and an undefined include directory",
+   "file": "SkeletonTool/SkeletonTool.xml",
+   "line_start": 7,
+   "line_end": 10,
+   "evidence": "    <documentation-url>https://github.com/username/project</documentation-url>\n    <license>Slicer</license>\n    <contributor>Nicolas Vergnat (PICSL), Christian Herz (CHOP), Andras Lasso (PerkLab, Queen's), Matthew Jolley (CHOP/UPenn), Paul Yushkevich (PICSL), Alison Pouch (PICSL)</contributor>\n    <acknowledgements>This work was partially funded by NIH grant NXNNXXNNNNNN-NNXN</acknowledgements>",
+   "explanation": "Both CLI modules point their documentation URL at https://github.com/username/project and carry the template acknowledgement 'NIH grant NXNNXXNNNNNN-NNXN', so users clicking Help land on a non-existent page. Separately, SkeletonTool/CMakeLists.txt:16 includes ${CMREP_SOURCE_DIR}/src/dijkstra, a variable that is never defined in this repository, which is dead configuration.",
+   "suggestion": "Point documentation-url at the extension README and remove the placeholder acknowledgement and the undefined include directory.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Unused 610 KB macOS icon committed to the repository",
+   "file": "SyntheticSkeleton/Resources/Icons/qt5app.icns",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "",
+   "explanation": "SyntheticSkeleton/Resources/Icons/qt5app.icns (610357 bytes) is not referenced by SyntheticSkeleton/CMakeLists.txt:16-25 nor by any source file, so it is dead weight in the extension package. It is not a functional defect, but binary assets that are not used should not be shipped.",
+   "suggestion": "Delete the file or add it to the module resources if it is intended to be used.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Insecure temporary file creation in the SkeletonTool CLI",
+   "file": "SkeletonTool/SkeletonTool.cxx",
+   "line_start": 103,
+   "line_end": 106,
+   "evidence": "  char *fnPoints = tmpnam(NULL);\n  string fnVoronoiOutput = string(fnPoints) + \"_voronoi.txt\";\n  cout << fnVoronoiOutput.c_str() << endl;\n  FILE *output = fopen(fnVoronoiOutput.c_str(), \"w\");",
+   "explanation": "tmpnam() returns a name that is not reserved, and the file is then created with fopen in the shared temp directory. On a multi-user machine another local user can pre-create or symlink that path, so the CLI can be made to overwrite an arbitrary file writable by the Slicer user. The impact is limited (the CLI runs locally with the user's own privileges and the file is removed afterwards), but the pattern is unsafe.",
+   "suggestion": "Create the temporary file with mkstemp()/itksys::SystemTools::GetTempDirectory plus a unique name, or keep the qhull output in memory.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Only test is a stub; no sample data or tutorial",
+   "file": "SyntheticSkeleton/SyntheticSkeleton.py",
+   "line_start": 1130,
+   "line_end": 1132,
+   "evidence": "  def test_SyntheticSkeleton1(self):\n\n    self.delayDisplay('Test passed')",
+   "explanation": "The registered unittest (SyntheticSkeleton/CMakeLists.txt:40) only displays 'Test passed', so CI gives no coverage of the skeleton generation, triangle constraints or save/load round-trip. Combined with the absence of sample data or a step-by-step tutorial in README.md, users have no way to verify the module works on their data before using it on study images.",
+   "suggestion": "Add a test that loads a small sample surface, creates points and a triangle, saves, reloads and checks the round-trip, and ship a small sample dataset.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "qhull is fetched at build time from a release tag rather than a pinned commit",
+   "file": "SuperBuild/External_qhull.cmake",
+   "line_start": 29,
+   "line_end": 33,
+   "evidence": "  ExternalProject_SetIfNotDefined(\n    ${SUPERBUILD_TOPLEVEL_PROJECT}_${proj}_GIT_TAG\n    \"2020.2\"\n    QUIET\n    )",
+   "explanation": "The automatic check flags a build download without a checksum. Here the tag is the qhull release tag 2020.2 from the official qhull/qhull repository, which is the standard Slicer superbuild pattern (the same approach is used by Slicer itself). It is not a moving branch, so this looks like a harmless, conventional choice rather than a supply-chain problem; pinning the commit hash would still be more reproducible.",
+   "suggestion": "Optionally pin the commit hash corresponding to the 2020.2 tag.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not resolve the catalog scm_revision: the entry pins scm_revision \"main\" while the review was given commit 576240e686ee57882cf104f33d950952ba9d6179; I reviewed the file contents supplied for that commit and did not verify the repository state at the tip of main.",
+  "Did not build the extension or run the CLI modules, so the qhull/qhullcpp linkage, the VTK 9 compatibility of the dijkstra code and the Windows behaviour of SkeletonTool are inferred from source reading only.",
+  "Did not inspect the binary assets (PNG screenshots, icons, .icns) beyond their sizes, nor the full 60 KB SyntheticSkeleton.ui beyond the widget names referenced from Python.",
+  "Did not verify the upstream cm-rep license terms beyond the README statement that the author granted permission to redistribute the derived sources under the Slicer BSD license.",
+  "Did not read SkeletonTool/dijkstra/VTKMeshShortestDistance.h, VTKMeshHalfEdgeWrapper.h beyond line 60, or ShortestPath.h beyond line 60 in full detail."
+ ],
+ "questions_for_author": [
+  "The catalog entry pins scm_revision \"main\" while this review covers commit 576240e6. Is the intent to track main, and if so can the reviewed commit be recorded?",
+  "SkeletonTool opens \"/dev/null\" and uses tmpnam(); is the module expected to work on Windows, and if not should it be hidden there?",
+  "Should the triangle-label reference index use len(self.triangleLabels) rather than len(self.pointLabels) in SkeletonModel.addTriangleLabel?",
+  "Can a small sample surface model and a real round-trip test be added so users and CI can validate the workflow?"
+ ]
+}

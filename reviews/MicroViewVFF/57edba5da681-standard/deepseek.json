@@ -1,0 +1,175 @@
+{
+ "purpose": "MicroViewVFF (module MicroViewIO) adds a 3D Slicer file reader and writer for GE eXplore / MicroView micro-CT volumes in VFF format, plus a small panel to preview headers, load with optional centering/Y-flip, and export volumes as 16-bit VFF. It targets researchers working with GE Locus micro-CT data.",
+ "summary": "Pure local file I/O: no network, no downloads, no pip installs, no eval/pickle/subprocess, no global side effects at import; only numpy/vtk/qt/ctk/slicer are imported. MIT license, CMake installs the single module script and icon, catalog entry is consistent (EXTENSION_DEPENDS \"NA\" vs empty build_dependencies). Remaining issues are ordinary: a CMake minimum of 3.28.0 that may exceed local build machines, unsanitized filename/modality text written into the VFF header, min/max written before int16 clipping, whole-volume load on the GUI thread, and test assertions that appear to assume bounds span nx*spacing rather than (nx-1)*spacing. Nothing malicious or concealed; no reviewer-directed text found.",
+ "overall": "minor issues",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole repo for eval/exec/pickle/subprocess/urllib/requests/socket/pip_install/base64/os.system and found only documentation URLs (CMakeLists.txt:7-11, MicroViewVFF.json:2,7). File access is limited to reading the user-selected input (MicroViewIO.py:195,210) and writing the user-chosen output path (MicroViewIO.py:440); the only deletion is shutil.rmtree of a temp dir the test itself created (MicroViewIO.py:716-721)."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "Module-level imports are only logging/os/re/numpy/vtk/qt/ctk/slicer (MicroViewIO.py:17-35), all provided by Slicer; no pip_install, no sys.path or environment changes, no logging/warning suppression, no monkey-patching (searches for sys.path/environ/logging.disable/warnings returned nothing)."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "MicroViewIO/CMakeLists.txt installs MicroViewIO.py and Resources/Icons/MicroViewIO.png, both present, and Testing/CMakeLists.txt points at an existing Testing/Python directory; EXTENSION_DEPENDS \"NA\" matches build_dependencies []. The only concern is the hard CMake minimum 3.28.0 in CMakeLists.txt:1, which can fail on build machines with older CMake."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is a standard MIT text (LICENSE:1-21) and README.md:28-30 states MIT; no third-party code, model weights or datasets are bundled or downloaded, so distribution permission is clear."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "Reader/writer follow Slicer conventions (ScriptedLoadableModule, <module>FileReader/FileWriter classes, errors surfaced via userMessages/tryWithErrorDisplay, temp dirs in tests) and header parsing validates size/truncation (MicroViewIO.py:227-241). Issues found are ordinary: unsanitized title/modality text in the written header, min/max written before int16 clipping, whole-volume load on the GUI thread, and test assertions that look inconsistent with (nx-1)*spacing bounds."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README.md documents purpose, MicroView geometry conventions, orientation caveat, limitations and license, and MicroViewIO.py:713-934 contains a real unittest suite covering GE/minimal headers, calibration, round trip, flip and centering; tier 1 is appropriate for a niche micro-CT format reader."
+  }
+ },
+ "findings": [
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "CMake minimum pinned to exactly 3.28.0 may break local builds",
+   "file": "CMakeLists.txt",
+   "line_start": 1,
+   "line_end": 1,
+   "evidence": "cmake_minimum_required(VERSION 3.28.0...3.28.0 FATAL_ERROR)",
+   "explanation": "The extension refuses to configure with any CMake older than 3.28.0. Slicer's own build only requires a lower minimum, and common developer systems (e.g. Ubuntu 22.04 ships CMake 3.22) would get a fatal configure error even though nothing in this extension needs 3.28 features. The catalog build image is likely new enough, so this is a local-build usability issue rather than a broken entry.",
+   "suggestion": "Use the range Slicer itself uses (e.g. cmake_minimum_required(VERSION 3.16.4...3.28.0)) so older CMake can still configure.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Filename and modality text written into the VFF header without sanitization",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 426,
+   "line_end": 436,
+   "evidence": "f\"modality={modality};\\n\"\n            f\"size={nx} {ny} {nz};\\n\"\n            f\"origin={originVox[0]:.6f} {originVox[1]:.6f} {originVox[2]:.6f};\\n\"\n            \"bands=1;\\n\"\n            \"bits=16;\\n\"",
+   "explanation": "title comes from os.path.basename(filePath) and modality from the node attribute MicroViewVFF.modality; neither is checked for ';', newlines or '='. A file name or attribute containing those characters produces a malformed or field-injecting header in the file the user writes, which MicroView or this reader may then misparse (e.g. a bogus size= line). Only the user's own output file is affected, so this is a correctness issue, not a safety one.",
+   "suggestion": "Strip/replace ';', CR/LF and '=' in title and modality (or omit them) before writing the header.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Header min/max computed before int16 clipping",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 409,
+   "line_end": 446,
+   "evidence": "vmin, vmax = float(np.min(array)), float(np.max(array))",
+   "explanation": "For float or wide-integer volumes the header records the pre-clipping min/max, while the voxel data is clipped to [-32768, 32767] at line 446. MicroView uses these fields for display windowing, so exported files can advertise a range that does not match the stored data.",
+   "suggestion": "Compute min/max from the clipped values actually written.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Whole volume read/written on the GUI thread without progress",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 683,
+   "line_end": 689,
+   "evidence": "with slicer.util.tryWithErrorDisplay(_(\"Failed to load VFF file.\"), waitCursor=True):\n            self.inputPathEdit.addCurrentPathToHistory()\n            node = slicer.util.loadNodeFromFile(\n                path, \"MicroViewVFF\", {\"flipY\": self.flipYCheckBox.checked, \"centerVolume\": self.centerCheckBox.checked}\n            )",
+   "explanation": "readVolumeArray allocates a full (nz,ny,nx) array and copies it slab by slab, and writeVolume does the same on export; both run synchronously in the GUI thread with only a wait cursor and no progress reporting (progressCallback is never passed by the reader/writer plugins or the panel). Multi-GB micro-CT volumes will freeze Slicer with no feedback and no way to cancel.",
+   "suggestion": "Run load/export in a slicer.util.ProgressDialog or background task and pass progressCallback through.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Bundled test assertions appear inconsistent with volume bounds",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 909,
+   "line_end": 913,
+   "evidence": "node.GetRASBounds(b)\n        for i in range(3):\n            self.assertAlmostEqual(b[2 * i] + b[2 * i + 1], 0.0, places=9)\n        self.assertAlmostEqual(b[1] - b[0], nx * 0.5)\n        self.assertAlmostEqual(b[5] - b[4], nz * 0.5)",
+   "explanation": "vtkMRMLVolumeNode::GetRASBounds spans (dim-1)*spacing, so for nx=8, nz=4 and spacing 0.5 the extents are 3.5 and 1.5, not the asserted 4.0 and 2.0. If so, test_CenterVolume fails and the module's own ctest is red, which also hides real regressions. I could not execute the test to confirm.",
+   "suggestion": "Assert (nx-1)*0.5 and (nz-1)*0.5, or compare against the node's own spacing/dimensions.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Test mutates and removes a user QSettings key",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 920,
+   "line_end": 922,
+   "evidence": "qt.QSettings().remove(\"MicroViewIO/centerVolume\")\n        default = slicer.util.loadNodeFromFile(path, \"MicroViewVFF\")\n        self.assertEqual(default.GetAttribute(\"MicroViewVFF.Centered\"), \"1\")",
+   "explanation": "Running the module test deletes the user's persisted MicroViewIO/centerVolume preference instead of saving and restoring it, so a user's panel setting is silently reset after running the self-test.",
+   "suggestion": "Save the previous value and restore it in tearDown.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "runTest calls setUp() a second time, leaking the first temp directory",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 723,
+   "line_end": 726,
+   "evidence": "def runTest(self):\n        self.setUp()\n        try:\n            self.test_GEHeader()",
+   "explanation": "Slicer already calls setUp before runTest, so slicer.util.tempDirectory is created twice and only the second one is removed in tearDown; the first empty temp folder is left behind. Harmless but untidy.",
+   "suggestion": "Drop the explicit self.setUp() in runTest.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "info",
+   "title": "Reader silently ignores the file origin by default",
+   "file": "MicroViewIO/MicroViewIO.py",
+   "line_start": 494,
+   "line_end": 497,
+   "evidence": "centerVolume = _optionFromPropertiesOrSettings(properties, \"centerVolume\", \"MicroViewIO/centerVolume\", default=True)",
+   "explanation": "Files opened through Add Data are centred on the scene origin unless the user changes the panel setting, so a VFF volume will not be in the scanner coordinate frame and will not align with DICOM data from the same acquisition. This is documented in the tooltip and README, but it is a geometry change applied by default that users may not notice.",
+   "suggestion": "Consider defaulting to keeping the file origin, or show a status message when centering is applied.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "README statement about written calibration fields does not match the code",
+   "file": "README.md",
+   "line_start": 25,
+   "line_end": 25,
+   "evidence": "- The writer needs an axis-aligned volume and always writes 16-bit integers with `water=0`, `air=-1000`.",
+   "explanation": "writeVolume only emits water/air/boneHU when the node carries MicroViewVFF.* attributes (MicroViewIO.py:417-421) and never writes water=0/air=-1000 by default, so the documented behaviour differs from what users get.",
+   "suggestion": "Update the README sentence to describe the actual behaviour.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "info",
+   "title": "Catalog tracks the moving 'main' branch",
+   "file": "MicroViewVFF.json",
+   "line_start": 6,
+   "line_end": 7,
+   "evidence": "\"scm_revision\": \"main\",\n  \"scm_url\": \"https://github.com/UBC-Ford-lab/SlicerMicroView.git\",",
+   "explanation": "Branch references are supported by the index, but the reviewed source (commit 57edba5) is not what the catalog pins, so future builds may include unreviewed changes. Not a defect by itself.",
+   "suggestion": "Optionally pin a tag or commit for reproducibility.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Could not run the module's unittest suite or Slicer itself, so the suspected test_CenterVolume bounds failure and the overall test status are unverified.",
+  "Could not verify the remote repository state at commit 57edba5da6814570e73fd6f84347299aa65dfe2e or whether the catalog's 'main' branch currently equals it (no network access).",
+  "Could not inspect the binary files MicroViewVFF.png, MicroViewIO/Resources/Icons/MicroViewIO.png and Screenshots/1.png beyond their sizes.",
+  "Could not verify whether the extension factory build image provides CMake >= 3.28.0, so the impact of the CMake minimum is estimated, not confirmed.",
+  "Did not test actual VFF files from GE MicroView, so the LPS/origin conventions and the end-anchored data-offset fallback were only reasoned about, not validated against real data."
+ ],
+ "questions_for_author": [
+  "Does the bundled test suite currently pass (in particular test_CenterVolume, which asserts bounds extents of nx*spacing)?",
+  "Is CMake 3.28.0 really required, or could the minimum be lowered to match Slicer's own range?",
+  "Should the writer sanitize the title/modality strings before embedding them in the VFF header?"
+ ]
+}

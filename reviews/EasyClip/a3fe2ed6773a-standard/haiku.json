@@ -1,0 +1,123 @@
+{
+ "purpose": "EasyClip is a 3D Slicer scripted module that clips one or more visible 3D surface models with up to three slice-defined planes (Red, Yellow, Green) and caps the cut surfaces. Planes can be saved to and reloaded from a file so they can be reused on other models, for orthodontic and craniofacial shape-analysis users.",
+ "summary": "The module is small, Apache-2.0 licensed, and has no Python package installs, startup side effects, or shared-environment changes. Its main safety issue is that the plane-loading path calls pickle.load on a user-selected file, and plane files are meant to be shared between models and users. Secondary issues: a Python-2-only `unicode` reference in the JSON helper that breaks at runtime under Python 3, an unneeded eval, a plain-HTTP test download, and an alpha-only help text. Not ready for distribution until the pickle path is replaced.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "blocking",
+   "rationale": "I read EasyClip/EasyClip.py in full. readPlaneFunction (lines 535-550) calls pickle.load on a file chosen in a Qt open dialog, and the module is designed to share plane files for reuse. A crafted plane file can run arbitrary code when loaded. The eval at line 56 and the HTTP download at line 591 are lower-risk and are detailed in findings."
+  },
+  "environment": {
+   "rating": "ok",
+   "rationale": "I inspected all module code and the CMake files. The module installs no packages, adds no sys.path entries, does not monkey-patch Slicer or VTK, and has no import-time side effects beyond a try/except around slicer.sys (lines 354-357). It only uses numpy and vtk, which Slicer already bundles."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "CMakeLists.txt and EasyClip/CMakeLists.txt use slicerMacroBuildScriptedModule with one .py file and two resource files, which is a standard layout. The catalog entry has empty build_dependencies and the module needs none, so it is consistent. I could not confirm that the listed .ui and icon files exist under the names the CMake file expects; the file listing shows only a count of files in those folders. The catalog uses the branch name 'master' as scm_revision, which is a branch reference and not a finding on its own."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE.txt contains the full Apache License 2.0 text, and README.md points to it. The module bundles no third-party models or data; the test downloads a model from Kitware at run time. I did not check the copyright holder line in the appendix, which is still the unfilled template."
+  },
+  "soundness": {
+   "rating": "concern",
+   "rationale": "byteify (line 568) refers to `unicode`, which does not exist in Python 3. Because decodeJSON runs on landmark attributes in enter() (line 175) and unprojectLandmarks (line 512), any string value in that JSON can raise NameError. The observer added at line 150 is never removed. Saved and loaded planes depend on dictionary keys matching the three slice names, with no validation. The widget's onComputeBox also runs on every enter()."
+  },
+  "utility": {
+   "rating": "minor",
+   "rationale": "parent.helpText (lines 19-26) says 'This is an alpha version of the module. It can't be used for the moment.' The module has no user documentation beyond the README's two sentences, no clinical-use disclaimer, and its only test is a network-dependent function in the main file. The Testing/Python CMake registration is commented out (EasyClip/Testing/Python/CMakeLists.txt line 2). Its category is 'Shape Analysis' in the catalog but 'Surface Models' in parent.categories."
+  }
+ },
+ "findings": [
+  {
+   "category": "safety",
+   "severity": "blocking",
+   "title": "pickle.load on a user-selected plane file can execute code from a shared file",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 540,
+   "line_end": 541,
+   "evidence": "fileObj = open(filename, \"rb\")\n            tempDictionary = pickle.load(fileObj)",
+   "explanation": "readPlaneFunction lets the user open any file and passes it to pickle.load. Pickle can run arbitrary Python during deserialization. The module's stated workflow is to save planes and reuse them, so a plane file shared by a colleague, downloaded, or received by email could run code with the user's privileges as soon as Read is clicked. The Save path (line 532) writes a pickle of a dict of nested float lists, so a JSON or plain-numeric format would cover the need without unsafe deserialization.",
+   "suggestion": "Replace pickle with JSON (or a validated numeric format). Validate the structure (three keys, 4x4 numeric lists) before applying it to the slice nodes. Update the save path to match.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "major",
+   "title": "Python 2 `unicode` reference in byteify breaks JSON decoding under Python 3",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 563,
+   "line_end": 569,
+   "evidence": "elif isinstance(input, unicode):\n            return input.encode('utf-8')",
+   "explanation": "Slicer runs Python 3, where `unicode` is undefined. Any string value reaching byteify raises NameError. decodeJSON is called on fiducial 'landmarkDescription' attributes in Enter (line 175) and in unprojectLandmarks (line 512), so a scene with stored landmark metadata can fail when the user enters the module or clips models. The function also returns bytes on Python 3, which would break later string use.",
+   "suggestion": "Remove byteify. json.loads already returns str on Python 3. If the original purpose was Python 2 support, remove that code path entirely.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "eval() used to look up a module path that is hard-coded",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 55,
+   "line_end": 56,
+   "evidence": "moduleName = 'EasyClip'\n        scriptedModulesPath = eval('slicer.modules.%s.path' % moduleName.lower())",
+   "explanation": "moduleName is a constant, so the eval does not take user or external input and is not exploitable. It is still an unnecessary eval that a reviewer or scanner will flag. It is a harmless coding mistake, not a concealed behavior.",
+   "suggestion": "Use getattr(slicer.modules, moduleName.lower()).path, or compute the path from __file__.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "minor",
+   "title": "Test downloads a model over plain HTTP without integrity checks",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 590,
+   "line_end": 598,
+   "evidence": "('http://slicer.kitware.com/midas3/download?items=167065', 'model.vtk', slicer.util.loadModel),\n...\n              urllib.request.urlretrieve(url, filePath)",
+   "explanation": "The test fetches a VTK file over unencrypted HTTP and loads it into the scene with no checksum. The download only runs when the self-test is run, not during normal use. A network attacker could substitute a malicious VTK file, though the VTK reader is not a code-execution path. The risk is limited to developers and CI running the test.",
+   "suggestion": "Use HTTPS, or ship the small test model in the repository or as a SampleData entry with a checksum.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "minor",
+   "title": "Module is described as alpha and unusable, with no user documentation or clinical disclaimer",
+   "file": "EasyClip/EasyClip.py",
+   "line_start": 19,
+   "line_end": 26,
+   "evidence": "This is an alpha version of the module.\n        It can't be used for the moment.",
+   "explanation": "The in-app help says the module cannot be used, yet the catalog lists it as tier 3 (community supported). Users of a surface-clipping tool for medical or orthodontic models get no guidance on intended use, validation, or limits, and no disclaimer that clipped outputs should not be used clinically without verification.",
+   "suggestion": "Update the help text to match the current state. Add a short usage guide and a research-use disclaimer. Add a tutorial or sample data reference.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Test registration disabled and single test depends on network",
+   "file": "EasyClip/Testing/Python/CMakeLists.txt",
+   "line_start": 2,
+   "line_end": 2,
+   "evidence": "#slicer_add_python_unittest(SCRIPT ${MODULE_NAME}ModuleTest.py)",
+   "explanation": "The module-specific test is commented out, and the only test (EasyClipTest in EasyClip.py) needs internet access to pass. The module has no test that runs offline, so clipping logic changes are not covered in CI.",
+   "suggestion": "Add an offline test that builds a synthetic model and plane and checks the clipped output. Register it with slicer_add_python_unittest.",
+   "confidence": "medium",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "I did not resolve scm_url or scm_revision 'master'; I could not verify the source commit or that it matches the files provided.",
+  "I could not confirm that EasyClip/Resources/UI/EasyClip.ui and EasyClip/Resources/Icons/EasyClip.png exist under the names CMake expects (the listing shows only counts).",
+  "I did not run the module, the build, or the test, and did not verify behavior in a Slicer version.",
+  "I did not check the upstream screenshot or icon URLs named in CMakeLists.txt.",
+  "I did not check the full repository history for prior versions or changes in ownership."
+ ],
+ "questions_for_author": [
+  "Is the plane save/load format intended to be shared between users? If so, would you accept a JSON format in place of pickle?",
+  "Is the module still in alpha? If so, should the tier and help text reflect that?",
+  "Should the test download be moved to HTTPS or to SampleData with a checksum?"
+ ]
+}

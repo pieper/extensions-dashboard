@@ -1,0 +1,13 @@
+> *This review was done by AI models (Claude Haiku 5.5, Gemini 3.5 Flash-Lite, DeepSeek V4.1 Flash, Claude Haiku 5.5, code only) through the Slicer extensions dashboard, and checked by the maintainer posting it. The extension source was read, not executed. Full review: https://pieper.github.io/extensions-dashboard/review.html?ext=MyocardialPerfusionImaging&dir=63057cce487a-standard*
+
+Thanks for MyocardialPerfusionImaging!
+
+Please fix these, or tell us why they are fine, before we merge:
+
+- [`MyocardialPerfusionImaging/CMakeLists.txt:30-33`](https://github.com/4burakfe/SlicerMyocardialPerfusionImaging/blob/63057cce487ad1ce6d4565f1f853004ec1999795/MyocardialPerfusionImaging/CMakeLists.txt#L30-L33): The repository's Resources/Images directory lists Banner.jpg and report_banner.png. banner.jpg is referenced at MyocardialPerfusionImaging.py:50 and reportpdf.py:63. On a case-sensitive filesystem the resource is missing, so configure or install may fail or the banner may not load. logo.png is also listed but was not confirmed present. Make the file name in CMake match the file on disk, or rename the file, and confirm that logo.png is committed.
+
+Smaller suggestions (fine to do later):
+
+- [`MyocardialPerfusionImaging/CMakeLists.txt:45-51`](https://github.com/4burakfe/SlicerMyocardialPerfusionImaging/blob/63057cce487ad1ce6d4565f1f853004ec1999795/MyocardialPerfusionImaging/CMakeLists.txt#L45-L51): Automated scan hint check: MPIGatedQC.py is installed by CMake Ensure CMake installs MPIGatedQC.py via slicerMacroBuildScriptedModule (which it does via the foreach loop over STEP_MODULE).
+- [`MyocardialPerfusionImaging/MyocardialPerfusionImaging.py:34-36`](https://github.com/4burakfe/SlicerMyocardialPerfusionImaging/blob/63057cce487ad1ce6d4565f1f853004ec1999795/MyocardialPerfusionImaging/MyocardialPerfusionImaging.py#L34-L36): Each module inserts its own folder at the front of sys.path, which could shadow other top-level modules that share a name. The effect is limited to the extension's own folder and is a common Slicer pattern. The automatic hint is confirmed as a harmless convention, not a concealed change. Consider importing the Lib package via a relative or qualified path instead of mutating sys.path globally.
+- [`MyocardialPerfusionImaging/MyocardialPerfusionImagingLib/report.py:542-545`](https://github.com/4burakfe/SlicerMyocardialPerfusionImaging/blob/63057cce487ad1ce6d4565f1f853004ec1999795/MyocardialPerfusionImaging/MyocardialPerfusionImagingLib/report.py#L542-L545): Staging takes place in the user's chosen output folder and is then atomically moved into place. It is cleaned up on exit, and the output folder was chosen by the user, so this is a minor usability point rather than a safety issue. None required.

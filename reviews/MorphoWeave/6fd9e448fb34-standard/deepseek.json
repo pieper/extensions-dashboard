@@ -1,0 +1,163 @@
+{
+ "purpose": "MorphoWeave is a 3D Slicer extension for digital-morphology workflows: it builds mean anatomical atlases and dense correspondences from meshes plus sparse landmarks (Atlas Builder), fits and explores PCA statistical shape models (Model Library), transfers template landmarks to single or batched target surfaces via rigid + SSM-guided deformable registration (Landmark Transfer), and segments homologous surface regions (Surface Segmentation). It targets morphometrics researchers, not clinical users.",
+ "summary": "Well-structured, documented extension (BSD-2, tutorial, unit tests, no data leaves the machine). The only mechanical exec/compile hits are test helpers that AST-extract a function from the module's own source — harmless. Main concern is environment: Landmark Transfer uninstalls the shared `tiny3d` distribution and installs `tiny3d-rs`/`rustcpd` into Slicer's Python environment; the confirmation dialog does not disclose that other extensions using `tiny3d` (e.g. SlicerMorph ALPACA) are affected. Soundness issues are ordinary: batch work on the GUI thread, unvalidated Model Library database name, in-place deformation of the user's model node, batch outputs overwritten without prompt. Packaging and license are fine; large media files are committed.",
+ "overall": "needs fixes",
+ "ratings": {
+  "safety": {
+   "rating": "ok",
+   "rationale": "Searched the whole tree for network, subprocess, eval/exec, pickle and file-deletion primitives: no requests/urllib/socket use, no data upload, `np.load(..., allow_pickle=False)` (MorphoWeaveModelLibrary.py:237), and the only exec/compile calls are in tests that AST-extract functions from the module's own source. Deletions are limited to library entries the module created, behind a confirmation dialog."
+  },
+  "environment": {
+   "rating": "concern",
+   "rationale": "Dependencies are installed only when a workflow button is pressed (MorphoWeaveLandmarkTransfer.py:784, 947, 1004) and with a prompt, which is good; but `slicer.packaging.pip_uninstall([\"tiny3d\", \"tiny3d-rs\"])` (line 212) removes a package other extensions may rely on, and the dialog (lines 203-206) does not say so. No torch, no Qt/VTK-bundling packages, no import-time installs."
+  },
+  "packaging": {
+   "rating": "minor",
+   "rationale": "All four module CMakeLists install the scripts and resources they import (including Resources/Python/PoseEMTemplate.py), the catalog entry matches EXTENSION_DEPENDS (empty) and category, and scm_revision 'main' is a supported branch reference. Minor: a 4 MB GIF, 2 MB logo and ~5 MB of tutorial PNGs are committed, and the module imports a generic top-level `Resources` package."
+  },
+  "license": {
+   "rating": "ok",
+   "rationale": "LICENSE is BSD 2-Clause (Arthur Porto, 2025) and THIRD_PARTY_NOTICES.md reproduces the BSD-2 notice for the SlicerDenseCorrespondenceAnalysis/DeCAL code that Atlas Builder was adapted from; README states the same. Licenses of the pip-installed tiny3d-rs/rustcpd were not verified."
+  },
+  "soundness": {
+   "rating": "minor",
+   "rationale": "ScriptedLoadableModule structure is followed, heavy imports (tiny3d, rustcpd) are inside functions, render pause and scene batch state are restored in finally blocks, and errors are surfaced via errorDisplay. Remaining issues are ordinary: long batch work on the GUI thread, an unvalidated Model Library database name, in-place deformation of the user's model node, and batch outputs written without an overwrite check."
+  },
+  "utility": {
+   "rating": "ok",
+   "rationale": "README, a 19 KB illustrated tutorial with 25 screenshots, an external sample dataset (SlicerMorph Mouse_Models), per-module README, unit tests registered as ctest, and clear overlap/attribution versus SlicerMorph and SlicerDenseCorrespondenceAnalysis. Tier 1 and no clinical claims, which suits a morphometrics research tool."
+  }
+ },
+ "findings": [
+  {
+   "category": "environment",
+   "severity": "major",
+   "title": "Landmark Transfer uninstalls the shared `tiny3d` distribution, which other extensions may use",
+   "file": "MorphoWeaveLandmarkTransfer/MorphoWeaveLandmarkTransfer.py",
+   "line_start": 203,
+   "line_end": 218,
+   "evidence": "      if legacy_tiny3d_installed and not slicer.util.confirmOkCancelDisplay(\n        \"Landmark Transfer must remove the legacy tiny3d distribution and \"\n        \"install tiny3d-rs>=2.1,<3 and rustcpd>=3.0,<4.\\n\\nContinue?\"\n      ):",
+   "explanation": "When the legacy `tiny3d` distribution is present, the module runs `slicer.packaging.pip_uninstall([\"tiny3d\", \"tiny3d-rs\"])` (line 212) and then installs `tiny3d-rs`/`rustcpd` into Slicer's shared Python environment. `tiny3d` is a package used by other Slicer extensions (e.g. SlicerMorph's ALPACA point-cloud registration). A user who only wants to try MorphoWeave can therefore silently change the registration backend of an unrelated extension for every Slicer session; the README itself notes results 'may differ numerically from runs made with the legacy package'. The dialog asks for consent to remove `tiny3d` but does not mention that other extensions are affected, and `prompt_install=not legacy_tiny3d_installed` (line 216) suppresses pip_ensure's own prompt in exactly that case.",
+   "suggestion": "State in the confirmation dialog that other extensions using `tiny3d` will switch to the Rust backend, and prefer installing into a MorphoWeave-private location or refusing to uninstall a package the user did not install for this extension.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "safety",
+   "severity": "info",
+   "title": "exec/compile hits are test helpers that re-execute the module's own source",
+   "file": "MorphoWeaveAtlasBuilder/Testing/Python/AtlasBuilderWorkflowTest.py",
+   "line_start": 15,
+   "line_end": 28,
+   "evidence": "    exec(compile(ast.Module(body=[function], type_ignores=[]), str(SOURCE_PATH), \"exec\"), namespace)",
+   "explanation": "The flagged exec calls parse `MorphoWeaveAtlasBuilder.py` / `MorphoWeaveLandmarkTransfer.py` with `ast`, pick one function or method definition out of the module's own file, and execute only that node so the helper can be unit-tested without importing Slicer. The same pattern appears in PoseEMTemplateTest.py:23 and SSMSelectionTest.py:22. No external or user-supplied code is executed; this looks like a deliberate, harmless test technique rather than concealed behaviour.",
+   "suggestion": "None required; optionally move the pure helpers into an importable module so the AST trick is unnecessary.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Model Library database name is not path-validated, unlike Atlas Builder",
+   "file": "MorphoWeaveModelLibrary/MorphoWeaveModelLibrary.py",
+   "line_start": 573,
+   "line_end": 575,
+   "evidence": "      dbName = self.ssmNameEditor.text or Path(self.ssmTemplateModelSelector.currentPath).stem\n      dbRootPath = self.databasePathSelector.currentPath\n      db_path = os.path.join(dbRootPath, dbName)",
+   "explanation": "Atlas Builder validates library names with `isSafeLibraryName` (MorphoWeaveAtlasBuilder.py:536-545) before writing, but the Model Library ingest path joins the raw text-field value onto the library root. A name such as `../atlas` or an absolute path escapes the configured library folder, and the subsequent `shutil.copy2`/`np.savez_compressed` writes there. The user types the name themselves, so this is self-inflicted rather than an attack, but the two modules should behave the same.",
+   "suggestion": "Reuse the same name validation (reject path separators, `.`/`..`, reserved names) before creating `db_path`.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Batch landmark transfer runs on the GUI thread and only checks cancellation between specimens",
+   "file": "MorphoWeaveLandmarkTransfer/MorphoWeaveLandmarkTransfer.py",
+   "line_start": 1159,
+   "line_end": 1160,
+   "evidence": "        for i,fname in enumerate(targets):\n          if cancel_callback and cancel_callback(): logging.info(\"Batch cancel requested.\"); break",
+   "explanation": "`runLandmarkBatch` performs loading, RANSAC/ICP, PCA-CPD and TPS warping for every target inside the button handler, with `app.setRenderPaused(True)` and `scene.StartState(...)` (line 1141). The Cancel button only takes effect between specimens, so a large folder leaves Slicer unresponsive for the duration of the current specimen; the README's troubleshooting table already admits 'Batch cancellation is delayed'. No progress dialog or worker thread is used.",
+   "suggestion": "Run the batch in a `qt.QThread`/`slicer.util.ProgressDialog` worker (or at least pump events and poll the cancel flag inside the per-specimen loops).",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "Batch output landmarks overwrite existing files without asking",
+   "file": "MorphoWeaveLandmarkTransfer/MorphoWeaveLandmarkTransfer.py",
+   "line_start": 1294,
+   "line_end": 1299,
+   "evidence": "            out_path=os.path.join(outputDir, root+\".mrk.json\")",
+   "explanation": "For each target mesh the predicted landmarks are written as `<stem>.mrk.json` into the user-chosen output directory with no existence check. If the user points the output directory at an existing landmark folder (a plausible mistake, since the input selectors are also directories), previously produced or curated markup files with the same stems are silently replaced.",
+   "suggestion": "Warn once before the run if any output file already exists, or write into a timestamped subfolder as Atlas Builder does.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "soundness",
+   "severity": "minor",
+   "title": "SSM Explorer deforms the user's selected model node in place",
+   "file": "MorphoWeaveModelLibrary/MorphoWeaveModelLibrary.py",
+   "line_start": 905,
+   "line_end": 908,
+   "evidence": "      pd = modelNode.GetPolyData()\n      points = pd.GetPoints()\n      points.SetData(numpy_support.numpy_to_vtk(new_vertices.astype(np.float32, copy=False), deep=1))\n      points.Modified(); pd.Modified(); modelNode.Modified()",
+   "explanation": "Moving a PC slider rewrites the point array of whatever model node the user selected in 'Model to Deform', rather than a clone. The original geometry is only recoverable through 'Reset Explorer PCs' or by reloading; if the user saves the scene or the model while a slider is off zero, the deformed geometry is what gets saved. This is the module's advertised behaviour, but it is not obvious that the user's own node is mutated.",
+   "suggestion": "Deform a clone (or a subject-hierarchy run folder, as Landmark Transfer does) and leave the selected node untouched.",
+   "confidence": "medium",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Multi-megabyte media files are committed to the source repository",
+   "file": "README.md",
+   "line_start": 22,
+   "line_end": 22,
+   "evidence": "  <img src=\"Docs/Media/morphoweave.gif\" alt=\"MorphoWeave statistical shape space animation\" width=\"720\">",
+   "explanation": "The repository carries a 4 MB animated GIF, a 2 MB logo.png and roughly 5 MB of tutorial PNGs. These are not needed to build or run the extension and inflate every clone and extension package; the scan also could not read them, so their content was not inspected.",
+   "suggestion": "Host the animation and screenshots externally (or in a docs branch) and reference them by URL, keeping only the small module icons in the repository.",
+   "confidence": "high",
+   "suspicious": false
+  },
+  {
+   "category": "packaging",
+   "severity": "minor",
+   "title": "Module imports a generic top-level `Resources` package from the shared scripted-module directory",
+   "file": "MorphoWeaveLandmarkTransfer/MorphoWeaveLandmarkTransfer.py",
+   "line_start": 7,
+   "line_end": 7,
+   "evidence": "from Resources.Python.PoseEMTemplate import (",
+   "explanation": "`Resources/Python/PoseEMTemplate.py` is installed as a resource next to the module scripts, so the import resolves through an implicit namespace package named `Resources` in Slicer's shared `qt-scripted-modules` directory. Many extensions ship a `Resources/` folder there, so this name is shared with unrelated code; a future extension that ships a regular (non-namespace) `Resources/__init__.py` would shadow this import and break Landmark Transfer at load time.",
+   "suggestion": "Ship the helper as a uniquely named module (e.g. `MorphoWeavePoseEMTemplate.py`) or inside a package named after the extension.",
+   "confidence": "low",
+   "suspicious": false
+  },
+  {
+   "category": "utility",
+   "severity": "info",
+   "title": "Several tests assert on source text rather than behaviour",
+   "file": "MorphoWeaveLandmarkTransfer/Testing/Python/PoseEMTemplateTest.py",
+   "line_start": 82,
+   "line_end": 118,
+   "evidence": "        self.assertIn(\"slicer.packaging.pip_ensure(\", source)",
+   "explanation": "A large part of the test suite greps the module source for expected strings (e.g. `assertIn('\"tiny3d-rs>=2.1,<3\"', source)`, `assertNotIn(\"slicer.util.pip_install\", source)`). These tests pass or fail on formatting changes and do not exercise the registration pipeline, so they give limited confidence that the workflows actually run.",
+   "suggestion": "Add at least one end-to-end test on a small synthetic mesh pair (or the linked sample dataset) that runs subsample → rigid → deformable and checks landmark counts and residuals.",
+   "confidence": "high",
+   "suspicious": false
+  }
+ ],
+ "not_checked": [
+  "Whether `slicer.packaging.pip_check` exists in the targeted Slicer version — the call at MorphoWeaveLandmarkTransfer.py:187 is outside the try/except, so an AttributeError there would abort the workflow with a traceback; I could not verify the API.",
+  "The dependency metadata of `tiny3d-rs` and `rustcpd` (whether pip would upgrade numpy/scipy or pull other packages into Slicer's environment) and their licenses.",
+  "The remaining ~700 lines of MorphoWeaveLandmarkTransfer.py (TPS/RBF solvers, projection helpers, batch UI wiring) and the rest of MorphoWeaveSurfaceSegmentation.py beyond line 200, which I did not read in full.",
+  "Binary assets: logo.png, Docs/Media/morphoweave.gif, Docs/Images/nsf-logo.png and the tutorial PNGs could not be read, so their content was not inspected.",
+  "Whether the extension actually builds and loads from the catalog entry (no build or Slicer run was possible).",
+  "The exact commit 6fd9e448fb3441b71f7fed2bec9434a9b2190d24 was not resolved; the catalog entry pins the moving branch `main`, so the reviewed content is the snapshot provided."
+ ],
+ "questions_for_author": [
+  "Does `slicer.packaging.pip_check` exist in the Slicer versions you target, and is it safe to call outside a try/except (MorphoWeaveLandmarkTransfer.py:187)?",
+  "When the legacy `tiny3d` distribution is removed, do you know whether SlicerMorph's ALPACA (which imports `tiny3d`) still works with `tiny3d-rs`, and could the confirmation dialog say so?",
+  "Should Model Library ingest reuse Atlas Builder's `isSafeLibraryName` validation for the database name?"
+ ]
+}
